@@ -17,7 +17,7 @@ hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --from gi
 ```
 It connects, lists the 21 tools and asks to enable them: press Enter (yes). Other apps are below.
 
-**3. Save your keys once** in your own terminal (hidden prompt, never pasted in chat):
+**3. Save your keys once** in your own terminal (hidden prompt, never pasted in chat). Hermes users already have uv: if Terminal says `uvx: command not found`, use `~/.hermes/bin/uvx` instead of `uvx`:
 ```bash
 uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
 ```
