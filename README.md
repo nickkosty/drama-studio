@@ -1,35 +1,62 @@
 # drama-studio
 
-An MCP server that **teaches the drama-ad method** and gives you **production tools** to build your own AI
-drama-style video ads: method, production rules, templates, a fictional worked example, and tools for every step
-from script lint and the Stop 1 budget to reference stills, renders, review, editing and captions. It runs on your
-machine with your own provider keys.
+Make AI drama ads with your AI, step by step: idea, script, budget, characters, video, editing and captions.
+You talk to your AI like normal. It uses these tools and walks you through every step.
 
-## Setup (3 steps)
+**You need:** [Hermes](https://hermes-agent.nousresearch.com) (recommended) and a [Kie.ai](https://kie.ai) account
+with credits. That's it. Other AI apps work too (see [Other apps](#other-apps)).
 
-**1. Install uv and ffmpeg** (once):
-- uv: `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS/Linux) or `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"` (Windows)
-- ffmpeg: `brew install ffmpeg` (macOS), `winget install ffmpeg` (Windows, then open a new terminal), `sudo apt install ffmpeg` (Linux)
+## Setup (3 minutes)
 
-**2. Add it to your AI** (no keys needed here). Recommended: **Hermes**.
+Open **Terminal** and paste these one at a time.
+
+**1. Install ffmpeg** (does the editing):
+```bash
+brew install ffmpeg
+```
+No `brew`? Install it first from [brew.sh](https://brew.sh). Windows: `winget install ffmpeg`.
+
+**2. Add drama-studio to Hermes:**
 ```bash
 hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
-It connects, lists the 21 tools and asks to enable them: press Enter (yes). Other apps are below.
+The first time takes up to a minute. When it lists the tools and asks to enable them, press **Enter**.
 
-**3. Save your keys once** in your own terminal (hidden prompt, never pasted in chat). Hermes users already have uv: if Terminal says `uvx: command not found`, use `~/.hermes/bin/uvx` instead of `uvx`:
+**3. Save your Kie key** (get it at [kie.ai/api-key](https://kie.ai/api-key)):
 ```bash
-uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
+~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
+```
+Paste your key and press Enter. **The typing is hidden, so you won't see it.** Press Enter again to skip OpenAI
+(optional, only for OpenAI images). Your key stays on your computer. Never paste it in a chat.
+
+**4. Start.** Open a new Hermes chat and type:
+```
+Call drama-studio start_here and walk me through making my first ad.
 ```
 
-| Key | Used for | Get one |
-|---|---|---|
-| Kie.ai | video renders, Kie images, uploading local refs | https://kie.ai/api-key |
-| OpenAI (optional) | OpenAI images | https://platform.openai.com/api-keys |
+## How it works
 
-Keys are saved to `~/.drama-studio/keys.env` (only you can read it) and picked up without restarting your AI.
-Skip any you don't have: the free tools work with no keys. `drama-studio keys` shows which are set. If you prefer env
-vars, `KIE_API_KEY` / `OPENAI_API_KEY` work too.
+1. **Idea:** your AI helps you research the product and pick a story.
+2. **Script:** it writes the script with you and checks it.
+3. **Stop 1, budget:** it shows every line and what the ad will cost. **Nothing is spent until you say yes.**
+4. **Characters and rooms:** it makes the reference images (on Kie, OpenAI, or paste prompts into ChatGPT yourself).
+5. **Pilot, Stop 2:** it renders one scene first. You watch it and approve.
+6. **Video:** it renders the rest, inside your budget.
+7. **Edit and review:** your AI cuts the video, checks every cut and the sync, writes a fix list and makes a v2.
+8. **Captions:** burned in, ready to post.
+
+A full ad usually costs **$8 to $13** in Kie credits, billed to your own Kie account.
+
+## Common questions
+
+- **"command not found: uvx"** in step 3: copy the command exactly as written, starting with `~/.hermes/bin/uvx`.
+- **"command not found: hermes":** install Hermes first, then reopen Terminal.
+- **Check your key is saved:** `~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio keys`
+- **Change your key:** run step 3 again.
+- **Update to the newest version:** `~/.hermes/bin/uvx --refresh --from git+https://github.com/nickkosty/drama-studio drama-studio --version`, then restart Hermes.
+- **Can it spend money by itself?** No. Every paid step needs the budget you approved at Stop 1, and it stops if
+  something would go over.
+- **Which video models?** Any you want. It suggests ones that work well today, but you can use any model on Kie.
 
 ## Other apps
 
@@ -119,7 +146,9 @@ Then ask your agent: "Call drama-studio start_here and walk me through making my
 To pick up a newer version, run `uvx --refresh --from git+https://github.com/nickkosty/drama-studio drama-studio --version`
 once, then restart your client.
 
-## What you get
+## Details (for the curious)
+
+### All tools
 
 | Tool | What it does | Cost |
 |---|---|---|
@@ -150,16 +179,10 @@ once, then restart your client.
 `drama://templates/{script,facts,edl}`, `drama://examples/{script,facts}`, `drama://kit/recipes`,
 `drama://kit/files`, `drama://kit/file/{name}`.
 
-### Your AI edits the video
-Editing works like a human editor's workflow: your AI watches and reads the takes and makes every creative call
-(which take, every in/out point, every hold), writes `edit/edl.json` with a reason per cut, and checks its own work by
-looking at frames. The tools do the precise parts: `words` (timing), `review_pack` and `frames` (images it opens),
-`cut` (sync-safe), `sync_check`, `captions`. For effects the tools don't cover (speed ramps, inserts, overlays,
-crossfades, punch-ins) it writes its own ffmpeg from `drama://kit/recipes`. Guide: `drama://guide/editing`, or the
-`edit_video` prompt.
+### Editing and review
+Your AI edits like a human editor: it reads the timings, looks at the frames, picks every cut with a reason (`edit/edl.json`), and the tools do the precise parts (`words`, `frames`, `cut`, `sync_check`, `captions`; its own ffmpeg from `drama://kit/recipes` for anything extra). Guide: `drama://guide/editing`.
 
-### Your AI reviews and edits the video
-Review works the same way, like a senior editor checking a cut before it runs: your AI builds the review pack and
+Then it reviews like a senior editor checking a cut before it runs: your AI builds the review pack and
 opens every frame sheet, looks at the frames at every cut, reads the transcript against the script line by line,
 runs `sync_check`, checks size, fps, duration and loudness, and goes through a checklist of AI-video failures (faces
 drifting, people fading in, stray frames, garbled screens, wrong product details, hands, eyelines, lighting jumps,
