@@ -5,194 +5,102 @@ drama-style video ads: method, production rules, templates, a fictional worked e
 from script lint and the Stop 1 budget to reference stills, renders, review, editing and captions. It runs on your
 machine with your own provider keys.
 
-## Install (one command)
+## Setup (3 steps)
 
+**1. Install uv and ffmpeg** (once):
+- uv: `curl -LsSf https://astral.sh/uv/install.sh | sh` (macOS/Linux) or `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"` (Windows)
+- ffmpeg: `brew install ffmpeg` (macOS), `winget install ffmpeg` (Windows, then open a new terminal), `sudo apt install ffmpeg` (Linux)
+
+**2. Add it to your AI** (no keys needed here). Recommended: **Hermes**.
 ```bash
-uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
+hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --from git+https://github.com/nickkosty/drama-studio drama-studio
+```
+Other apps are below.
+
+**3. Save your keys once** in your own terminal (hidden prompt, never pasted in chat):
+```bash
+uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
 ```
 
-That's the command your MCP client runs (stdio). You need [uv](https://docs.astral.sh/uv/getting-started/installation/)
-(`curl -LsSf https://astral.sh/uv/install.sh | sh` on macOS/Linux, `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
-on Windows) and, for the editing tools, **ffmpeg** on your PATH:
-
-- macOS: `brew install ffmpeg`
-- Windows: `winget install ffmpeg` (or `choco install ffmpeg`), then open a new terminal
-- Linux: `sudo apt install ffmpeg` (or your package manager)
-
-Your keys go in the client config's env block, never in chat:
-
-| Env var | Used for | Get one |
+| Key | Used for | Get one |
 |---|---|---|
-| `KIE_API_KEY` | video renders, Kie images, uploading local refs to Kie's file host | https://kie.ai |
-| `GEMINI_API_KEY` | video review, Gemini images | https://aistudio.google.com |
-| `OPENAI_API_KEY` | OpenAI images (optional) | https://platform.openai.com |
+| Kie.ai | video renders, Kie images, uploading local refs | https://kie.ai/api-key |
+| Google Gemini | video review, Gemini images | https://aistudio.google.com/apikey |
+| OpenAI (optional) | OpenAI images | https://platform.openai.com/api-keys |
 
-Free tools work with no keys at all. Budgets, the ledger and generated images live in `~/.drama-studio`
-(override with `DRAMA_STUDIO_HOME`).
+Keys are saved to `~/.drama-studio/keys.env` (only you can read it) and picked up without restarting your AI.
+Skip any you don't have: the free tools work with no keys. `drama-studio keys` shows which are set. If you prefer env
+vars, `KIE_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY` work too.
 
-## Connect your AI
+## Other apps
 
-Any MCP client: command `uvx`, args `--from git+https://github.com/nickkosty/drama-studio drama-studio`, env
-`KIE_API_KEY`, `GEMINI_API_KEY`, optional `OPENAI_API_KEY` (stdio transport). If the client can't find `uvx`, put
-its full path in `command` (`which uvx` on macOS/Linux, `where uvx` on Windows). The first launch downloads the
-package, so give the client a generous startup timeout where it has one.
+Any MCP client: command `uvx`, args `--from git+https://github.com/nickkosty/drama-studio drama-studio` (stdio). If the client can't find `uvx`, put its full
+path in `command` (`which uvx` on macOS/Linux, `where uvx` on Windows). The first launch downloads the package, so give
+the client a generous startup timeout where it has one.
 
 ### Claude Code
 ```bash
-claude mcp add drama-studio -e KIE_API_KEY=your-kie-key -e GEMINI_API_KEY=your-gemini-key \
-  -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
+claude mcp add drama-studio --scope user -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 docs: https://code.claude.com/docs/en/mcp
 
-Add `-e OPENAI_API_KEY=your-openai-key` for OpenAI images. Add `--scope user` to have it in every project.
-
-### Claude Desktop
-`claude_desktop_config.json` (Settings -> Developer -> Edit Config):
+### Claude Desktop, Cursor, Windsurf, Grok Build Agents Window, Gemini CLI
+Same JSON in each app's MCP config (`claude_desktop_config.json` via Settings -> Developer -> Edit Config;
+`~/.cursor/mcp.json`; Windsurf's Cascade MCP menu -> Open MCP config file; Grok Build `mcp.json`; `~/.gemini/settings.json`):
 ```json
 {
   "mcpServers": {
     "drama-studio": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
-      "env": {
-        "KIE_API_KEY": "your-kie-key",
-        "GEMINI_API_KEY": "your-gemini-key",
-        "OPENAI_API_KEY": "your-openai-key (optional)"
-      }
+      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
     }
   }
 }
 ```
-docs: https://modelcontextprotocol.io/docs/develop/connect-local-servers
-
-### Cursor
-`~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project): same JSON as Claude Desktop above
-(`mcpServers` -> `drama-studio` -> `command`, `args`, `env`).
-docs: https://cursor.com/docs/mcp
-
-### Hermes
-`~/.hermes/config.yaml`:
-```yaml
-mcp_servers:
-  drama-studio:
-    command: "uvx"
-    args: ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
-    env:
-      KIE_API_KEY: "your-kie-key"
-      GEMINI_API_KEY: "your-gemini-key"
-      OPENAI_API_KEY: "your-openai-key"   # optional, for make_image provider=openai
-```
-docs: https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp
+docs: https://modelcontextprotocol.io/docs/develop/connect-local-servers, https://cursor.com/docs/mcp,
+https://docs.devin.ai/windsurf/plugins/cascade/mcp, https://docs.grok.com/build/agents-window/mcp,
+https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md
 
 ### OpenAI Codex (CLI and IDE extension)
-`~/.codex/config.toml` (or `.codex/config.toml` in a project):
-```toml
-[mcp_servers.drama-studio]
-command = "uvx"
-args = ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
-env = { KIE_API_KEY = "your-kie-key", GEMINI_API_KEY = "your-gemini-key" }
-startup_timeout_sec = 120   # default 10 s; the first uvx launch downloads the package
+```bash
+codex mcp add drama-studio -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
+Then in `~/.codex/config.toml` under `[mcp_servers.drama-studio]` add `startup_timeout_sec = 120` (default is 10 s;
+the first launch downloads the package). Check with `/mcp`.
 docs: https://developers.openai.com/codex/mcp
 
-Or: `codex mcp add drama-studio --env KIE_API_KEY=your-kie-key --env GEMINI_API_KEY=your-gemini-key -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio`.
-Check with `/mcp` in the Codex TUI.
-
-### T3 Code
-T3 Code runs agents (Claude Code, Codex, Grok Build, OpenCode and others), and each agent keeps loading the MCP
-servers from its own config, so the setup for that agent above already works inside T3 Code. To add drama-studio for
-every agent on a T3 Code environment, ask an agent in T3 Code to add the server (it asks for the keys in a private
-card and keeps them in T3 Code's secret store), or edit `~/.t3/userdata/settings.json`. Keys never go in that file:
-name environment variables instead, and export them in your shell profile.
-```json
-{
-  "mcpServers": {
-    "drama-studio": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
-      "env": { "KIE_API_KEY": "${KIE_API_KEY}", "GEMINI_API_KEY": "${GEMINI_API_KEY}" }
-    }
-  }
-}
+### Grok Build (terminal)
+```bash
+grok mcp add drama-studio -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
-docs: https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md
-
-A server that names a variable that isn't set is left out of the session, so only list the keys you have.
-
-### Grok
-**Grok Build (terminal)**: `~/.grok/config.toml` (or `.grok/config.toml` in a project):
-```toml
-[mcp_servers.drama-studio]
-command = "uvx"
-args = ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
-env = { KIE_API_KEY = "${KIE_API_KEY}", GEMINI_API_KEY = "${GEMINI_API_KEY}" }   # ${VAR} expands at load time
-startup_timeout_sec = 120
-```
+`grok mcp doctor drama-studio` checks it. Grok Build also reads `~/.claude.json`, `.cursor/mcp.json` and `.mcp.json`,
+so a Claude Code or Cursor setup is picked up as is.
 docs: https://docs.x.ai/build/features/mcp-servers
 
-Or `grok mcp add drama-studio -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio` (keys then
-come from your environment), and `grok mcp doctor drama-studio` to check it. Grok Build also reads `~/.claude.json`,
-`.cursor/mcp.json` and project `.mcp.json`, so a Claude Code or Cursor setup is picked up as is.
-
-**Grok Build Agents Window**: `mcp.json` with the same JSON as Claude Desktop above.
-docs: https://docs.grok.com/build/agents-window/mcp
-
-**Grok app (grok.com) and the xAI API**: custom MCP connectors and Remote MCP tools take a server URL only (Streamable
-HTTP or SSE, reachable from the public internet); they can't start a local stdio server. Use the optional hosted mode
-(`drama-studio serve`, see "Optional: host it"). It expects `Authorization: Bearer <member key>` plus the provider-key
-headers on every request: the xAI API takes these as `authorization` and `headers`; for a grok.com connector, check
-its connector form for header support.
+**Grok app (grok.com) and the xAI API** only connect to servers on the internet by URL, so they need the optional
+hosted mode (`drama-studio serve`, see "Optional: host it").
 docs: https://docs.x.ai/grok/connectors, https://docs.x.ai/developers/tools/remote-mcp
 
-### Gemini CLI
-`~/.gemini/settings.json` (or `.gemini/settings.json` in a project):
-```json
-{
-  "mcpServers": {
-    "drama-studio": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
-      "env": {
-        "KIE_API_KEY": "your-kie-key",
-        "GEMINI_API_KEY": "your-gemini-key"
-      }
-    }
-  }
-}
-```
-docs: https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md
-
-`env` values can also reference your environment (`"$GEMINI_API_KEY"`). Check with `/mcp`.
+### T3 Code
+T3 Code runs agents (Claude Code, Codex, Grok Build, OpenCode and others) and each one loads its own MCP config, so the
+setup for that agent above works inside T3 Code. To add it for every agent, add the same `mcpServers` JSON to
+`~/.t3/userdata/settings.json`.
+docs: https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md
 
 ### OpenCode
-`opencode.json` / `opencode.jsonc` (project) or your global OpenCode config:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "servers": {
-      "drama-studio": {
-        "type": "local",
-        "command": ["uvx", "--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
-        "environment": { "KIE_API_KEY": "your-kie-key", "GEMINI_API_KEY": "your-gemini-key" }
-      }
-    }
-  }
+  "mcp": { "servers": { "drama-studio": {
+    "type": "local",
+    "command": ["uvx", "--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
+  } } }
 }
 ```
-docs: https://opencode.ai/docs/mcp-servers
-
-Or `opencode mcp add drama-studio --env KIE_API_KEY=your-kie-key -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio`.
-Older OpenCode configs put the server directly under `mcp` (no `servers` level); match what your version's docs show.
-
-### Windsurf (Cascade)
-Cascade's MCP menu -> **Open MCP config file** opens `mcp_config.json` (`~/.config/devin/mcp_config.json` on
-macOS/Linux, `%AppData%/devin/mcp_config.json` on Windows; older builds: `~/.codeium/windsurf/mcp_config.json`).
-Same JSON as Claude Desktop above (`mcpServers` -> `command`, `args`, `env`), then press refresh.
-docs: https://docs.devin.ai/windsurf/plugins/cascade/mcp
+docs: https://opencode.ai/docs/mcp-servers (older versions put the server directly under `mcp`)
 
 ### VS Code (GitHub Copilot)
-`~/.copilot/mcp-config.json` (all workspaces) or `.mcp.json` at the workspace root:
+`~/.copilot/mcp-config.json` or `.mcp.json` at the workspace root:
 ```json
 {
   "mcpServers": {
@@ -200,16 +108,12 @@ docs: https://docs.devin.ai/windsurf/plugins/cascade/mcp
       "type": "stdio",
       "command": "uvx",
       "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
-      "env": { "KIE_API_KEY": "your-kie-key", "GEMINI_API_KEY": "your-gemini-key" },
       "tools": ["*"]
     }
   }
 }
 ```
 docs: https://code.visualstudio.com/docs/agents/reference/mcp-configuration
-
-The older `.vscode/mcp.json` format (top-level `"servers"` instead of `"mcpServers"`, same `type`/`command`/`args`/`env`)
-is for VS Code's Local harness, which the docs mark deprecated.
 
 Then ask your agent: "Call drama-studio start_here and walk me through making my first ad."
 

@@ -2,7 +2,7 @@
 
 Two modes, same tools:
   local (default, `drama-studio`): stdio, one local user, no member keys. Provider keys come from env vars
-    KIE_API_KEY / GEMINI_API_KEY / OPENAI_API_KEY (the MCP client's env block). Ledger in ~/.drama-studio/studio.db
+    keys saved with `drama-studio setup` (~/.drama-studio/keys.env) or env vars. Ledger in ~/.drama-studio/studio.db
     ($DRAMA_STUDIO_HOME). Local file paths work as refs; the edit kit runs as MCP tools (cut, sync_check, captions,
     review_pack, download).
   hosted (`drama-studio serve`): streamable HTTP at /mcp, `Authorization: Bearer <member key>` on every request,
@@ -130,16 +130,17 @@ async def _call(ctx, tool, fn):
 
 def _local_headers():
     """Local mode: provider keys from the env (the MCP client's env block), shaped like the hosted headers."""
-    return {"x-kie-key": os.environ.get("KIE_API_KEY", "").strip(),
-            "x-gemini-key": os.environ.get("GEMINI_API_KEY", "").strip(),
-            "x-openai-key": os.environ.get("OPENAI_API_KEY", "").strip()}
+    from . import keys
+    return {"x-kie-key": keys.get("kie"), "x-gemini-key": keys.get("gemini"), "x-openai-key": keys.get("openai")}
 
 
 def _missing(prov):
     """Refusal reason when a provider key is absent, worded for the current mode."""
     if is_local():
-        return (f"missing {ENV_KEY[prov]}: add your own {prov} key to the env block of your MCP client config "
-                f"(then restart the client)")
+        from .keys import SETUP_CMD
+        return (f"no {prov} key saved yet. Ask the member to run this once in their own terminal (hidden prompt, "
+                f"never paste keys in chat): {SETUP_CMD}  (or set {ENV_KEY[prov]} in the MCP client env). "
+                f"No restart needed.")
     return f"missing {KEY_HEADER[prov]} header: add your own {prov} key to your MCP client config"
 
 
@@ -285,8 +286,8 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
                "hard_rules": [
                    "You build your OWN ad from your own FACTS; claim nothing that is not in FACTS.",
                    "One budget per ad approved at Stop 1; paid tools default to dry_run=true and refuse without/over it.",
-                   ("Never paste API keys in chat: they go in the env block of your MCP client config (KIE_API_KEY, "
-                    "GEMINI_API_KEY, optional OPENAI_API_KEY)." if is_local() else
+                   ("Never paste API keys in chat: the member saves them once with `drama-studio setup` in their own "
+                    "terminal (hidden prompt)." if is_local() else
                     "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, X-Gemini-Key, "
                     "optional X-OpenAI-Key)."),
                    "Models are your choice: list_models shows the recommended ones (what works well today), or pass "
@@ -321,8 +322,9 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
         missing = [k for k, v in out["keys"].items() if not v]
         if missing and is_local():
             out["note"] = (f"no {' / '.join(ENV_KEY[k] for k in missing)} set: free tools, the edit tools and "
-                           f"make_image provider=manual work; a paid tool needs its provider's key in the env block "
-                           f"of your MCP client config")
+                           f"make_image provider=manual work. Before the first paid step, have the member run once in "
+                           f"their own terminal: {__import__('drama_studio.keys', fromlist=['x']).SETUP_CMD} "
+                           f"(hidden prompt; never paste keys in chat)")
         elif missing:
             hdr = {"kie": "X-Kie-Key", "gemini": "X-Gemini-Key", "openai": "X-OpenAI-Key"}
             out["note"] = (f"no {' / '.join(missing)} key header: free tools (and make_image provider=manual) work; a "
