@@ -63,9 +63,10 @@ Loudness only (-14 LUFS; the kit's cut already does this):
 ffmpeg -nostdin -y -i in.mp4 -af loudnorm=I=-14:TP=-1.0:LRA=11 -c:v copy -c:a aac -b:a 192k out.mp4
 ```
 
-Small proxy to upload for gemini_review (640 tall, mono audio):
+Size, fps, duration and loudness of a cut (for the review, drama://guide/review):
 ```
-ffmpeg -nostdin -y -i edit/clean.mp4 -vf scale=-2:640 -r 24 -c:v libx264 -crf 28 -c:a aac -b:a 96k -ac 1 qc/review-proxy.mp4
+ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate -show_entries format=duration -of json out/final.mp4
+ffmpeg -nostdin -hide_banner -i out/final.mp4 -af ebur128=peak=true -f null - 2>&1 | tail -12
 ```
 
 Plain 1080 by 1920 resize without captions (lanczos, never an AI upscale by default):

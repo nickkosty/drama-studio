@@ -1,9 +1,7 @@
-"""Still-image generation for make_image with the MEMBER's own key (X-Gemini-Key / X-OpenAI-Key), plus the short-lived
+"""Still-image generation for make_image with the MEMBER's own key (X-OpenAI-Key), plus the short-lived
 public file host the results are served from (/files/<uuid>.png).
 
 Keys are passed per call, never stored, logged or echoed; every error message is scrubbed of them.
-  Gemini: POST /v1beta/models/<model>:generateContent  (text + inline_data refs -> inline image)
-          https://ai.google.dev/gemini-api/docs/image-generation
   OpenAI: POST /v1/images/generations (no refs) | POST /v1/images/edits (multipart, refs)  -> b64_json
           https://developers.openai.com/api/docs/guides/image-generation
 DRAMA_STUDIO_OFFLINE=1 blocks every network call (tests).
@@ -12,7 +10,6 @@ import base64, json, mimetypes, os, pathlib, re, time, urllib.error, urllib.requ
 
 from . import prices
 
-GEMINI_BASE = "https://generativelanguage.googleapis.com"
 OPENAI_BASE = "https://api.openai.com"
 MAX_REF_BYTES = 20 * 1024 * 1024
 MAX_REFS = 8
@@ -23,10 +20,6 @@ _last_cleanup = [0.0]
 
 class ImageError(RuntimeError):
     pass
-
-
-def gemini_model():
-    return os.environ.get("GEMINI_IMAGE_MODEL", "").strip() or prices.GEMINI_IMAGE_MODEL
 
 
 def openai_model():
@@ -95,32 +88,6 @@ def _refs(urls, allow_local=False):
     if len(urls) > MAX_REFS:
         raise ImageError(f"at most {MAX_REFS} reference images")
     return [fetch_ref(u, allow_local) for u in urls]
-
-
-# ---------------------------------------------------------------- Gemini
-
-def gemini_image(key, prompt, ref_urls=(), aspect_ratio="9:16", model=None, allow_local=False):
-    """PAID (member's Gemini key). Returns (png_or_image_bytes, mime, model)."""
-    _offline("Gemini")
-    key = (key or "").strip()
-    if not key:
-        raise ImageError("missing Gemini key")
-    model = model or gemini_model()
-    parts = [{"text": prompt}]
-    for data, mime in _refs(list(ref_urls), allow_local):
-        parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode()}})
-    body = {"contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {"responseModalities": ["IMAGE", "TEXT"], "imageConfig": {"aspectRatio": aspect_ratio}}}
-    req = urllib.request.Request(f"{GEMINI_BASE}/v1beta/models/{model}:generateContent", method="POST",
-                                 data=json.dumps(body).encode(),
-                                 headers={"x-goog-api-key": key, "Content-Type": "application/json"})
-    d = _open(req, key, "Gemini", timeout=300)
-    for c in d.get("candidates") or []:
-        for p in (c.get("content") or {}).get("parts") or []:
-            inl = p.get("inline_data") or p.get("inlineData")
-            if inl and inl.get("data"):
-                return base64.b64decode(inl["data"]), inl.get("mime_type") or inl.get("mimeType") or "image/png", model
-    raise ImageError(_scrub(f"Gemini returned no image: {str(d)[:300]}", key))
 
 
 # ---------------------------------------------------------------- OpenAI

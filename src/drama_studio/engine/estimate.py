@@ -14,8 +14,7 @@ from .scriptfmt import parse_script
 
 DEFAULTS = {"line_s": 2.8, "action_s": 1.0, "card_s": 1.5, "min_take": 4, "max_take": 15,
             "dialogue_model": "seedance-2.5", "insert_model": "wan-3.0", "close_model": "wan-3.0",
-            "resolution": "480p", "pad_ref_video": True, "reroll_pct": 25, "review_passes": 3,
-            "ref_breakdown_s": 120, "upscale": False}
+            "resolution": "480p", "pad_ref_video": True, "reroll_pct": 25, "upscale": False}
 
 
 GENERIC_LIMITS = {"min_s": 2, "max_s": 30}
@@ -82,14 +81,12 @@ def estimate(script_text, **opts):
     clips = sum(t["credits"] or 0 for t in takes)
     reroll = math.ceil(clips * o["reroll_pct"] / 100)
     upscale = math.ceil(story_s * prices.KIE_VIDEO_UPSCALE_PER_S) if o["upscale"] else 0
-    g_usd = prices.gemini_usd(story_s, o["review_passes"]) + prices.gemini_usd(o["ref_breakdown_s"], 1)
-    g_cr = prices.usd_to_credits(g_usd)
     kie_total = clips + reroll + upscale
-    budget = int(math.ceil((kie_total + g_cr) / 10.0) * 10)
+    budget = int(math.ceil(kie_total / 10.0) * 10)
     return {"title": meta.get("title", ""), "beats": len(beats), "takes": takes, "spoken_lines": spoken_total,
             "story_seconds": round(story_s), "render_seconds": sum(t["seconds"] for t in takes),
             "clip_credits": clips, "reroll_pct": o["reroll_pct"], "reroll_credits": reroll, "upscale_credits": upscale,
-            "gemini_usd": round(g_usd, 3), "gemini_credits_equiv": g_cr, "kie_credits": kie_total,
+            "kie_credits": kie_total,
             "kie_usd": round(kie_total * prices.CREDIT_USD, 2), "budget_credits": budget,
             "budget_usd": round(budget * prices.CREDIT_USD, 2), "credit_usd": prices.CREDIT_USD,
             "cost_unknown": unknown,
@@ -109,8 +106,7 @@ def render_text(e):
                     f"{'PILOT ' if t['pilot'] else ''}{t['billing']}")
     rows.append(f"Clips: {e['clip_credits']} cr | re-roll room +{e['reroll_pct']}%: {e['reroll_credits']} cr"
                 + (f" | upscale: {e['upscale_credits']} cr" if e["upscale_credits"] else " | no AI upscale"))
-    rows.append(f"Kie total: {e['kie_credits']} cr (~${e['kie_usd']:.2f}) | Gemini review: ~${e['gemini_usd']:.2f} "
-                f"(~{e['gemini_credits_equiv']} cr equiv)")
+    rows.append(f"Kie total: {e['kie_credits']} cr (~${e['kie_usd']:.2f}) | review: your AI, free")
     if e.get("cost_unknown"):
         rows.append(f"COST UNKNOWN for {', '.join(e['cost_unknown'])}: pass credits_per_second, budget excludes them")
     rows.append(f"BUDGET TO APPROVE: {e['budget_credits']} credits (~${e['budget_usd']:.2f} at ${e['credit_usd']}/credit)")

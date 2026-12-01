@@ -10,7 +10,7 @@ from . import __version__
 
 EPILOG = """local mode (default):
   Provider keys: run `drama-studio setup` once (hidden prompt, saved to ~/.drama-studio/keys.env). Env vars
-  KIE_API_KEY / GEMINI_API_KEY / OPENAI_API_KEY also work. Free tools work without any keys.
+  KIE_API_KEY / OPENAI_API_KEY also work. Free tools work without any keys.
   Data (budgets, ledger, images): ~/.drama-studio (override with DRAMA_STUDIO_HOME).
   The edit tools (cut, sync_check, captions, review_pack) need ffmpeg on PATH.
 

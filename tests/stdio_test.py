@@ -1,4 +1,4 @@
-"""Local stdio mode test. ZERO paid calls: the server runs with DRAMA_STUDIO_OFFLINE=1 (every Kie/Gemini/OpenAI call and
+"""Local stdio mode test. ZERO paid calls: the server runs with DRAMA_STUDIO_OFFLINE=1 (every Kie/OpenAI call and
 file upload refuses), keys are absent or fake, and live calls only happen where a refusal or the offline guard stops them.
 
   uv run python tests/stdio_test.py
@@ -13,8 +13,9 @@ from mcp import Client, StdioServerParameters
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONTENT = ROOT / "src" / "drama_studio" / "content"
 UV = shutil.which("uv") or str(pathlib.Path.home() / ".hermes" / "bin" / "uv")
-FAKE = {"KIE_API_KEY": "test-fake-kie-key-1111", "GEMINI_API_KEY": "test-fake-gemini-key-1111",
-        "OPENAI_API_KEY": "test-fake-openai-key-1111"}
+FAKE = {"KIE_API_KEY": "test-fake-kie-key-1111", "OPENAI_API_KEY": "test-fake-openai-key-1111"}
+GONE = "gem" + "ini"   # the removed review/image provider (spelled out of grep's way)
+OLD_KEY = "test-old-unused-key-2222"   # an extra key line left in an old keys.env must be ignored
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cf"
                     "c0f01f0005000201a5b1d6a10000000049454e44ae426082")
 
@@ -50,8 +51,35 @@ def make_clips(d):
                         "-c:a", "aac", "-shortest", str(d / f"T{i + 1}.mp4")], check=True)
 
 
+def cli(home, *args, stdin=""):
+    env = {"DRAMA_STUDIO_HOME": str(home), "PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""),
+           "UV_NO_PROGRESS": "1"}
+    return subprocess.run([UV, "run", "--quiet", "--project", str(ROOT), "drama-studio", *args], env=env, cwd=str(ROOT),
+                          input=stdin, capture_output=True, text=True, timeout=300, start_new_session=True)
+
+
+def keys_cli_checks(tmp):
+    """setup + keys show only Kie and OpenAI; an old keys.env with an extra provider line still works."""
+    kh = tmp / "keys-home"
+    kh.mkdir()
+    (kh / "keys.env").write_text(f"KIE_API_KEY=test-file-kie-3333\n{GONE.upper()}_API_KEY={OLD_KEY}\n")
+    r = cli(kh, "keys")
+    line = r.stdout.strip()
+    ok(r.returncode == 0 and line.startswith("Keys: kie set, openai missing") and line.count(",") == 1,
+       "keys: only kie and openai, old extra key line ignored", line[:60])
+    r = cli(kh, "setup", stdin="\ntest-file-openai-4444\n")
+    out = r.stdout + r.stderr
+    ok(r.returncode == 0 and "KIE_API_KEY" in out and "OPENAI_API_KEY" in out and out.count("[saved]") +
+       out.count("[not set]") == 2 and GONE not in out.lower(), "setup prompts for kie and openai only",
+       out.strip().splitlines()[-1][:70])
+    saved = (kh / "keys.env").read_text()
+    ok("KIE_API_KEY=test-file-kie-3333" in saved and "OPENAI_API_KEY=test-file-openai-4444" in saved
+       and OLD_KEY not in saved, "setup keeps kie, adds openai, drops the unused old line")
+
+
 async def main():
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="drama-studio-stdio-"))
+    keys_cli_checks(tmp)
     home = tmp / "home"
     proj = tmp / "project"
     script = (CONTENT / "example-script.md").read_text()
@@ -71,15 +99,27 @@ async def main():
         d = data(await c.call_tool("start_here", {}))
         ok(d["mode"] == "local" and d["member"] == "local" and d["next"]["stage"] == "setup", "start_here (local mode)",
            d["workflow"])
-        ok(d["keys"] == {"kie": False, "gemini": False, "openai": False} and "KIE_API_KEY" in d["note"],
+        ok(d["keys"] == {"kie": False, "openai": False} and "KIE_API_KEY" in d["note"],
            "start_here sees no keys, points at the env block", d["note"][:80])
         ok(any("any model id" in r for r in d["hard_rules"]), "start_here: models are your choice")
         ed = data(await c.call_tool("start_here", {"stage": "edit"}))
         ok("cut" in ed["current"]["tools"] and "local_kit" not in ed["current"]["tools"], "edit stage uses the cut tool")
         ok({"words", "frames", "review_pack"} <= set(ed["current"]["tools"]) and "Your AI edits it" in ed["current"]["do"]
            and "drama://guide/editing" in ed["current"]["read"], "edit stage is agent-led and points to the guide")
+        rv = data(await c.call_tool("start_here", {"stage": "review"}))["current"]
+        ok(rv.get("agent_led") is True and rv.get("needs_key") is False and "drama://guide/review" in rv["read"]
+           and {"review_pack", "frames", "words", "sync_check"} <= set(rv["tools"]) and "BLOCKER/MAJOR/MINOR" in rv["do"]
+           and "No API key needed" in rv["do"], "review stage is agent-led, needs no key", ",".join(rv["tools"]))
+        pl = data(await c.call_tool("start_here", {"stage": "pilot"}))["current"]
+        ok("drama://guide/review" in pl["do"], "pilot stage reviews with the same guide")
         prompts = [p.name for p in (await c.list_prompts()).prompts]
-        ok("edit_video" in prompts, "edit_video prompt listed", str(prompts))
+        ok("edit_video" in prompts and "review_video" in prompts, "edit_video + review_video prompts listed", str(prompts))
+        rp = (await c.get_prompt("review_video", {"slug": "the-toast"})).messages[0].content.text
+        ok("ads/the-toast/" in rp and "review_pack" in rp and "BLOCKER" in rp and "subagents" in rp,
+           "get_prompt review_video carries the review guide")
+        rg = (await c.read_resource("drama://guide/review")).contents[0].text
+        ok("# Review guide" in rg and "sync_check" in rg and "BLOCKER" in rg and "MINOR" in rg and "dry_run" in rg
+           and "can't hear the audio" in rg, "resource drama://guide/review")
         gp = await c.get_prompt("edit_video", {"slug": "the-toast"})
         gtxt = gp.messages[0].content.text
         ok("ads/the-toast/" in gtxt and "edl.json" in gtxt and "sync_check" in gtxt and "frames" in gtxt,
@@ -88,12 +128,17 @@ async def main():
         ok("# Editing guide" in g and "-nostdin" in g and "1080x1920" in g, "resource drama://guide/editing")
         d = data(await c.call_tool("list_models", {}))
         ok("any model id" in d["note"] and "seedance-2.5" in d["video"], "list_models: recommended + any id", d["note"][:60])
+        ok(set(d["image"]) == {"kie", "openai"} and GONE not in json.dumps(d).lower(),
+           "list_models: image providers kie + openai only")
 
         d = data(await c.call_tool("script_check", {"script_text": script, "facts_text": facts}))
         ok(d["ok"] and not d["fails"], "script_check on the example: no FAIL")
         e = data(await c.call_tool("estimate", {"script_text": script}))
         print("\n[estimate]\n" + e["text"])
         ok(e["budget_credits"] > 0 and e["slug"] == "the-toast" and not e["cost_unknown"], "estimate (Stop 1)")
+        ok(not any(GONE in k.lower() for k in e) and GONE not in (e["text"] + e["stop1_md"]).lower()
+           and e["budget_credits"] == -(-e["kie_credits"] // 10) * 10, "estimate has no extra review line; budget = Kie total",
+           f"{e['kie_credits']} -> {e['budget_credits']} cr")
         budget_cr = e["budget_credits"]
         u = data(await c.call_tool("estimate", {"script_text": script, "dialogue_model": "acme/talker-9"}))
         ok(u["cost_unknown"] == ["acme/talker-9"] and u["warnings"] and "COST UNKNOWN" in u["text"]
@@ -147,34 +192,29 @@ async def main():
            "make_image manual: free, local ref path accepted")
         img = {"slug": "the-toast", "ref_id": "maya-face", "prompt": "portrait of Maya", "image_urls": [str(face)],
                "project_dir": str(proj)}
-        for prov, env_name in (("kie", "KIE_API_KEY"), ("gemini", "GEMINI_API_KEY"), ("openai", "OPENAI_API_KEY")):
+        for prov, env_name in (("kie", "KIE_API_KEY"), ("openai", "OPENAI_API_KEY")):
             d = data(await c.call_tool("make_image", {**img, "provider": prov}))
             ok(d["dry_run"] and d["budget_ok"] is True and d["key_present"] is False, f"make_image {prov} dry_run",
                f"{d['plan']['model']}: {d['plan']['credits']} cr")
             d = data(await c.call_tool("make_image", {**img, "provider": prov, "dry_run": False}))
             ok(d.get("error") == "refused" and env_name in d["reason"], f"make_image {prov} live refuses without {env_name}")
-        d = data(await c.call_tool("make_image", {**img, "provider": "gemini", "model": "gemini-9-ultra-image"}))
-        ok(d["plan"]["credits"] is None and "usd_per_image" in d["warning"], "make_image unknown gemini model warns")
-        d = data(await c.call_tool("make_image", {**img, "provider": "gemini", "model": "gemini-9-ultra-image",
+        d = data(await c.call_tool("make_image", {**img, "provider": GONE}))
+        ok("unknown provider" in d.get("error", "") and "kie, openai, manual" in d["error"],
+           f"make_image provider={GONE} rejected as unknown", d.get("error", "")[:70])
+        d = data(await c.call_tool("make_image", {**img, "provider": "openai", "model": "acme-image-9"}))
+        ok(d["plan"]["credits"] is None and "usd_per_image" in d["warning"], "make_image unknown openai model warns")
+        d = data(await c.call_tool("make_image", {**img, "provider": "openai", "model": "acme-image-9",
                                                   "dry_run": False}))
         ok(d.get("error") == "refused" and "cost unknown" in d["reason"], "make_image unknown model live refuses w/o price")
-        d = data(await c.call_tool("make_image", {**img, "provider": "gemini", "model": "gemini-9-ultra-image",
+        d = data(await c.call_tool("make_image", {**img, "provider": "openai", "model": "acme-image-9",
                                                   "usd_per_image": 0.1}))
-        ok(d["plan"]["credits"] == 21 and d["budget_ok"] is True, "make_image usd_per_image override priced",
+        ok(d["plan"]["credits"] == 22 and d["budget_ok"] is True, "make_image usd_per_image override priced",
            d["plan"]["billing"])
         d = data(await c.call_tool("make_image", {**img, "provider": "kie", "model": "acme/image-z", "credits": 6}))
         ok(d["plan"]["credits"] == 6 and d["plan"]["kie_model"] == "acme/image-z", "make_image kie any model id + credits")
 
         cut_out = proj / "ads" / "the-toast" / "edit" / "clean.mp4"
-        d = data(await c.call_tool("gemini_review", {"slug": "the-toast", "video_url": str(clips / "T1.mp4")}))
-        ok(d["dry_run"] and 3.5 < d["video_s"] < 4.5 and d["credits_equiv"] > 0,
-           "gemini_review dry_run on a local file (duration read locally)", f"{d['video_s']}s {d['credits_equiv']} cr")
-        d = data(await c.call_tool("gemini_review", {"slug": "the-toast", "video_url": str(clips / "T1.mp4"),
-                                                     "dry_run": False}))
-        ok(d.get("error") == "refused" and "GEMINI_API_KEY" in d["reason"], "gemini_review live refuses without GEMINI_API_KEY")
-        d = data(await c.call_tool("gemini_review", {"slug": "the-toast", "video_url": str(clips / "T1.mp4"),
-                                                     "model": "gemini-9-pro", "dry_run": False}))
-        ok(d.get("error") == "refused" and "cost unknown" in d["reason"], "gemini_review unknown model needs a price")
+        ok(not any(GONE in t for t in tools), f"no {GONE}_review tool")
 
         # ---------------- edit tools on synthetic ffmpeg clips
         edl = proj / "ads" / "the-toast" / "edit" / "edl.json"
@@ -187,7 +227,7 @@ async def main():
            f"{d.get('duration_s')}s {d.get('error', '')}")
         d = data(await c.call_tool("sync_check", {"video": str(cut_out)}))
         print("[sync_check]", [(x["id"], x.get("vid_off"), x.get("aud_off")) for x in d["clips"]])
-        ok(d["in_sync"], "sync_check tool: every clip 0.00")
+        ok(d["in_sync"] and "drama://guide/review" in d["next"], "sync_check tool: every clip 0.00, next = agent review")
         fin = proj / "out" / "final.mp4"
         d = data(await c.call_tool("captions", {"video": str(cut_out), "out": str(fin),
                                                 "cues": [{"at": 0.2, "end": 1.4, "text": "You came empty-handed."},
@@ -236,7 +276,7 @@ async def main():
     # ---------------- fake keys present: gates still hold, offline guard stops network, keys never echoed
     async with server(home, FAKE) as c:
         d = data(await c.call_tool("start_here", {"stage": "refs"}))
-        ok(d["keys"] == {"kie": True, "gemini": True, "openai": True}, "keys from env are seen (not echoed)")
+        ok(d["keys"] == {"kie": True, "openai": True}, "keys from env are seen (not echoed)")
         d = data(await c.call_tool("budget", {"action": "status", "slug": "the-toast"}))
         ok(d["approved"] and d["approved_credits"] == budget_cr, "budget persists in DRAMA_STUDIO_HOME across restarts")
         d = data(await c.call_tool("render_clip", {**clip, "dry_run": False}))
@@ -245,8 +285,8 @@ async def main():
         d = data(await c.call_tool("render_clip", {**clip, "image_urls": [], "dry_run": False, "duration": 30,
                                                    "resolution": "1080p"}))
         ok(d.get("error") == "refused" and "over budget" in d["reason"], "render_clip over budget refused")
-        d2 = data(await c.call_tool("make_image", {**img, "provider": "gemini", "dry_run": False}))
-        ok("not billed" in d2.get("error", ""), "make_image gemini live: offline guard, not billed")
+        d2 = data(await c.call_tool("make_image", {**img, "provider": "openai", "dry_run": False}))
+        ok("not billed" in d2.get("error", ""), "make_image openai live: offline guard, not billed")
         d3 = data(await c.call_tool("budget", {"action": "kie_credits"}))
         ok("offline" in d3.get("error", ""), "kie_credits blocked offline")
         blob = json.dumps([d, d2, d3])

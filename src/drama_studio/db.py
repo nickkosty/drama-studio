@@ -1,9 +1,9 @@
 """SQLite store at <data dir>/studio.db (hosted: $DATA_DIR, default ./data; local stdio mode: $DRAMA_STUDIO_HOME,
 default ~/.drama-studio, single member "local"): member keys (sha256 only), usage log, per-member per-ad budgets + ledger.
 
-Never stores Kie/Gemini/OpenAI keys. Ledger status: reserved (task submitted, not settled) and billed count as spent;
-failed counts 0 (Kie doesn't bill failed tasks). Gemini calls are recorded in credit-equivalents so one number
-covers the whole ad.
+Never stores Kie/OpenAI keys. Ledger status: reserved (task submitted, not settled) and billed count as spent;
+failed counts 0 (Kie doesn't bill failed tasks). OpenAI images are recorded in credit-equivalents so one
+number covers the whole ad.
 """
 import datetime, hashlib, json, os, pathlib, re, secrets, sqlite3, threading, uuid
 
@@ -130,7 +130,7 @@ def member_for_key(key):
 
 def log_usage(member, tool, ok, est_credits=0, spent_credits=0, dry_run=False, error=None, provider=None):
     """est_credits: what the call costs or would cost (dry runs and refusals too); spent_credits: actually reserved.
-    provider: kie | gemini | openai | manual for image calls (None otherwise)."""
+    provider: kie | openai | manual for image calls (None otherwise)."""
     _q("INSERT INTO usage(member, tool, at, ok, est_credits, spent_credits, dry_run, error, provider) "
        "VALUES (?,?,?,?,?,?,?,?,?)",
        (member, tool, now(), 1 if ok else 0, int(est_credits or 0), int(spent_credits or 0), 1 if dry_run else 0,

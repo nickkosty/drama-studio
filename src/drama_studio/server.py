@@ -6,7 +6,7 @@ Two modes, same tools:
     ($DRAMA_STUDIO_HOME). Local file paths work as refs; the edit kit runs as MCP tools (cut, sync_check, captions,
     review_pack, download).
   hosted (`drama-studio serve`): streamable HTTP at /mcp, `Authorization: Bearer <member key>` on every request,
-    provider keys per request in headers X-Kie-Key / X-Gemini-Key / X-OpenAI-Key, media URL-in/URL-out.
+    provider keys per request in headers X-Kie-Key / X-OpenAI-Key, media URL-in/URL-out.
 Provider keys are never stored, logged or echoed.
 """
 import json, os, pathlib, re, tempfile, time
@@ -18,8 +18,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
 from . import builders, db
-from .engine import cues as cues_mod, estimate as est_mod, images, kie, prices, review, script_check as sc_mod
-from .engine.gemini import Client as GeminiClient, GeminiError, models as gemini_models
+from .engine import cues as cues_mod, estimate as est_mod, images, kie, prices, script_check as sc_mod
 from .engine.scriptfmt import parse_script
 
 PKG = pathlib.Path(__file__).resolve().parent
@@ -34,7 +33,7 @@ def _read(p):
 
 _MODE = {"local": False}
 LOCAL_MEMBER = "local"
-ENV_KEY = {"kie": "KIE_API_KEY", "gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}
+ENV_KEY = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY"}
 
 
 def is_local():
@@ -44,19 +43,22 @@ def is_local():
 INSTRUCTIONS = """drama-studio teaches the drama-ad method and gives production tools so the member builds their OWN ad.
 Call `start_here` first (it returns the workflow and which tool to call next). Free tools: start_here, script_check,
 estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
-make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|gemini|openai (X-Kie-Key /
-X-Gemini-Key / X-OpenAI-Key), render_clip (X-Kie-Key), gemini_review (X-Gemini-Key). They default to dry_run=true and
+make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
+X-OpenAI-Key) and render_clip (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
 or over it. Models are the member's choice (list_models shows recommended ones; any model id works, unknown ids need
-the member's price before a live run). Media is URL-in/URL-out; editing runs on the member's machine with the local kit."""
+the member's price before a live run). Media is URL-in/URL-out; editing runs on the member's machine with the local kit. You review the cut yourself
+like a human editor (drama://guide/review, prompt review_video) and fix it."""
 
 LOCAL_INSTRUCTIONS = """drama-studio (local) teaches the drama-ad method and gives production tools so the member builds their
 OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). Free tools:
 start_here, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
 caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, captions,
 review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
-prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. Paid tools use the member's own keys from env vars KIE_API_KEY / GEMINI_API_KEY /
-OPENAI_API_KEY: make_image provider=kie|gemini|openai, render_clip, gemini_review. They default to dry_run=true and
+prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
+cut yourself the same way (drama://guide/review, prompt review_video): frame sheets, transcript vs script, sync, a
+timestamped BLOCKER/MAJOR/MINOR fix list, then fix it. Paid tools use the member's own keys from env vars KIE_API_KEY /
+OPENAI_API_KEY: make_image provider=kie|openai and render_clip. They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said
 yes) or over it. Models are the member's choice: list_models shows recommended ones; any model id works, unknown ids
 need the member's price before a live run. Local file paths work as references (uploaded to Kie's file host when a
@@ -80,7 +82,7 @@ def _bearer(h):
     return a[7:].strip() if a.lower().startswith("bearer ") else ""
 
 
-SECRET_HEADERS = ("x-kie-key", "x-gemini-key", "x-openai-key")
+SECRET_HEADERS = ("x-kie-key", "x-openai-key")
 
 
 def _secrets(h):
@@ -131,7 +133,7 @@ async def _call(ctx, tool, fn):
 def _local_headers():
     """Local mode: provider keys from the env (the MCP client's env block), shaped like the hosted headers."""
     from . import keys
-    return {"x-kie-key": keys.get("kie"), "x-gemini-key": keys.get("gemini"), "x-openai-key": keys.get("openai")}
+    return {"x-kie-key": keys.get("kie"), "x-openai-key": keys.get("openai")}
 
 
 def _missing(prov):
@@ -202,7 +204,7 @@ STAGES = [
     {"stage": "setup", "do": "Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts, "
      "install the local kit once.", "tools": ["local_kit"], "member_stop": False},
     {"stage": "concept", "do": "Research a proven drama ad + buyer reviews; shortlist 3 concepts (keep the engine, change "
-     "story/setting/evidence object); member picks one.", "tools": ["gemini_review mode=breakdown (optional, paid)"],
+     "story/setting/evidence object); member picks one.", "tools": [],
      "member_stop": False, "read": ["drama://playbook", "drama://rules/concept-and-script"]},
     {"stage": "script", "do": "Write SCRIPT.md in the engine format; script_check until no FAIL; one script-doctor pass; "
      "read it aloud.", "tools": ["script_check"], "member_stop": False,
@@ -212,7 +214,8 @@ STAGES = [
     {"stage": "refs", "do": "Face lock -> full body -> sheet per character; one empty master per room; real product photos.",
      "tools": ["build_character_prompt", "build_room_prompt", "make_image", "task_status"], "member_stop": False,
      "read": ["drama://rules/video-prompting"]},
-    {"stage": "pilot", "do": "Render the climax two-hander first; cut voice refs from it.",
+    {"stage": "pilot", "do": "Render the climax two-hander first; cut voice refs from it; review it yourself with "
+     "drama://guide/review (same fix list as the final review) before Stop 2.",
      "tools": ["build_video_prompt", "render_clip", "task_status"], "member_stop": False},
     {"stage": "stop2", "do": "Member watches the pilot: render the rest / fix voices / fix faces / stop.", "tools": [],
      "member_stop": True},
@@ -223,8 +226,12 @@ STAGES = [
      "kit sync (every clip 0.00), look at the frames at every cut, fix and make a v2 when something looks off.",
      "tools": ["local_kit"], "member_stop": False,
      "read": ["drama://guide/editing", "drama://rules/production", "drama://kit/recipes"]},
-    {"stage": "review", "do": "Kit review pack (frame sheets) + gemini_review mode=review on a public URL of the cut; fix "
-     "every BLOCKER/MAJOR.", "tools": ["gemini_review"], "member_stop": False},
+    {"stage": "review", "do": "Your AI reviews the cut like a human editor (drama://guide/review, prompt review_video): "
+     "kit pack -> OPEN every sheet; frames at every cut; transcript vs script line by line; kit sync (every clip 0.00); "
+     "size/fps/duration/loudness; the AI-video failure checklist. Write a timestamped BLOCKER/MAJOR/MINOR fix list with "
+     "the smallest fix each, fix every BLOCKER/MAJOR (re-cut, trim, insert, or re-render one take: dry_run first, inside "
+     "the budget), make v2 and review again. No API key needed.", "tools": ["local_kit"], "agent_led": True,
+     "needs_key": False, "member_stop": False, "read": ["drama://guide/review", "drama://guide/editing"]},
     {"stage": "captions", "do": "Word times (kit words) -> caption_cues -> kit burn at 1080 by 1920.",
      "tools": ["caption_cues", "local_kit"], "member_stop": False},
     {"stage": "final", "do": "Spot-check captions at 5+ timestamps, review pack on the final, budget status; send the "
@@ -245,14 +252,18 @@ def _stages():
         if "local_kit" in st["tools"]:
             st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
                 "setup": ["list_models"], "edit": ["words", "review_pack", "cut", "sync_check", "frames"],
+                "review": ["review_pack", "frames", "words", "sync_check", "cut"],
                 "captions": ["words", "captions"]}.get(st["stage"], [])
         if st["stage"] == "setup":
             st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts, "
                         "check ffmpeg is installed (ffmpeg -version).")
         elif st["stage"] == "review":
-            st["tools"] = ["review_pack", "gemini_review"]
-            st["do"] = ("review_pack (frame sheets) + gemini_review mode=review on the cut (local path is fine); fix "
-                        "every BLOCKER/MAJOR.")
+            st["do"] = ("Your AI reviews the cut like a human editor (drama://guide/review, prompt review_video): "
+                        "review_pack and OPEN every sheet; frames cuts=true and look at every cut; words on the cut vs "
+                        "the script line by line; sync_check (every clip 0.00); ffprobe size/fps/duration + loudness; "
+                        "the AI-video failure checklist. Write a timestamped BLOCKER/MAJOR/MINOR fix list with the "
+                        "smallest fix each, fix every BLOCKER/MAJOR (re-cut, trim, insert, or re-render one take with "
+                        "render_clip dry_run first, inside the budget), make v2 and review again. No API key needed.")
         elif st["stage"] == "edit":
             st["do"] = ("Your AI edits it; the tools do the precise parts. Follow drama://guide/editing (prompt "
                         "edit_video): words per clip, review_pack/frames and LOOK at the frames, decide every in/out "
@@ -266,7 +277,7 @@ def _stages():
 
 
 @mcp.tool(description="Models you can use and their prices: the recommended ones (what works well today) for video "
-          "renders, reference images per provider and Gemini review. Models are your choice: pass any model id your "
+          "renders and reference images per provider. Models are your choice: pass any model id your "
           "provider supports; unknown ids need your price before a live run (credits_per_second / credits / "
           "usd_per_image). Free.")
 async def list_models(ctx: Context) -> dict[str, Any]:
@@ -281,26 +292,26 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
         stages = _stages()
         names = [s["stage"] for s in stages]
         out = {"member": member, "mode": "local" if is_local() else "hosted", "workflow": " -> ".join(names),
-               "keys": {"kie": bool((h.get("x-kie-key") or "").strip()), "gemini": bool((h.get("x-gemini-key") or "").strip()),
+               "keys": {"kie": bool((h.get("x-kie-key") or "").strip()),
                         "openai": bool((h.get("x-openai-key") or "").strip())},
                "hard_rules": [
                    "You build your OWN ad from your own FACTS; claim nothing that is not in FACTS.",
                    "One budget per ad approved at Stop 1; paid tools default to dry_run=true and refuse without/over it.",
                    ("Never paste API keys in chat: the member saves them once with `drama-studio setup` in their own "
                     "terminal (hidden prompt)." if is_local() else
-                    "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, X-Gemini-Key, "
-                    "optional X-OpenAI-Key)."),
+                    "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, optional "
+                    "X-OpenAI-Key)."),
                    "Models are your choice: list_models shows the recommended ones (what works well today), or pass "
                    "any model id your provider supports (unknown ids need your price before a live run).",
-                   ("Reference stills: make_image with provider kie, gemini, openai or manual (ChatGPT, Midjourney or "
+                   ("Reference stills: make_image with provider kie, openai or manual (ChatGPT, Midjourney or "
                     "any image app, then pass the local file path)." if is_local() else
-                    "Reference stills: make_image with provider kie, gemini, openai or manual (ChatGPT, Midjourney or "
+                    "Reference stills: make_image with provider kie, openai or manual (ChatGPT, Midjourney or "
                     "any image app, then a public URL)."),
                    ("Local file paths work as references (auto-uploaded to Kie's file host when a URL is needed); "
                     "you edit the video yourself (drama://guide/editing): words, frames, review_pack, cut, sync_check "
                     "and captions do the precise parts (need ffmpeg)." if is_local() else
                     "Media is URL-in/URL-out; editing runs locally with the kit (local_kit).")],
-               "resources": ["drama://method", "drama://guide/editing", "drama://playbook", "drama://rules/concept-and-script",
+               "resources": ["drama://method", "drama://guide/editing", "drama://guide/review", "drama://playbook", "drama://rules/concept-and-script",
                              "drama://rules/video-prompting", "drama://rules/production", "drama://templates/script",
                              "drama://templates/facts", "drama://templates/edl", "drama://examples/script",
                              "drama://examples/facts", "drama://kit/recipes", "drama://kit/files"]}
@@ -326,7 +337,7 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
                            f"their own terminal: {__import__('drama_studio.keys', fromlist=['x']).SETUP_CMD} "
                            f"(hidden prompt; never paste keys in chat)")
         elif missing:
-            hdr = {"kie": "X-Kie-Key", "gemini": "X-Gemini-Key", "openai": "X-OpenAI-Key"}
+            hdr = {"kie": "X-Kie-Key", "openai": "X-OpenAI-Key"}
             out["note"] = (f"no {' / '.join(missing)} key header: free tools (and make_image provider=manual) work; a "
                            f"paid tool needs its provider's header ({', '.join(hdr[k] for k in missing)}) in your MCP "
                            f"client config")
@@ -351,21 +362,20 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "") -> 
 
 
 @mcp.tool(description="STOP 1 estimate from a script, no network: takes per beat, model + seconds + credits per take, "
-          "re-roll room, Gemini review, total credits + USD, and `stop1_md` (every spoken line + the table) to show the "
+          "re-roll room, total credits + USD, and `stop1_md` (every spoken line + the table) to show the "
           "member. Ask the member to approve ONE budget, then call budget action=approve member_confirmed=true. "
           "Models are your choice (defaults are suggestions; any id works). For ids not in the price table pass "
           "credits_per_second={model_id: credits per second} or those takes show cost unknown.")
 async def estimate(ctx: Context, script_text: str, slug: str = "", resolution: str = "480p",
                    dialogue_model: str = "seedance-2.5", insert_model: str = "wan-3.0", close_model: str = "wan-3.0",
-                   reroll_pct: float = 25, review_passes: int = 3, pad_ref_video: bool = True, upscale: bool = False,
+                   reroll_pct: float = 25, pad_ref_video: bool = True, upscale: bool = False,
                    max_take: int = 15, line_s: float = 2.8,
                    credits_per_second: dict[str, float] | None = None) -> dict[str, Any]:
     def fn(member, h):
         if resolution not in RES:
             raise ValueError(f"resolution must be one of {RES}")
         e = est_mod.estimate(script_text, resolution=resolution, dialogue_model=dialogue_model, insert_model=insert_model,
-                             close_model=close_model, reroll_pct=reroll_pct, review_passes=review_passes,
-                             pad_ref_video=pad_ref_video, upscale=upscale, max_take=max_take, line_s=line_s,
+                             close_model=close_model, reroll_pct=reroll_pct, pad_ref_video=pad_ref_video, upscale=upscale, max_take=max_take, line_s=line_s,
                              credits_per_second=credits_per_second)
         meta, beats = parse_script(script_text)
         s = db.slugify(slug or meta.get("slug") or meta.get("title") or "")
@@ -457,13 +467,13 @@ def _settle(member, key, entry):
     return st, urls, why, e
 
 
-PROVIDERS = ("kie", "gemini", "openai", "manual")
-KEY_HEADER = {"kie": "X-Kie-Key", "gemini": "X-Gemini-Key", "openai": "X-OpenAI-Key"}
+PROVIDERS = ("kie", "openai", "manual")
+KEY_HEADER = {"kie": "X-Kie-Key", "openai": "X-OpenAI-Key"}
 
 
 def _manual_image(prompt, imgs, aspect_ratio):
     mj = f" --ar {aspect_ratio}" if re.fullmatch(r"\d+:\d+", str(aspect_ratio or "")) else ""
-    steps = ["Open ChatGPT (image generation), Midjourney, the Gemini app or any image app you like.",
+    steps = ["Open ChatGPT (image generation), Midjourney or any image app you like.",
              (f"Download and attach the {len(imgs)} reference image(s) in `attach`, then paste `prompt`."
               if imgs else "Paste `prompt` (text to image, nothing to attach)."),
              f"Ask for a {aspect_ratio} image (Midjourney: add{mj or ' the aspect ratio flag'} at the end).",
@@ -480,7 +490,7 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
                 credits=0, usd_per_image=0, extra_input=None, project_dir=""):
     prov = str(provider or "kie").strip().lower()
     if prov not in PROVIDERS:
-        raise ValueError(f"provider must be one of {', '.join(PROVIDERS)}")
+        raise ValueError(f"unknown provider '{prov}': provider must be one of {', '.join(PROVIDERS)}")
     if not prompt.strip():
         raise ValueError("prompt is required (build one with build_character_prompt / build_room_prompt)")
     imgs = _urls("image_urls", image_urls)
@@ -508,7 +518,7 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
                 "aspect_ratio": aspect_ratio, "image_urls": imgs, "prompt_chars": len(prompt), "credits": cost,
                 "usd": None if cost is None else round(cost * prices.CREDIT_USD, 3), "extra_input": extra_input or {}}
     else:
-        mk = (model or "").strip() or (images.gemini_model() if prov == "gemini" else images.openai_model())
+        mk = (model or "").strip() or images.openai_model()
         q = str(quality or "medium").lower()
         usd, note = prices.image_usd(prov, mk, q, aspect_ratio, len(imgs), usd_per_image or None)
         cost = prices.usd_to_credits(usd)
@@ -565,11 +575,8 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
         return {"ok": True, "provider": "kie", "submitted": task_id, "credits": cost, "_spent": cost, "_provider": prov,
                 "next": f"task_status task_id={task_id}", "budget": db.budget_status(member, slug)}
     try:
-        if prov == "gemini":
-            data, mime, used = images.gemini_image(key, prompt, imgs, aspect_ratio, mk, allow_local=is_local())
-        else:
-            data, mime, used = images.openai_image(key, prompt, imgs, aspect_ratio, plan["quality"], mk,
-                                                   allow_local=is_local())
+        data, mime, used = images.openai_image(key, prompt, imgs, aspect_ratio, plan["quality"], mk,
+                                               allow_local=is_local())
     except Exception as e:  # noqa: BLE001 - treat as not billed
         db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
         return {"error": f"{prov} image failed (not billed)", "reason": _scrub(e, h)[:400], "_provider": prov}
@@ -604,12 +611,12 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
 
 
 @mcp.tool(description="Make ONE reference still (face lock, full body, sheet, room) with the generator you choose. "
-          "provider: 'kie' (returns task_id, poll task_status), 'gemini', 'openai' (quality low|medium|high), or "
+          "provider: 'kie' (returns task_id, poll task_status), 'openai' (quality low|medium|high), or "
           "'manual' (free, no network: returns the prompt + steps for ChatGPT, Midjourney or any image app). "
           "model: your choice, any id the provider supports (list_models shows recommended ones; ids not in the "
-          "price table need credits= for kie or usd_per_image= for gemini/openai before a live run). extra_input "
+          "price table need credits= for kie or usd_per_image= for openai before a live run). extra_input "
           "(kie): extra fields merged into the Kie request. image_urls are reference images (public URLs; local "
-          "mode also takes local file paths). Hosted: gemini/openai results come back as a public URL valid 48 h. "
+          "mode also takes local file paths). Hosted: openai results come back as a public URL valid 48 h. "
           "Local: saved to <project_dir>/ads/<slug>/refs/ (or ~/.drama-studio/files) and also uploaded to Kie's file "
           "host when KIE_API_KEY is set. Paid providers count against the ad budget, default dry_run=true and refuse "
           "without their key, without an approved budget or over it.")
@@ -800,78 +807,6 @@ async def task_status(ctx: Context, task_id: str) -> dict[str, Any]:
     return await _call(ctx, "task_status", lambda m, h: _task_status(m, h, task_id))
 
 
-# ---------------------------------------------------------------- paid: Gemini
-
-@mcp.tool(description="Gemini watches a video WITH sound, using YOUR Gemini key. mode=breakdown: shot map JSON of "
-          "a reference ad (an edit template). mode=review: timestamped BLOCKER/MAJOR/MINOR fix list for your cut (pass "
-          "script_text and optionally reference_breakdown). video_url: public URL (local mode: a local file path "
-          "works too). model: your choice, any Gemini model id (default: the recommended list, see list_models); ids "
-          "not in the price table need credits= (credit equivalent per call) before a live run. Counts against the "
-          "ad budget in credit equivalents. dry_run defaults to true (pass duration_s, or it is read from the video).")
-async def gemini_review(ctx: Context, slug: str, video_url: str, mode: str = "review", script_text: str = "",
-                        reference_breakdown: str = "", duration_s: float = 0, dry_run: bool = True, model: str = "",
-                        credits: float = 0) -> dict[str, Any]:
-    def fn(member, h):
-        if not slug:
-            raise ValueError("slug is required")
-        url = _urls("video_url", [video_url])[0]
-        prompt = review.build_prompt(mode, script_text or None, reference_breakdown or None)
-        mid = (model or "").strip()
-        known = not mid or mid in prices.GEMINI_REVIEW_MODELS or mid in gemini_models()
-        dur = float(duration_s or 0) or review.probe_duration(url)
-        if credits:
-            cost = int(credits)
-            usd = cost * prices.CREDIT_USD
-        elif known:
-            usd = prices.gemini_usd(dur, 1)
-            cost = prices.usd_to_credits(usd)
-        else:
-            usd, cost = None, None
-        warn = None if cost is not None else _unknown("credits (credit equivalent for one review call)")
-        if cost is None:
-            ok, reason = None, warn
-        else:
-            ok, reason = db.check(member, slug, cost)
-        key = (h.get("x-gemini-key") or "").strip()
-        models_used = [mid] if mid else gemini_models()
-        if _dry(dry_run):
-            out = {"dry_run": True, "mode": mode, "video_s": round(dur, 1),
-                   "est_usd": None if usd is None else round(usd, 4), "credits_equiv": cost, "budget_ok": ok,
-                   "budget_reason": reason, "gemini_key_present": bool(key), "models": models_used}
-            if warn:
-                out["warning"] = warn
-            return out
-        if cost is None:
-            return {"error": "refused", "reason": warn}
-        if not key:
-            return {"error": "refused", "reason": _missing("gemini")}
-        if not ok:
-            return {"error": "refused", "reason": reason}
-        entry = db.reserve(member, slug, "gemini", cost, clip=f"gemini-{mode}", model=models_used[0])
-        try:
-            res = review.run_live(GeminiClient(key), url, prompt, models_used)
-        except Exception as e:  # noqa: BLE001
-            db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
-            return {"error": "gemini failed (not billed)", "reason": _scrub(e, h)[:400]}
-        db.update(member, entry, status="billed", model=res["model"])
-        txt = res["text"]
-        out = {"ok": True, "mode": mode, "model": res["model"], "credits_equiv": cost, "_spent": cost,
-               "budget": db.budget_status(member, slug)}
-        if mode == "breakdown":
-            t = txt.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-            try:
-                out["breakdown"] = json.loads(t)
-            except ValueError:
-                out["error"], out["raw"] = "Gemini returned invalid JSON (billed)", t[:4000]
-        else:
-            out["review_md"] = txt
-            out["blockers"] = sum(1 for line in txt.splitlines() if "BLOCKER" in line)
-            out["majors"] = sum(1 for line in txt.splitlines() if "MAJOR" in line)
-            out["next"] = "fix every BLOCKER/MAJOR, re-cut locally, re-review until none"
-        return out
-    return await _call(ctx, "gemini_review", fn)
-
-
 # ---------------------------------------------------------------- captions + local kit
 
 @mcp.tool(description="Caption cues from word timings: words=[{w, s, e}] (seconds, from faster-whisper or any "
@@ -950,7 +885,7 @@ async def cut(ctx: Context, edl_path: str, out: str = "") -> dict[str, Any]:
 async def sync_check(ctx: Context, video: str) -> dict[str, Any]:
     def fn(member, h):
         r = _kit()[1].check(_file(video, "video"))
-        r["next"] = ("review_pack + gemini_review on the cut" if r["in_sync"] else
+        r["next"] = ("review the cut yourself: drama://guide/review (prompt review_video)" if r["in_sync"] else
                      "re-cut the clips listed in `off` with cut (never re-encode segments separately)")
         return r
     return await _call(ctx, "sync_check", fn)
@@ -1097,6 +1032,9 @@ RESOURCES = {
     "drama://method": ("method.md", "The method: start-here guide, research to final, 3 member stops"),
     "drama://guide/editing": ("editing.md", "Editing guide for the AI: watch the takes, decide every cut, write the "
                               "EDL, check sync and every cut frame, music, captions, final check, iterate"),
+    "drama://guide/review": ("review.md", "Review guide for the AI: review the cut like a human editor (frame sheets, "
+                             "transcript vs script, sync, loudness, AI-video failure checklist) -> timestamped "
+                             "BLOCKER/MAJOR/MINOR fix list -> smallest fix -> v2"),
     "drama://playbook": ("playbook.md", "Playbook: what to make next (80/20, iteration grid, cheapest test, hooks)"),
     "drama://rules/concept-and-script": ("concept-and-script.md", "Concept and script rules, script-doctor pass, close"),
     "drama://rules/video-prompting": ("video-prompting.md", "Video prompting rules (takes, model choice, failure modes, refs)"),
@@ -1182,6 +1120,22 @@ def prompt_edit_video(slug: str = "", project_dir: str = "") -> str:
             "something looks off, make a v2 and tell me what changed.\n\n" + _read(CONTENT / "editing.md"))
 
 
+@mcp.prompt(name="review_video", description="Review the cut (or the pilot) yourself like a human editor: sheets, "
+            "transcript vs script, sync, loudness, failure checklist -> timestamped BLOCKER/MAJOR/MINOR fix list -> fix "
+            "-> v2")
+def prompt_review_video(slug: str = "", video: str = "", project_dir: str = "") -> str:
+    where = f"ads/{slug}/" if slug else "ads/<slug>/"
+    if project_dir:
+        where = f"{project_dir.rstrip('/')}/{where}"
+    what = video or f"{where}edit/clean.mp4 (or out/final.mp4, or the pilot clip)"
+    return (f"Review {what} yourself, the way a senior human editor would, then fix it. The script is "
+            f"{where}SCRIPT.md. Use the drama-studio tools (review_pack, frames, words, sync_check, cut) for the "
+            "precise parts and OPEN every sheet and PNG they return. If you can run subagents, give 2-3 reviewers "
+            "separate sheets in parallel and merge their lists. Follow this guide step by step and finish with the "
+            "timestamped BLOCKER/MAJOR/MINOR fix list, the fixes you made, and what I should listen for when I "
+            "watch it.\n\n" + _read(CONTENT / "review.md"))
+
+
 @mcp.prompt(name="video_prompt_rules", description="The video prompting rules to apply when writing take prompts")
 def prompt_video_rules() -> str:
     return "Apply these rules to every take prompt (build_video_prompt does most of it):\n\n" + _read(CONTENT / "video-prompting.md")
@@ -1205,7 +1159,7 @@ _MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"RIFF", 
 
 @mcp.custom_route("/files/{name}", methods=["GET", "HEAD"])
 async def hosted_file(request: Request):
-    """Images made by make_image (gemini/openai). Public by design so render providers can fetch them as refs:
+    """Images made by make_image (openai). Public by design so render providers can fetch them as refs:
     unguessable uuid names, deleted after 48 h, no listing."""
     p = images.file_path(request.path_params.get("name", ""))
     if not p:

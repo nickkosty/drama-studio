@@ -4,8 +4,7 @@ Models are the member's choice. This table only prices the models that work well
 allowed and priced by the member (credits_per_second / credits / usd_per_image overrides). Without a price an
 unknown model still dry-runs, but live calls refuse until the member passes one.
 
-verify at https://kie.ai/pricing  (https://ai.google.dev/gemini-api/docs/pricing for Gemini,
-https://developers.openai.com/api/docs/pricing for OpenAI images)
+verify at https://kie.ai/pricing  (https://developers.openai.com/api/docs/pricing for OpenAI images)
 Kie labels some of these as beta prices; update this file when they change. Last checked: Nov 2026.
 
 Kie bills video per second of output; models with a "with_video" rate bill reference-video seconds + output
@@ -62,18 +61,8 @@ def image_key(name):
     return next((mk for mk, m in KIE_IMAGE.items() if m["api"] == k), None)
 
 
-# ---------------------------------------------------------------- make_image: Gemini + OpenAI stills
+# ---------------------------------------------------------------- make_image: OpenAI stills
 # Billed by the provider to the member's own key; converted to credit equivalents so the ad keeps one budget number.
-
-# verify at https://ai.google.dev/gemini-api/docs/pricing  (USD per output image at 1K; Last checked: Nov 2026)
-GEMINI_IMAGE_MODEL = "gemini-3.1-flash-image"     # "Nano Banana 2"; override with env GEMINI_IMAGE_MODEL
-GEMINI_IMAGE_USD = {
-    "gemini-3.1-flash-image": 0.067,      # verify
-    "gemini-nano-banana-2.1": 0.0336,     # verify
-    "gemini-3.1-flash-lite-image": 0.0336,  # verify
-    "gemini-2.5-flash-image": 0.039,      # verify (original "nano banana"; deprecated by Google)
-}
-GEMINI_IMAGE_REF_USD = 0.001              # verify: input tokens per attached reference image + prompt
 
 # verify at https://developers.openai.com/api/docs/pricing  (USD per image; Last checked: Nov 2026)
 OPENAI_IMAGE_MODEL = "gpt-image-2.5-sunburst"     # override with env OPENAI_IMAGE_MODEL
@@ -106,15 +95,9 @@ def openai_size(aspect_ratio):
 
 
 def image_usd(provider, model, quality="medium", aspect_ratio="9:16", n_refs=0, usd_per_image=None):
-    """USD for one still from a paid provider (gemini | openai). Returns (usd, billing_note); usd is None when the
+    """USD for one still from a paid provider (openai). Returns (usd, billing_note); usd is None when the
     model is not in the table and no usd_per_image was passed (cost unknown)."""
     over = float(usd_per_image) if usd_per_image else None
-    if provider == "gemini":
-        per = over if over is not None else GEMINI_IMAGE_USD.get(model)
-        if per is None:
-            return None, f"cost unknown: '{model}' is not in the price table (pass usd_per_image)"
-        usd = per + GEMINI_IMAGE_REF_USD * (1 + n_refs)
-        return usd, f"~${per}/image{' (your price)' if over is not None else ''} + inputs (verify)"
     if provider == "openai":
         q = str(quality or "medium").lower()
         if q not in OPENAI_QUALITIES:
@@ -127,17 +110,6 @@ def image_usd(provider, model, quality="medium", aspect_ratio="9:16", n_refs=0, 
         return usd, (f"~${per}/image at {size} {q}{' (your price)' if over is not None else ''}"
                      f"{f' + {n_refs} ref(s)' if n_refs else ''} (verify)")
     raise ValueError(f"no USD price for provider '{provider}'")
-
-# Gemini review (billed by Google to the member's GEMINI_API_KEY, converted to credits for one budget number)
-GEMINI = {
-    "input_usd_per_m": 0.50,     # flash-class model, video/audio/text input
-    "output_usd_per_m": 3.00,
-    "video_tokens_per_s": 263,   # default media resolution at ~1 fps
-    "audio_tokens_per_s": 32,
-    "prompt_tokens": 4000,       # instructions + script + reference breakdown per call
-    "output_tokens": 2500,
-}
-
 
 def model_key(name):
     """Known video model key for a name, alias or Kie API id, else None. Any other id is allowed (passed through to
@@ -178,18 +150,8 @@ def clip_credits(model, resolution, seconds, pad_ref_video=True, ref_video_s=0, 
     return math.ceil(r["no_video"] * seconds), f"{r['no_video']}/s x {seconds}s"
 
 
-def gemini_usd(video_seconds, passes=1):
-    g = GEMINI
-    tin = passes * (video_seconds * (g["video_tokens_per_s"] + g["audio_tokens_per_s"]) + g["prompt_tokens"])
-    tout = passes * g["output_tokens"]
-    return tin / 1e6 * g["input_usd_per_m"] + tout / 1e6 * g["output_usd_per_m"]
-
-
 def usd_to_credits(usd):
     return None if usd is None else math.ceil(usd / CREDIT_USD)
-
-
-GEMINI_REVIEW_MODELS = ("gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash")  # priced by GEMINI above
 
 
 def catalog():
@@ -197,23 +159,19 @@ def catalog():
     return {
         "note": ("Models are your choice. These are recommended because they work well today; pass any model id your "
                  "provider supports. Unknown ids need your price before a live run: render_clip/estimate "
-                 "credits_per_second, make_image credits (kie) or usd_per_image (gemini/openai), gemini_review "
-                 "credits. dry_run works without a price."),
+                 "credits_per_second, make_image credits (kie) or usd_per_image (openai). dry_run works without a price."),
         "video": {k: {"kie_model": m["api"], "credits_per_second": {r: v["no_video"] for r, v in m["per_s"].items()},
                       "seconds": f"{m['min_s']}-{m['max_s']}", "use": m["use"]} for k, m in KIE_VIDEO.items()},
         "video_defaults": {"dialogue": "seedance-2.5", "insert": "wan-3.0", "close": "wan-3.0",
                            "draft": "seedance-2-fast"},
         "image": {"kie": {k: {"kie_model": m["api"], "credits": m["credits"], "use": m["use"]}
                           for k, m in KIE_IMAGE.items()},
-                  "gemini": {k: {"usd_per_image": v} for k, v in GEMINI_IMAGE_USD.items()},
                   "openai": {k: {"usd_per_image_medium_portrait": v["1024x1536"]["medium"]}
                              for k, v in OPENAI_IMAGE_USD.items()}},
-        "image_defaults": {"kie": "nano-banana (nano-banana-edit with refs)", "gemini": GEMINI_IMAGE_MODEL,
-                           "openai": OPENAI_IMAGE_MODEL},
-        "review": {"gemini": list(GEMINI_REVIEW_MODELS)},
+        "image_defaults": {"kie": "nano-banana (nano-banana-edit with refs)", "openai": OPENAI_IMAGE_MODEL},
+        "review": "agent-led: your AI reviews the cut with the free edit tools (drama://guide/review); no key, no cost",
         "unknown_model_shape": ("Kie video ids not in this table get a generic input {prompt, duration, resolution, "
                                 "aspect_ratio, image_urls, ...}; pass extra_input={...} to add or override fields the "
                                 "model needs (see the model's page on https://kie.ai)."),
-        "price_source": "verify at https://kie.ai/pricing, https://ai.google.dev/gemini-api/docs/pricing, "
-                        "https://developers.openai.com/api/docs/pricing",
+        "price_source": "verify at https://kie.ai/pricing, https://developers.openai.com/api/docs/pricing",
     }

@@ -1,13 +1,12 @@
 """Local provider keys: saved once with `drama-studio setup` (hidden prompt) to ~/.drama-studio/keys.env (chmod 600).
 
-Env vars (KIE_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY) still work and win over the file.
+Env vars (KIE_API_KEY, OPENAI_API_KEY) still work and win over the file.
 Keys are read fresh on every call, so a key added later works without restarting the MCP client.
 """
 import getpass, os, pathlib
 
-NAMES = {"kie": "KIE_API_KEY", "gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}
+NAMES = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY"}
 LABELS = {"kie": "Kie.ai (renders, Kie images)  https://kie.ai/api-key",
-          "gemini": "Google Gemini (reviews, Gemini images)  https://aistudio.google.com/apikey",
           "openai": "OpenAI (optional, OpenAI images)  https://platform.openai.com/api-keys"}
 SETUP_CMD = "uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup"
 

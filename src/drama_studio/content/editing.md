@@ -32,7 +32,8 @@ Folder: `ads/<slug>/` with `SCRIPT.md`, `clips/`, `edit/`, `qc/`, `out/`.
   furniture, daylight in a night window, garbled screens.
 - A defect inside a line you need = re-roll or cover it with an insert. A defect before the first word or after the
   last = trim it out.
-- Split the sheets across reviewer subagents if you have them (<= 8 sheets each), then merge.
+- Split the sheets across reviewer subagents if you have them (<= 8 sheets each), then merge. The full review
+  procedure (what to check, fix list format) is `drama://guide/review`.
 
 ## 4. Decide in and out points per clip
 For every clip decide `in` and `out` yourself, with a reason:
@@ -103,10 +104,10 @@ lines (recipe "Music bed" in `drama://kit/recipes`). Or music only in montage st
       (Input Integrated).
 - [ ] Captions match the heard words and never cover the product.
 - [ ] The hook's first 3 s are clean (no one fading into furniture); the close says brand + offer + where to buy.
-- [ ] `review_pack video=out/final.mp4` sheets looked at; `gemini_review mode=review` if the budget has it.
+- [ ] Final reviewed with `drama://guide/review` (prompt `review_video`): no BLOCKER or MAJOR left in `qc/REVIEW.md`.
 
 ## 12. Iterate
-When anything looks off, fix it and make a v2: `edit/edl-v2.json` -> `edit/clean-v2.mp4` -> `out/final-v2.mp4`.
+Review the cut with `drama://guide/review` and work its fix list. When anything looks off, fix it and make a v2: `edit/edl-v2.json` -> `edit/clean-v2.mp4` -> `out/final-v2.mp4`.
 Keep v1. Tell the member in one or two lines what changed and why ("v2: T4 out 0.3 s earlier, a frame of T5 was
 flashing at 21.4 s; held the reaction after 'you kept it?' 0.4 s longer").
 

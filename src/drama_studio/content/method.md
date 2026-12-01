@@ -11,15 +11,15 @@ Three stops for the member. Everything between stops runs without asking, inside
 ## Hard rules
 - Ask the member one decision per question (button choices if your client has them).
 - Brand, product, offer and proof come only from the member's FACTS (template: `drama://templates/facts`). Claim nothing else.
-- Keys: your Kie and Gemini keys (and optionally an OpenAI key for images) live in your MCP client config: the env
-  block (`KIE_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY`) when drama-studio runs locally, or the `X-Kie-Key` /
-  `X-Gemini-Key` / `X-OpenAI-Key` headers on a hosted server. Never paste them in chat. The server never stores, logs
+- Keys: your Kie key (and optionally an OpenAI key for images): saved once with `drama-studio setup` or set in the
+  env (`KIE_API_KEY` / `OPENAI_API_KEY`) when drama-studio runs locally, or the `X-Kie-Key` / `X-OpenAI-Key` headers
+  on a hosted server. Never paste them in chat. The server never stores, logs
   or echoes them.
 - Models are your choice. The recommended ones (`list_models`) are simply what works well today; pass any model id
   your provider supports. A model that isn't in the price table needs your price (`credits_per_second`, `credits` or
   `usd_per_image`) before a live run, so the budget check stays honest.
 - One budget per ad, approved at Stop 1 (`budget action=approve member_confirmed=true`). Paid tools
-  (`render_clip`, `make_image` with a paid provider, `gemini_review`) default to `dry_run=true`, refuse without an approved budget and
+  (`render_clip`, `make_image` with a paid provider) default to `dry_run=true`, refuse without an approved budget and
   refuse to go over it. Over budget = stop and go back to the member with what and why.
 - After every paid step say what it cost and what's left (`budget action=status`).
 - Media: running locally, refs can be local file paths (uploaded to Kie's file host automatically when a render needs
@@ -40,7 +40,8 @@ Three stops for the member. Everything between stops runs without asking, inside
 Remake the skeleton of a proven ad (your own or a competitor's drama ad that is clearly scaling), never a 1:1 copy:
 keep the engine, change the story, setting and evidence object. Read what your live ads earn and where viewers drop,
 plus buyer reviews/comments for real words. Shortlist 3 concepts and let the member pick.
-Optional: `gemini_review mode=breakdown video_url=<reference ad URL>` maps the reference shot by shot (paid, small).
+Optional: map the reference ad shot by shot yourself: `review_pack video=<reference.mp4>` and `words` on it, then
+note each shot's length, who speaks, why it cuts there (free).
 Rules: `drama://rules/concept-and-script`, `drama://playbook`.
 
 ## 2. Script
@@ -64,7 +65,7 @@ headless body panels so the face stays sharp. `build_room_prompt` -> one empty m
 two walls, no sunbeams or stray people; other angles derived from it. Render with `make_image` (dry_run first) and
 the generator you prefer:
 - `provider=kie` (your Kie key) returns a `task_id`; poll `task_status` for the URL.
-- `provider=gemini` (your Gemini key) or `provider=openai` (your OpenAI key, `quality=low|medium|high`) returns the
+- `provider=openai` (your OpenAI key, `quality=low|medium|high`) returns the
   image at once: locally a saved file (`ads/<slug>/refs/` with `project_dir`) plus a Kie file-host URL when your Kie
   key is set; hosted, a public URL valid 48 h. Use it as a reference for the next step or a render.
 - `provider=manual` (free) returns the prompt, what to attach and short steps for ChatGPT, Midjourney or any image
@@ -81,7 +82,7 @@ returns the video URL (polling never re-bills). Download it (`download` tool loc
 `python -m drama_kit download URL clips/T6.mp4`).
 Then cut each character's voice from the pilot (5-15 s, one speaker, a calm line) into `voices/NAME.wav` (recipe in
 `drama://kit/recipes`), upload it, and bind it as an audio reference in the same slot in every later take.
-Review the pilot (step 8).
+Review the pilot yourself with `drama://guide/review` (prompt `review_video`), same as the final review.
 
 ## 6. STOP 2 (member): watch the pilot
 Send the clip and the review summary. Ask: `Looks right, render the rest` / `Fix voices` / `Fix faces/look` / `Stop`.
@@ -94,11 +95,15 @@ Model per take is your call. What works well today: Seedance for people talking 
 object/product/hand inserts and the to-camera close with the speaker's voice ref (max ~4 shots per 15 s). Any other
 Kie video model id works too (`credits_per_second` for its price, `extra_input` for fields it needs).
 
-## 8. Review, frame by frame (every raw clip, then the cut)
-`review_pack video=<clip-or-cut> script_path=ads/<slug>/SCRIPT.md` (or `python -m drama_kit pack ...`) -> frame sheets + `REVIEWER.md`
-checklist -> split the windows across reviewer subagents if your agent has them (<= 8 sheets each), one continuity
-reviewer on `shots.jpg` -> merge into `qc/REVIEW.md` -> fix every BLOCKER/MAJOR (trim, cut around, insert, re-roll).
-Do not flag or re-roll for eyelines near the lens. Check the hook's first 3 s for people fading into furniture.
+## 8. Review: your AI reviews it like a human editor (every raw clip, then the cut)
+Step-by-step guide: `drama://guide/review` (prompt `review_video`). No key and no cost. In short:
+`review_pack video=<clip-or-cut> script_path=ads/<slug>/SCRIPT.md` -> open every sheet and `shots.jpg`; `frames
+cuts=true` on the cut; transcript (`words`) vs the script line by line; `sync_check` (every clip 0.00); size, fps,
+duration and loudness -> the AI-video failure checklist -> `qc/REVIEW.md`: a timestamped BLOCKER/MAJOR/MINOR fix
+list with the smallest fix each (re-cut, trim, insert, or re-render one take: dry_run first, inside the budget).
+With subagents, 2-3 reviewers on separate sheets in parallel, then merge. The AI can't hear the audio: it checks the
+words via the transcript and sync/loudness via the tools; voice, tone and music are for the member when they watch.
+Do not flag or re-roll for eyelines near the lens.
 
 ## 9. Edit (local): your AI edits it; the tools do the precise parts
 The agent edits like a human editor: it watches and reads the takes and makes every creative call (which take,
@@ -113,9 +118,8 @@ every in/out point, every hold). The tools do the precise parts. Step-by-step gu
 5. `sync_check video=ads/<slug>/edit/clean.mp4` (or `python -m drama_kit sync ...`): every clip must read 0.00 before
    anything else.
 6. `frames video=ads/<slug>/edit/clean.mp4 cuts=true`: look at the frames at every cut; fix and re-cut.
-7. Locally pass the `clean.mp4` path; hosted, upload it somewhere public first. Then `gemini_review mode=review
-   video_url=... script_text=...`; fix every BLOCKER/MAJOR and re-review until none. Gemini samples ~1 fps: trust its
-   story, pacing, glitch and close notes; verify sub-second sync claims with `sync_check` before re-cutting.
+7. Review the cut yourself with `drama://guide/review` (prompt `review_video`): timestamped BLOCKER/MAJOR/MINOR fix
+   list in `qc/REVIEW.md`; fix every BLOCKER/MAJOR and review again until none.
 8. Something looks off: make a v2 (`edl-v2.json` -> `clean-v2.mp4`) and say what changed. Effects the tools don't
    cover (speed ramps, inserts, overlays, crossfades, punch-ins): write the ffmpeg yourself from `drama://kit/recipes`.
 
@@ -133,7 +137,7 @@ Send `out/final.mp4`, runtime, total spend vs budget, and one line for the learn
 reference, results at 7 and 14 days).
 
 ## Reference resources
-- `drama://method` (this guide), `drama://guide/editing`, `drama://playbook`
+- `drama://method` (this guide), `drama://guide/editing`, `drama://guide/review`, `drama://playbook`
 - `drama://rules/concept-and-script`, `drama://rules/video-prompting`, `drama://rules/production`
 - `drama://templates/script`, `drama://templates/facts`, `drama://templates/edl`
 - `drama://examples/script`, `drama://examples/facts`
