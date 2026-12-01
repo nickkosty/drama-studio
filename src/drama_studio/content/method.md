@@ -28,12 +28,21 @@ Three stops for the member. Everything between stops runs without asking, inside
   On a hosted server media is URL-in / URL-out: refs must be public URLs (`python -m drama_kit upload <file>`) and
   editing runs on your machine with the kit (`local_kit` tool / `drama://kit/*` resources).
 
+## Make it yours
+The tools are the workflow. Your `STYLE.md` is your taste: who you sell to, what you may claim, the angles and story
+engines you like, your pace and look, your music, and what worked or flopped for YOU. Fill it once at setup
+(`my_style`: a short interview), and the tools follow it: `build_video_prompt` takes your pace and look,
+`script_check` warns on claims you don't allow, `music` uses your track, `remix_plan` and `find_stories` start from
+your angles. They always add one idea outside your usual so you don't get stuck in one groove. After each ad, log the
+result (`my_style action=log_result`): the profile grows from your own numbers, not someone else's.
+
 ## 0. Setup (free)
 1. Make a project folder on your machine: `FACTS.md` at the root, one folder per ad in `ads/<slug>/`
    (`SCRIPT.md`, `refs/`, `voices/`, `clips/`, `edit/`, `qc/`, `out/`).
 2. Fill `FACTS.md` from `drama://templates/facts` (brand, product words, offer phrases, where to buy, buyer's own
    words, true proof). Keep real product photos in a folder; always attach them to renders.
-3. Install ffmpeg (`brew install ffmpeg` on macOS, `winget install ffmpeg` on Windows). Running locally, the edit tools
+3. Fill `STYLE.md` with the member (`my_style action=questions`, one question at a time, then `action=set`).
+4. Install ffmpeg (`brew install ffmpeg` on macOS, `winget install ffmpeg` on Windows). Running locally, the edit tools
    are built in; on a hosted server call `local_kit` once and save the files it returns.
 
 ## 1. Research + concept (free, no keys)

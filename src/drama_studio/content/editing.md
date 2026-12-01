@@ -84,20 +84,36 @@ strip of the frames around it. Open every one.
   is any hold too long, does the close come fast?
 
 ## 9. Music (optional)
-Mix music on `clean.mp4` BEFORE captions. Dialogue always wins.
+Mix music on `clean.mp4` BEFORE captions. Dialogue always wins. Pick a preset or bring your own track.
 
-`music video=edit/clean.mp4 music_path=<song> out=edit/clean-music.mp4` (kit: `python -m drama_kit music ...`):
-- `level_db=-13` (default): the bed sits ~13 dB under the dialogue's loudness (~-27 LUFS against -14 LUFS
-  dialogue); `duck=true` pulls it ~5 dB further under every line, so ~18 dB under while people talk.
-- `fade_in=1.5`, `fade_out=1.5` soft start and end; `start_at` = seconds into the song to begin.
+Presets ship with drama-studio: `list_music` shows each one's id, mood, best_for, length, recommended `start_at` and
+its swells (where the track gets louder). Pick by the ad's feeling, not by habit:
+- `story-ill-tell`: slow build, near-silent first minute, big swells: confession, backstory, slow reveal, long ads.
+- `storytelling`: even and steady, never jumps: dialogue-heavy ads, setup scenes, any length.
+- `sad`: melancholic, lifts at 36 s: grief, apology, the low point before the turn.
+- `a-close-friend`: warm and tender, fades out from ~44 s: warm close, reconciliation, gift moment.
+- `letter-to-my-younger-self`: reflective, bittersweet, quiet middle: growth, self-care, letter-style moments.
+- `je-te-laisserai-des-mots`: romantic and rising, strong swell at 30 s: love story, reunion, heartfelt reveal.
+
+`music video=edit/clean.mp4 preset=sad out=edit/clean-music.mp4` (kit: `python -m drama_kit music edit/clean.mp4
+edit/clean-music.mp4 --preset sad`; `python -m drama_kit music --list`). Your own track: `music_path=<song>` (kit:
+`python -m drama_kit music <video> <song> <out>`). With neither, the Music line of the member's STYLE.md is used.
+- `payoff_at=<seconds in the video>`: the song starts where its swell lands on your payoff (the reveal, the hug, the
+  product moment). Works on your own track too (the swells are measured). If the swell can't land (it comes earlier
+  than the payoff), the result says so and how to let the music enter later with `sections`.
+- `level_db=-13` (default; presets carry their own, the member's STYLE.md wins): the bed sits ~13 dB under the
+  dialogue's loudness (~-27 LUFS against -14 LUFS dialogue); `duck=true` pulls it ~5 dB further under every line, so
+  ~18 dB under while people talk.
+- `fade_in=1.5`, `fade_out=1.5` soft start and end; `start_at` = seconds into the song to begin (default: the
+  preset's).
 - Short songs loop, long ones are trimmed to the video; the video stream is copied; the final mix is -14 LUFS.
 - `sections=[[2, 9], [21, 27]]` keeps music only in montage stretches (each fades in and out).
 - Check the returned `loudness.music_under_dialogue_db` (10+ is right) and listen to a few lines: every word must
   stay clear. If not, lower `level_db`.
 
-Where to get music: only tracks you have the rights to. Royalty-free sources: YouTube Audio Library, Pixabay Music,
-the TikTok and Meta commercial sound libraries, or your own licensed or generated track. Match the mood: for
-emotional family dramas a soft piano or strings bed; no lyrics under dialogue.
+Bring your own: royalty-free sources are the YouTube Audio Library, Pixabay Music, the TikTok and Meta commercial
+sound libraries, or your own licensed or generated track. Match the mood: for emotional family dramas a soft piano or
+strings bed; no lyrics under dialogue.
 
 Then caption the music version (`captions video=edit/clean-music.mp4 ...`).
 

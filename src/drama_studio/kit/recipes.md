@@ -50,7 +50,11 @@ Grab a still (e.g. a hand frame for a screen insert):
 ffmpeg -nostdin -y -ss 4.0 -i clips/T3.mp4 -frames:v 1 refs/hand-still.png
 ```
 
-Music bed under the voices, ducked by the dialogue (mix on clean.mp4 BEFORE captions):
+Music bed under the voices, ducked by the dialogue (mix on clean.mp4 BEFORE captions). Easiest: pick a preset or
+bring your own track with the kit: `python -m drama_kit music --list`, then
+`python -m drama_kit music edit/clean.mp4 edit/clean-music.mp4 --preset storytelling [--payoff-at 24]` (presets come
+with an installed drama-studio, or set DRAMA_MUSIC_DIR), or `python -m drama_kit music edit/clean.mp4 song.mp3
+edit/clean-music.mp4`. By hand:
 ```
 ffmpeg -nostdin -y -i edit/clean.mp4 -i music.mp3 -filter_complex \
  "[1:a]volume=0.25,aresample=48000[m];[m][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[d];\

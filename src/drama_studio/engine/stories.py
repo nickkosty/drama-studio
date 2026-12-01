@@ -355,7 +355,9 @@ def _excerpt(body, title, n=300):
     return s if len(s) <= n else s[:n - 1].rsplit(" ", 1)[0] + "…"
 
 
-def rank(posts, keywords="", engines=None, min_score=0, limit=10, allow_nsfw=False):
+def rank(posts, keywords="", engines=None, min_score=0, limit=10, allow_nsfw=False, prefer=(), prefer_words=()):
+    """prefer: the member's engines (STYLE.md), boosted; prefer_words: their angles, a small boost. At least one story
+    outside the preferred engines is always kept in the results (when one was fetched) so it stays broad."""
     kws = [k.strip().lower() for k in (re.split(r"[,\n]", keywords) if isinstance(keywords, str) else keywords or [])
            if str(k).strip()]
     want = [e for e in (engines or []) if e in ENGINES]
@@ -373,6 +375,9 @@ def rank(posts, keywords="", engines=None, min_score=0, limit=10, allow_nsfw=Fal
         ds = drama_score(p["title"], p["body"], p["score"], p["comments"])
         kw_hits = sorted(_count(text, kws)) if kws else []
         fit = ds["score"] + 6 * len(kw_hits) + (8 if want else 0)
+        pw = sorted(_count(text, [w.lower() for w in prefer_words])) if prefer_words else []
+        mine = bool(prefer) and any(t["engine"] in prefer for t in tags)
+        fit += (20 if mine else 0) + 3 * len(pw)
         why = []
         if tags:
             why.append("engines: " + ", ".join(f"{t['name']} ({', '.join(t['hits'][:3])})" for t in tags[:3]))
@@ -386,14 +391,25 @@ def rank(posts, keywords="", engines=None, min_score=0, limit=10, allow_nsfw=Fal
                     "url": p["url"], "excerpt": _excerpt(p["body"], p["title"]),
                     "engines": [t["engine"] for t in tags], "why_it_fits": "; ".join(why) or "general drama",
                     "drama_score": ds["score"], "drama_parts": ds["parts"], "_fit": fit})
+        if prefer:
+            out[-1]["your_style"] = mine
     out.sort(key=lambda x: -x["_fit"])
     for x in out:
         x.pop("_fit")
-    return out[:max(1, int(limit or 10))]
+    n = max(1, int(limit or 10))
+    res = out[:n]
+    if prefer and res and all(x["your_style"] for x in res):
+        extra = next((x for x in out[n:] if not x["your_style"]), None)
+        if extra:
+            res = res[:-1] + [extra] if len(res) >= n else res + [extra]
+    for x in res:
+        if prefer and not x["your_style"]:
+            x["outside_your_style"] = "outside your preferred engines on purpose, to keep your ads broad"
+    return res
 
 
 def find(keywords="", engines=None, subs=None, min_score=50, limit=10, timeframe="year", cache_base=None,
-         use_cache=True, reddit_json=None, allow_nsfw=False):
+         use_cache=True, reddit_json=None, allow_nsfw=False, prefer=(), prefer_words=()):
     bad = [e for e in (engines or []) if e not in ENGINES]
     if bad:
         raise ValueError(f"unknown engine(s) {bad}: pick from {', '.join(ENGINES)}")
@@ -402,7 +418,7 @@ def find(keywords="", engines=None, subs=None, min_score=50, limit=10, timeframe
             "note": INSPIRATION}
     if reddit_json:
         posts = posts_from_listing(reddit_json)
-        res = rank(posts, keywords, engines, min_score, limit, allow_nsfw)
+        res = rank(posts, keywords, engines, min_score, limit, allow_nsfw, prefer, prefer_words)
         return {**base, "source": "pasted reddit_json", "fetched": len(posts), "count": len(res), "stories": res,
                 "next": "pick 2-3 stories with different engines; keep the engine, invent the rest (drama://guide/research)"}
     posts, errors, cached, source = [], [], 0, "reddit public JSON"
@@ -435,7 +451,7 @@ def find(keywords="", engines=None, subs=None, min_score=50, limit=10, timeframe
                                      "reddit_json=<that JSON>: it ranks exactly those posts. Or open the web_urls and "
                                      "read the top threads yourself.")},
                 "next": "use the fallback: nothing was fetched, so there are no stories to show yet"}
-    res = rank(posts, keywords, engines, min_score, limit, allow_nsfw)
+    res = rank(posts, keywords, engines, min_score, limit, allow_nsfw, prefer, prefer_words)
     out = {**base, "source": source, "fetched": len(posts), "from_cache": bool(cached),
            "count": len(res), "stories": res,
            "next": "open the best 3-5 urls and read them in full; pick stories with DIFFERENT engines; keep the engine, "

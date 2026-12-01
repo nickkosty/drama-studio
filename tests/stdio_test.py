@@ -94,7 +94,7 @@ async def main():
     async with server(home) as c:
         tools = sorted(t.name for t in (await c.list_tools()).tools)
         print("tools:", tools)
-        ok({"cut", "sync_check", "captions", "review_pack", "download", "words", "frames", "list_models", "render_clip", "make_image", "music",
+        ok({"cut", "sync_check", "captions", "review_pack", "download", "words", "frames", "list_models", "render_clip", "make_image", "music", "list_music", "my_style",
             "start_here", "estimate", "budget", "find_stories", "research_product", "breakdown_ad", "remix_plan",
             "originality_check"} <= set(tools), f"stdio list_tools ({len(tools)}) incl. local edit + research tools")
         d = data(await c.call_tool("start_here", {}))
@@ -431,6 +431,92 @@ async def main():
         ok("not found" in d.get("error", ""), "cut reports a missing EDL as an error (never raises)")
         d = data(await c.call_tool("download", {"url": "https://example.com/x.mp4", "out": str(tmp / "x.mp4")}))
         ok("offline" in d.get("error", ""), "download blocked offline")
+
+    # ---------------- music presets + the member's STYLE.md (own DRAMA_STUDIO_HOME, own project folder)
+    home2, proj2 = tmp / "home2", tmp / "project2"
+    proj2.mkdir()
+    async with server(home2) as c:
+        tools = sorted(t.name for t in (await c.list_tools()).tools)
+        ok({"list_music", "my_style"} <= set(tools), "stdio list_tools has list_music + my_style")
+        lm = data(await c.call_tool("list_music", {}))
+        ids = [p["id"] for p in lm["presets"]]
+        print("[list_music]", [(p["id"], p["duration"], p["start_at"]) for p in lm["presets"]])
+        ok(lm["count"] == 6 and {"story-ill-tell", "storytelling", "sad", "a-close-friend", "letter-to-my-younger-self",
+                                 "je-te-laisserai-des-mots"} == set(ids)
+           and all(p["mood"] and p["best_for"] and p["duration"] > 30 for p in lm["presets"]),
+           "list_music (stdio): 6 presets with mood, best_for, duration")
+        d = data(await c.call_tool("music", {"video": str(mv), "preset": "storytelling", "out": str(mo)}))
+        L = d.get("loudness", {})
+        ok(mo.is_file() and abs(d["duration_s"] - d["video_s"]) < 0.05 and d["preset"]["id"] == "storytelling"
+           and L["music_under_dialogue_db"] >= 10 and abs(L["final_lufs"] + 14) <= 1.5,
+           "music preset on a synthetic video: length = video, bed under the dialogue, -14 LUFS",
+           d.get("error", f"under {L.get('music_under_dialogue_db')} dB"))
+        d = data(await c.call_tool("music", {"video": str(mv), "preset": "sad", "payoff_at": 5, "out": str(mo)}))
+        ok(d["payoff"]["landed"] and d["start_at"] == 31.0 and d["payoff"]["swell_at_in_song"] == 36.0
+           and abs(d["duration_s"] - d["video_s"]) < 0.05, "payoff_at picks start_at so the swell lands on it",
+           d["payoff"]["note"])
+        d = data(await c.call_tool("music", {"video": str(mv), "preset": "nope", "out": str(mo)}))
+        ok("unknown music preset" in d.get("error", ""), "unknown preset -> clear error")
+        d = data(await c.call_tool("music", {"video": str(mv), "out": str(mo)}))
+        ok("preset" in d.get("error", ""), "music without a track or STYLE -> asks for preset or music_path")
+
+        # STYLE.md round trip
+        d = data(await c.call_tool("my_style", {"project_dir": str(proj2)}))
+        ok(d["exists"] is False and "## Audience" in d["template"] and d["questions"], "my_style get: none yet -> template + interview")
+        q = data(await c.call_tool("my_style", {"action": "questions"}))
+        ok(len(q["questions"]) >= 10 and any(x["choices"] for x in q["questions"]), "my_style questions: short interview, multiple choice")
+        st0 = data(await c.call_tool("start_here", {"stage": "setup"}))
+        ok("my_style" in st0["current"]["tools"] and "STYLE.md" in st0["current"]["do"] and st0["style"]["exists"] is False,
+           "start_here setup stage: fill STYLE.md with the member")
+        d = data(await c.call_tool("my_style", {"action": "set", "project_dir": str(proj2), "fields": {
+            "brand_product": {"Brand": "Lumen", "Product": "weighted blanket"},
+            "audience": {"Age": "30-50", "Gender": "women"},
+            "offer_claims": {"Offer": "buy 2 get 1 free", "Allowed claims": "handmade | ships in 2 days"},
+            "engines": {"Prefer": "grief_loss, second_chance, sacrifice_unnoticed"},
+            "pacing": {"Default pace": "heavy", "Target length": "45"},
+            "look": {"Settings": "lived-in homes", "Wardrobe": "muted everyday clothes", "Cast age range": "30-50"},
+            "music": {"Preset": "sad", "Level dB": "-15"}}}))
+        sf = proj2 / "STYLE.md"
+        ok(d.get("ok") and sf.is_file() and d["summary"]["pace"] == "heavy" and d["summary"]["music_preset"] == "sad",
+           "my_style set -> <project>/STYLE.md", d.get("where", d.get("error")))
+        g = data(await c.call_tool("my_style", {}))
+        ok(g["exists"] and g["where"] == str(sf.resolve()) and g["summary"]["brand"] == "Lumen"
+           and g["summary"]["allowed_claims"] == ["handmade", "ships in 2 days"], "my_style get round trip (project remembered)")
+        d = data(await c.call_tool("my_style", {"action": "update", "fields": {"tone": "quiet and real, no shouting"}}))
+        ok("quiet and real" in sf.read_text() and "Lumen" in sf.read_text(), "my_style update keeps the rest")
+        d = data(await c.call_tool("my_style", {"action": "log_result", "ad": "blanket-01", "hook": "You kept her blanket?",
+                                                "result": "2.8% CTR, 3 sales day one", "worked": True}))
+        d2 = data(await c.call_tool("my_style", {"action": "log_result", "ad": "blanket-02", "hook": "Mom, sit down",
+                                                 "result": "flopped, no sales"}))
+        txt = sf.read_text()
+        ok(d["logged_to"] == "Hooks that worked FOR ME" and d2["logged_to"] == "What failed FOR ME"
+           and "You kept her blanket?" in txt.split("## What failed FOR ME")[0] and "Mom, sit down" in
+           txt.split("## What failed FOR ME")[1], "my_style log_result -> worked / failed sections")
+        sh = data(await c.call_tool("start_here", {}))
+        ok(sh["style"]["exists"] and sh["style"]["summary"]["brand"] == "Lumen", "start_here returns the style summary")
+        b1 = "BEAT 1:" + script.split("BEAT 1:")[1].split("BEAT 2:")[0]
+        vp = data(await c.call_tool("build_video_prompt", {"beat_text": b1, "characters": cast[:2]}))
+        ok(vp["pace"] == "heavy" and vp["pace_source"] == "STYLE.md" and "Cast ages: 30-50" not in vp["prompt"]
+           and "Setting style: lived-in homes" in vp["prompt"], "build_video_prompt takes pace (heavy) + look from STYLE",
+           f"{vp['pace']} / {vp['style_used']}")
+        vp2 = data(await c.call_tool("build_video_prompt", {"beat_text": b1, "characters": [{"name": "Maya"}], "pace": "brisk"}))
+        ok(vp2["pace"] == "brisk" and vp2["pace_source"] == "given" and "Cast ages: 30-50" in vp2["prompt"]
+           and "muted everyday clothes" in vp2["prompt"], "explicit pace wins; cast age + wardrobe from STYLE when not given")
+        claim = script.replace("BEAT 2:", "MAYA: It's clinically proven to fix your sleep.\n\nBEAT 2:", 1)
+        sc = data(await c.call_tool("script_check", {"script_text": claim, "facts_text": facts}))
+        ok(sc.get("style_checked") and any("claim not in your allowed claims" in w and "clinically" in w for w in sc["warns"]),
+           "script_check warns on a claim outside STYLE allowed claims", next((w for w in sc["warns"] if "STYLE" in w), ""))
+        sc2 = data(await c.call_tool("script_check", {"script_text": script, "facts_text": facts}))
+        ok(not any("claim not in" in w for w in sc2["warns"]), "...and not on the clean example")
+        rp = data(await c.call_tool("remix_plan", {"breakdown_path": b["breakdown_json"], "facts_text": facts}))
+        es = [x["engine"] for x in rp["directions"]]
+        pref = {"grief_loss", "second_chance", "sacrifice_unnoticed"}
+        ok(len(set(es)) == 3 and sum(e in pref for e in es) == 2 and sum(e not in pref for e in es) == 1
+           and any(x.get("outside_your_style") for x in rp["directions"]),
+           "remix_plan prefers STYLE engines and includes one direction outside them", str(es))
+        d = data(await c.call_tool("music", {"video": str(mv), "out": str(mo)}))
+        ok(d.get("preset", {}).get("id") == "sad" and d["level_db"] == -15.0 and "STYLE" in d.get("style", ""),
+           "music uses the STYLE preset + level by default", d.get("style", d.get("error", "")))
 
     # ---------------- fake keys present: gates still hold, offline guard stops network, keys never echoed
     async with server(home, FAKE) as c:

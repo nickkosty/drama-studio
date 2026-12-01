@@ -5,8 +5,12 @@ dialogue), ducked under the voices with a sidechain compressor (about 5 dB more 
 under while people talk), faded in and out, looped when the song is shorter than the video and trimmed to the video.
 Optional sections=[[start, end], ...] keeps music only in those stretches (montages). The video stream is copied,
 the final mix is normalized to -14 LUFS. Returns the out path and the measured loudness of music vs dialogue.
+
+Presets: a few tracks ship with drama-studio (drama_studio/music/presets.json). preset=<id> instead of a song path;
+payoff_at=<seconds in the video> picks start_at so the track's swell lands on that moment (works on your own track
+too: the swells are measured with ebur128).
 """
-import json, pathlib, re, shutil, tempfile
+import json, os, pathlib, re, shutil, tempfile
 
 from .media import MediaError, duration, ffmpeg, has_audio, need, run
 
@@ -32,10 +36,150 @@ def loudness(path, start=0.0, length=None, loop=False, stream="a:0"):
     return None if v <= -70 else round(v, 1)
 
 
+# ---------------------------------------------------------------- presets + swells
+
+def presets_dir():
+    """Where the bundled tracks live: $DRAMA_MUSIC_DIR, the installed drama_studio package, or next to this kit."""
+    cands = []
+    if os.environ.get("DRAMA_MUSIC_DIR", "").strip():
+        cands.append(pathlib.Path(os.environ["DRAMA_MUSIC_DIR"]).expanduser())
+    here = pathlib.Path(__file__).resolve()
+    cands.append(here.parents[2] / "music")            # drama_studio/kit/drama_kit -> drama_studio/music
+    try:
+        import importlib.util
+        spec = importlib.util.find_spec("drama_studio")
+        if spec and spec.origin:
+            cands.append(pathlib.Path(spec.origin).parent / "music")
+    except (ImportError, ValueError):
+        pass
+    cands.append(pathlib.Path.cwd() / "music")
+    for d in cands:
+        if (d / "presets.json").is_file():
+            return d
+    return None
+
+
+def presets():
+    d = presets_dir()
+    if not d:
+        raise MediaError("music presets not found: install drama-studio (uvx --from "
+                         "git+https://github.com/nickkosty/drama-studio drama-studio) or set DRAMA_MUSIC_DIR to a folder "
+                         "with presets.json")
+    data = json.loads((d / "presets.json").read_text(encoding="utf-8"))
+    for p in data["presets"]:
+        p["path"] = str((d / p["file"]).resolve())
+    return data["presets"]
+
+
+def preset(pid):
+    pid = str(pid or "").strip().lower()
+    ps = presets()
+    for p in ps:
+        if p["id"] == pid:
+            return p
+    raise MediaError(f"unknown music preset '{pid}' (presets: {', '.join(p['id'] for p in ps)})")
+
+
+def list_presets():
+    return [{k: p[k] for k in ("id", "title", "mood", "best_for", "duration", "start_at", "swells", "level_db",
+                               "loop_ok")} for p in presets()]
+
+
+def loudness_curve(path):
+    """Momentary loudness (ebur128 M, LUFS) per second, 3 s smoothed."""
+    r = run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path), "-af", "ebur128=peak=none", "-f", "null", "-"],
+            text=True)
+    pts = [(float(t), float(m)) for t, m in re.findall(r"t:\s*([\d.]+)\s+TARGET.*?M:\s*(-?[\d.]+)", r.stderr or "")]
+    if not pts:
+        raise MediaError(f"ebur128 measurement failed on {path}")
+    bins = {}
+    for t, m in pts:
+        bins.setdefault(int(t), []).append(max(m, -70.0))
+    sec = [sum(v) / len(v) for _, v in sorted(bins.items())]
+    return [sum(sec[max(0, i - 1):i + 2]) / len(sec[max(0, i - 1):i + 2]) for i in range(len(sec))]
+
+
+def find_swells(curve, min_rise=2.5, gap=12):
+    """Seconds where the music gets clearly louder: mean of the next 4 s vs the previous 6 s, >= min_rise LU."""
+    rise = []
+    for t in range(9, len(curve) - 6):
+        a, b = sum(curve[t - 6:t]) / 6, sum(curve[t:t + 4]) / 4
+        if b - a >= min_rise:
+            rise.append((round(b - a, 1), t))
+    out = []
+    for r, t in sorted(rise, reverse=True):
+        if all(abs(t - s["at"]) > gap for s in out):
+            out.append({"at": float(t), "rise_lu": r})
+    return sorted(out, key=lambda x: x["at"])
+
+
+def pick_start(swells, payoff_at, video_s, song_s, default=0.0):
+    """start_at so a swell lands on payoff_at (seconds in the video). Prefers a swell that leaves enough song to cover
+    the video without looping; returns (start_at, info)."""
+    payoff_at = float(payoff_at)
+    fits = [s for s in swells if s["at"] - payoff_at >= 0]
+    whole = [s for s in fits if s["at"] - payoff_at + video_s <= song_s + 0.05]
+    pick = (whole or fits or [None])[0]
+    if pick is None:
+        first = swells[0]["at"] if swells else None
+        why = ("this track has no clear swell" if first is None else
+               f"its first swell is at {first:g}s, earlier than the payoff at {payoff_at:g}s")
+        hint = ("" if first is None else f"; to land it, let the music enter later: sections=[[{payoff_at - first:g}, "
+                f"{video_s:g}]] with start_at=0")
+        return float(default), {"payoff_at": payoff_at, "landed": False, "note": why + hint}
+    st = round(pick["at"] - payoff_at, 2)
+    return st, {"payoff_at": payoff_at, "landed": True, "swell_at_in_song": pick["at"], "rise_lu": pick["rise_lu"],
+                "loops": st + video_s > song_s,
+                "note": f"song starts at {st:g}s so its swell ({pick['at']:g}s in the song) lands at {payoff_at:g}s"}
+
+
+def resolve(music=None, preset_id=None, payoff_at=None, video_s=None, start_at=None, level_db=None, fade_in=None,
+            fade_out=None):
+    """Song path + mix settings from a preset or your own file. Explicit values win over preset defaults."""
+    info = {}
+    if preset_id:
+        p = preset(preset_id)
+        song = pathlib.Path(p["path"])
+        info["preset"] = {k: p[k] for k in ("id", "title", "mood")}
+        swells, default_start = p.get("swells", []), p.get("start_at", 0.0)
+        level_db = p.get("level_db", -13.0) if level_db is None else level_db
+        fade_in = p.get("fade_in", 1.5) if fade_in is None else fade_in
+        fade_out = p.get("fade_out", 1.5) if fade_out is None else fade_out
+        song_s = p["duration"]
+    else:
+        if not music:
+            raise MediaError("pass a music file or a preset id (list them with --list / list_music)")
+        song = pathlib.Path(music)
+        swells, default_start, song_s = None, 0.0, None
+    if start_at is None and payoff_at is not None and video_s:
+        if swells is None:
+            swells = find_swells(loudness_curve(song))
+            song_s = duration(song)
+        start_at, info["payoff"] = pick_start(swells, payoff_at, video_s, song_s, default_start)
+    if start_at is None:
+        start_at = default_start
+    return song, {"start_at": float(start_at), "level_db": -13.0 if level_db is None else float(level_db),
+                  "fade_in": 1.5 if fade_in is None else float(fade_in),
+                  "fade_out": 1.5 if fade_out is None else float(fade_out)}, info
+
+
 def _envelope(sections, fade_in, fade_out):
     fi, fo = max(fade_in, 0.01), max(fade_out, 0.01)
     parts = [f"min(1,max(0,(t-{s:.3f})/{fi:.3f}))*min(1,max(0,({e:.3f}-t)/{fo:.3f}))" for s, e in sections]
     return "+".join(parts)
+
+
+def mix_preset(video, out, music=None, preset_id=None, payoff_at=None, level_db=None, duck=True, fade_in=None,
+               fade_out=None, start_at=None, sections=None):
+    """mix() with a preset id or your own file; payoff_at picks start_at so the swell lands there."""
+    need("ffmpeg")
+    if not pathlib.Path(video).is_file():
+        raise MediaError(f"video not found: {video}")
+    song, kw, info = resolve(music, preset_id, payoff_at, duration(video), start_at, level_db, fade_in, fade_out)
+    r = mix(video, song, out, kw["level_db"], duck, kw["fade_in"], kw["fade_out"], kw["start_at"], sections)
+    r.update(info)
+    r["level_db"], r["music"] = kw["level_db"], str(song)
+    return r
 
 
 def mix(video, music, out, level_db=-13.0, duck=True, fade_in=1.5, fade_out=1.5, start_at=0.0, sections=None):

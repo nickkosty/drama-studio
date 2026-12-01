@@ -19,12 +19,12 @@ from starlette.responses import FileResponse, JSONResponse, Response
 
 from . import builders, db
 from .engine import cues as cues_mod, estimate as est_mod, images, kie, prices, script_check as sc_mod
-from .engine import originality as orig_mod, product as prod_mod, stories as stories_mod
+from .engine import originality as orig_mod, product as prod_mod, stories as stories_mod, style as style_mod
 from .engine.scriptfmt import parse_script
 
 PKG = pathlib.Path(__file__).resolve().parent
-CONTENT, KIT, ASSETS = PKG / "content", PKG / "kit", PKG / "assets"
-VERSION = "0.3.0"
+CONTENT, KIT, ASSETS, MUSIC = PKG / "content", PKG / "kit", PKG / "assets", PKG / "music"
+VERSION = "0.4.0"
 RES = ("480p", "720p", "1080p")
 
 
@@ -42,9 +42,10 @@ def is_local():
 
 
 INSTRUCTIONS = """drama-studio teaches the drama-ad method and gives production tools so the member builds their OWN ad.
-Call `start_here` first (it returns the workflow and which tool to call next). Research first (free): research_product,
-find_stories, breakdown_ad (runs locally), remix_plan, originality_check; every member ends up with their own story.
-Free tools: start_here, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
+Call `start_here` first (it returns the workflow and which tool to call next). The tools are the workflow; the
+member's STYLE.md is their taste (my_style: fill it with them at setup, log their results so it grows). Research
+first (free): research_product, find_stories, breakdown_ad (runs locally), remix_plan, originality_check; every member
+ends up with their own story. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
 X-OpenAI-Key) and render_clip (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
@@ -53,10 +54,13 @@ the member's price before a live run). Media is URL-in/URL-out; editing runs on 
 like a human editor (drama://guide/review, prompt review_video) and fix it."""
 
 LOCAL_INSTRUCTIONS = """drama-studio (local) teaches the drama-ad method and gives production tools so the member builds their
-OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). Research
-first (free, no keys; drama://guide/research): research_product, find_stories, breakdown_ad, remix_plan,
-originality_check, so every member ends up with their own story, not a copy of one ad. Free tools: start_here, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
-caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, captions,
+OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). The tools
+are the workflow; the member's STYLE.md is their taste (my_style: fill it with them at setup, log their results so it
+grows; the tools read it for pace, look, music, claims and preferred angles). Research first (free, no keys;
+drama://guide/research): research_product, find_stories, breakdown_ad, remix_plan,
+originality_check, so every member ends up with their own story, not a copy of one ad. Free tools: start_here, my_style,
+list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
+caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, captions,
 review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
 prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
 cut yourself the same way (drama://guide/review, prompt review_video): frame sheets, transcript vs script, sync, a
@@ -201,6 +205,47 @@ def _dry(v):
     return v not in (False, "false", "False", 0)
 
 
+# ---------------------------------------------------------------- the member's STYLE.md
+
+def _style_file(member, project_dir=""):
+    """Local: <project_dir>/STYLE.md (the last project_dir used is remembered), else ~/.drama-studio/STYLE.md.
+    Hosted: the member's own data folder on the server (never shared between members)."""
+    if not is_local():
+        safe = re.sub(r"[^A-Za-z0-9_.@-]", "_", member)[:40] + "-" + __import__("hashlib").sha1(
+            member.encode()).hexdigest()[:8]
+        return db.data_dir() / "members" / safe / "STYLE.md"
+    if str(project_dir or "").strip():
+        return pathlib.Path(project_dir).expanduser().resolve() / "STYLE.md"
+    ptr = db.data_dir() / "style_project.txt"
+    try:
+        d = pathlib.Path(ptr.read_text().strip())
+        if (d / "STYLE.md").is_file():
+            return d / "STYLE.md"
+    except OSError:
+        pass
+    return db.data_dir() / "STYLE.md"
+
+
+def _style(member, project_dir="", style_text=""):
+    """The member's STYLE.md text ('' when there is none). style_text overrides the stored file."""
+    if (style_text or "").strip():
+        return style_text
+    try:
+        f = _style_file(member, project_dir)
+        return f.read_text(encoding="utf-8") if f.is_file() else ""
+    except OSError:
+        return ""
+
+
+def _style_save(member, project_dir, text):
+    f = _style_file(member, project_dir)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text, encoding="utf-8")
+    if is_local() and str(project_dir or "").strip():
+        (db.data_dir() / "style_project.txt").write_text(str(f.parent))
+    return f
+
+
 # ---------------------------------------------------------------- method / start here
 
 STAGES = [
@@ -212,7 +257,8 @@ STAGES = [
      "tools": ["research_product", "find_stories", "breakdown_ad", "remix_plan"], "member_stop": False,
      "read": ["drama://guide/research", "drama://story-engines"]},
     {"stage": "setup", "do": "Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
-     "(start from the research_product draft), install the local kit once.", "tools": ["local_kit"], "member_stop": False},
+     "(start from the research_product draft), install the local kit once. " + "{STYLE}",
+     "tools": ["my_style", "local_kit"], "member_stop": False},
     {"stage": "concept", "do": "From remix_plan's 3 directions (3 different engines) and your stories, shortlist 3 "
      "concepts with your own people, setting and evidence object; member picks one.", "tools": ["remix_plan"],
      "member_stop": False, "read": ["drama://playbook", "drama://rules/concept-and-script", "drama://story-engines"]},
@@ -250,6 +296,12 @@ STAGES = [
 ]
 
 
+SETUP_STYLE = ("Then fill the member's STYLE.md with them (their taste, not yours): my_style action=questions gives a "
+               "short interview; ask one question at a time, multiple choice when your client has buttons, skip what "
+               "they don't care about, then my_style action=set (or update). Skip if start_here already shows a style.")
+for _st in STAGES:
+    _st["do"] = _st["do"].replace("{STYLE}", SETUP_STYLE)
+
 LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "captions", "review_pack", "download"]
 
 
@@ -267,7 +319,8 @@ def _stages():
                 "captions": ["words", "captions"]}.get(st["stage"], [])
         if st["stage"] == "setup":
             st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
-                        "(start from the research_product draft), check ffmpeg is installed (ffmpeg -version).")
+                        "(start from the research_product draft), check ffmpeg is installed (ffmpeg -version). "
+                        + SETUP_STYLE + " Pass project_dir so STYLE.md lives in the project folder.")
         elif st["stage"] == "review":
             st["do"] = ("Your AI reviews the cut like a human editor (drama://guide/review, prompt review_video): "
                         "review_pack and OPEN every sheet; frames cuts=true and look at every cut; words on the cut vs "
@@ -298,7 +351,7 @@ async def list_models(ctx: Context) -> dict[str, Any]:
 @mcp.tool(description="START HERE. Returns the drama-ad workflow (research -> concept -> script -> Stop 1 budget -> refs "
           "-> pilot -> Stop 2 -> render -> edit -> review -> captions -> final), the rules that matter, and which tool to "
           "call next. Pass `stage` (e.g. 'script', 'stop1', 'pilot') to get that stage plus the next one. Free.")
-async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
+async def start_here(ctx: Context, stage: str = "", project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         stages = _stages()
         names = [s["stage"] for s in stages]
@@ -341,6 +394,14 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
             out["models"] = {"recommended": prices.catalog()["video_defaults"],
                              "note": "recommended = what works well today; or pass any model id your provider "
                                      "supports (list_models for prices and overrides)"}
+        st_text = _style(member, project_dir)
+        if st_text:
+            out["style"] = {"exists": True, "summary": style_mod.summary(st_text),
+                            "note": "the member's taste: follow it (pace, look, music, claims, angles); every plan still "
+                                    "includes one direction outside it so the ads stay broad"}
+        else:
+            out["style"] = {"exists": False, "next": "setup stage: fill STYLE.md with the member (my_style "
+                                                     "action=questions, then action=set)"}
         missing = [k for k, v in out["keys"].items() if not v]
         if missing and is_local():
             out["note"] = (f"no {' / '.join(ENV_KEY[k] for k in missing)} set: free tools, the edit tools and "
@@ -356,17 +417,78 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
     return await _call(ctx, "start_here", fn)
 
 
+@mcp.tool(description="Your STYLE.md: your own taste, so the workflow fits you (any product, any angle). The tools "
+          "are the workflow; STYLE.md is your taste: brand + product, audience, offer and allowed claims, angles you "
+          "run, engines you prefer/avoid, tone, pacing, visual look, music, captions, hooks that worked / failed FOR "
+          "YOU, reference ads, weekly volume. The other tools read it (start_here, script_check, build_video_prompt, "
+          "music, remix_plan, find_stories). action: get (summary + text; template + interview when empty) | "
+          "questions (short setup interview, multiple choice where possible) | template | set (text = the whole "
+          "file; or fields on the template) | update (fields={section: text | {Key: value}}) | log_result (ad, hook, "
+          "result, worked true/false/omit to infer: appends to 'Hooks that worked FOR ME' or 'What failed FOR ME'). "
+          "Local: <project_dir>/STYLE.md (remembered), hosted: your member data. Free.")
+async def my_style(ctx: Context, action: str = "get", project_dir: str = "", text: str = "",
+                   fields: dict[str, Any] | None = None, ad: str = "", hook: str = "", result: str = "",
+                   worked: bool | None = None) -> dict[str, Any]:
+    def fn(member, h):
+        a = (action or "get").strip().lower()
+        if project_dir and not is_local():
+            raise ValueError("project_dir only works locally (stdio); hosted STYLE.md lives in your member data")
+        f = _style_file(member, project_dir)
+        where = str(f) if is_local() else "your member data on this server"
+        cur = f.read_text(encoding="utf-8") if f.is_file() else ""
+        if a == "questions":
+            return {"questions": style_mod.QUESTIONS, "sections": style_mod.KEYS,
+                    "how": ("Ask one question at a time (buttons if your client has them), skip what the member doesn't "
+                            "care about, write their words, then my_style action=set text=<filled template> or "
+                            "action=update fields={section: ...}. Keep it theirs: no taste of your own."),
+                    "template": style_mod.template()}
+        if a == "template":
+            return {"template": style_mod.template(), "sections": style_mod.KEYS}
+        if a == "get":
+            if not cur:
+                return {"exists": False, "where": where, "template": style_mod.template(),
+                        "questions": style_mod.QUESTIONS,
+                        "next": "run the setup interview (questions), then my_style action=set"}
+            return {"exists": True, "where": where, "text": cur, "summary": style_mod.summary(cur)}
+        if a == "set":
+            new = text if text.strip() else style_mod.update(style_mod.template(), fields or {})
+            if text.strip() and fields:
+                new = style_mod.update(new, fields)
+        elif a == "update":
+            if not fields:
+                raise ValueError("update needs fields={section: text | {Key: value}} (sections: "
+                                 + ", ".join(style_mod.KEYS) + ")")
+            new = style_mod.update(cur or style_mod.template(), fields)
+        elif a == "log_result":
+            new, sec, line = style_mod.log_result(cur or style_mod.template(), ad, hook, result, worked)
+            _style_save(member, project_dir, new)
+            return {"ok": True, "where": where, "logged_to": style_mod.HEADING[sec], "line": line,
+                    "summary": style_mod.summary(new),
+                    "next": "next ads: reuse what worked, drop what failed (remix_plan and find_stories read it)"}
+        else:
+            raise ValueError("action must be get | questions | template | set | update | log_result")
+        _style_save(member, project_dir, new)
+        return {"ok": True, "where": where, "summary": style_mod.summary(new), "text": new}
+    return await _call(ctx, "my_style", fn)
+
+
 # ---------------------------------------------------------------- script + Stop 1
 
 @mcp.tool(description="Free lint of a drama ad script (engine format: `BEAT n: place [tags]`, `NAME: line`, plain action "
           "sentences, `VO:`, `On screen:`). Checks talk runs, non-events, long lines, narration, beat length, ad-sounding "
           "hook, close (brand + offer + where to buy), hard words. Pass your FACTS text so brand/offer checks work. "
           "Optional reference_text / reference_path (a reference ad's transcript): also runs originality_check and "
-          "FAILs when the script is too close. Fix every FAIL before Stop 1.")
+          "FAILs when the script is too close. When the member has a STYLE.md (my_style) it also WARNs on claims "
+          "outside their allowed claims (FACTS Proof counts too), never-say words and an audience mismatch "
+          "(style_text overrides, project_dir picks the project). Fix every FAIL before Stop 1.")
 async def script_check(ctx: Context, script_text: str, facts_text: str = "", reference_text: str = "",
-                       reference_path: str = "") -> dict[str, Any]:
+                       reference_path: str = "", style_text: str = "", project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         r = sc_mod.check(script_text, facts_text)
+        st = _style(member, project_dir, style_text)
+        if st:
+            r["warns"] = list(r["warns"]) + style_mod.check_script(script_text, st, facts_text)
+            r["style_checked"] = True
         refs = _refs(reference_text, reference_path)
         if refs:
             oc = orig_mod.check_many(script_text, refs, _facts_ignore(facts_text))
@@ -469,7 +591,8 @@ async def build_room_prompt(ctx: Context, room: str, time_of_day: str = "day", d
 
 @mcp.tool(description="Build a structured video take prompt from ONE script beat (paste the BEAT block). Blocks: "
           "REFERENCES (every attached ref numbered @Image1/@Audio1... with exactly one job), STYLE, SCENE, SHOTS (timed "
-          "shots covering the duration, last line on its own single), RULES, CONTINUITY, PACE. characters: [{name, "
+          "shots covering the duration, last line on its own single), RULES, CONTINUITY, PACE. Defaults for pace, "
+          "wardrobe, setting style and cast ages come from the member's STYLE.md when not given. characters: [{name, "
           "look, wardrobe, position, intention, face_ref, outfit_ref, voice_ref}] where each *_ref is a URL/path or "
           "true (attach later). room_ref, product_refs [url or {url, job}], refs [{type: image|audio|video, job, url}]. "
           "pace: brisk | heavy | auto (heavy for [pilot]/[heavy] beats or payoff=true). pronunciation {word: "
@@ -477,12 +600,21 @@ async def build_room_prompt(ctx: Context, room: str, time_of_day: str = "day", d
 async def build_video_prompt(ctx: Context, beat_text: str, characters: list[dict[str, Any]] | None = None,
                              room: str = "", time_of_day: str = "", is_close: bool = False, model: str = "",
                              duration: int = 0, shots: int = 0, selfie: bool = False, extra: str = "",
-                             pace: str = "auto", room_ref: str = "", product_refs: list[Any] | None = None,
+                             pace: str = "", room_ref: str = "", product_refs: list[Any] | None = None,
                              refs: list[dict[str, Any]] | None = None, pronunciation: dict[str, str] | None = None,
-                             mood: str = "", payoff: bool = False) -> dict[str, Any]:
-    return await _call(ctx, "build_video_prompt", lambda m, h: builders.video_prompt(
-        beat_text, characters, room, time_of_day, is_close, model or None, duration or None, shots or None, selfie, extra,
-        pace, room_ref or None, product_refs, refs, pronunciation, mood, payoff))
+                             mood: str = "", payoff: bool = False, project_dir: str = "") -> dict[str, Any]:
+    def fn(m, h):
+        st = _style(m, project_dir)
+        d = style_mod.defaults(st) if st else {}
+        p, src = (pace, "given") if str(pace or "").strip() else (
+            ("heavy", "STYLE.md") if d.get("pace") == "heavy" else
+            ("auto", "STYLE.md (brisk; payoff beats still heavy)") if d.get("pace") == "brisk" else ("auto", "auto"))
+        r = builders.video_prompt(beat_text, characters, room, time_of_day, is_close, model or None, duration or None,
+                                  shots or None, selfie, extra, p, room_ref or None, product_refs, refs, pronunciation,
+                                  mood, payoff, {k: d.get(k) for k in ("wardrobe", "cast_age", "settings")})
+        r["pace_source"] = src
+        return r
+    return await _call(ctx, "build_video_prompt", fn)
 
 
 def _final_prompt(prompt, n_imgs, n_auds, vids, pad, seedance):
@@ -901,13 +1033,22 @@ def _facts_ignore(facts_text):
           "fits. If Reddit blocks the request it searches the free PullPush Reddit archive instead (labelled); if both "
           "fail it returns the exact URLs for your own browser/web tool: pass the raw JSON back as reddit_json to rank "
           "it. Cached 24 h. Only fetched posts are returned. Stories are inspiration: change "
-          "names, details and setting; never copy text.")
+          "names, details and setting; never copy text. With a STYLE.md (my_style) stories on the member's preferred "
+          "engines/angles rank higher, and at least one story outside them is kept so it stays broad.")
 async def find_stories(ctx: Context, keywords: str = "", engines: list[str] | None = None,
                        subs: list[str] | None = None, min_score: int = 50, limit: int = 10, timeframe: str = "year",
-                       use_cache: bool = True, reddit_json: str = "", allow_nsfw: bool = False) -> dict[str, Any]:
+                       use_cache: bool = True, reddit_json: str = "", allow_nsfw: bool = False,
+                       use_style: bool = True, project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
-        return stories_mod.find(keywords, engines, subs, min_score, limit, timeframe, db.data_dir(), use_cache,
-                                reddit_json or None, allow_nsfw)
+        st = _style(member, project_dir) if use_style else ""
+        d = style_mod.defaults(st) if st else None
+        prefer = style_mod.preferred_engines(d) if d and not engines else []
+        words = [w for a in (d["angles"] if d else []) for w in re.split(r"\s*/\s*", a) if w.strip()]
+        out = stories_mod.find(keywords, engines, subs, min_score, limit, timeframe, db.data_dir(), use_cache,
+                               reddit_json or None, allow_nsfw, prefer, words)
+        if d:
+            out["style"] = {"preferred_engines": prefer, "angles": d["angles"]}
+        return out
     return await _call(ctx, "find_stories", fn)
 
 
@@ -978,10 +1119,12 @@ async def breakdown_ad(ctx: Context, source: str, project_dir: str = "", slug: s
           "(hook, setup, turn, product entry, payoff, close; scaled to target_s), pacing targets, the rules for "
           "what to keep (structure, pacing) and what to change (engine details, characters, setting, evidence object, "
           "dialogue), and 3 distinct directions on 3 different engines chosen from your FACTS. Pass breakdown_path "
-          "(local) or breakdown_json, and facts_text or facts_path. engines: force engine ids for the directions.")
+          "(local) or breakdown_json, and facts_text or facts_path. engines: force engine ids for the directions. "
+          "With a STYLE.md (my_style) the member's preferred engines/angles rank first and avoided ones are skipped, "
+          "but one direction always comes from outside them so the ads stay broad (use_style=false to ignore it).")
 async def remix_plan(ctx: Context, breakdown_path: str = "", breakdown_json: dict[str, Any] | None = None,
                      facts_text: str = "", facts_path: str = "", engines: list[str] | None = None,
-                     target_s: float = 0) -> dict[str, Any]:
+                     target_s: float = 0, use_style: bool = True, project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         from .engine import breakdown as bd_mod
         if breakdown_path:
@@ -994,7 +1137,16 @@ async def remix_plan(ctx: Context, breakdown_path: str = "", breakdown_json: dic
         bad = [e for e in (engines or []) if e not in stories_mod.ENGINES]
         if bad:
             raise ValueError(f"unknown engine(s) {bad}: pick from {', '.join(stories_mod.ENGINES)}")
-        out = bd_mod.remix(bd, ft, engines, target_s, bd_mod.reference_names(bd))
+        st = _style(member, project_dir) if use_style else ""
+        d = style_mod.defaults(st) if st else None
+        prefer = style_mod.preferred_engines(d) if d else []
+        out = bd_mod.remix(bd, ft, engines, target_s, bd_mod.reference_names(bd), prefer,
+                           d["engines_avoid"] if d else [])
+        if d:
+            out["style"] = {"preferred_engines": prefer, "avoid": d["engines_avoid"], "angles": d["angles"],
+                            "target_s": d["target_s"], "pace": d["pace"]}
+            if d["target_s"] and not target_s:
+                out["style"]["note"] = f"your STYLE target length is {d['target_s']} s: pass target_s to scale the skeleton"
         if not ft.strip():
             out["warning"] = "no FACTS passed: directions are generic; pass facts_text for directions fitted to you"
         return out
@@ -1013,6 +1165,37 @@ async def originality_check(ctx: Context, script_text: str, reference_text: str 
             raise ValueError("pass reference_text or reference_path (the reference ad's transcript)")
         return orig_mod.check_many(script_text, refs, _facts_ignore(facts_text))
     return await _call(ctx, "originality_check", fn)
+
+
+def _presets():
+    return _music_mod().list_presets()
+
+
+@mcp.tool(description="Music beds that ship with drama-studio: id, title, mood, best_for, duration, recommended "
+          "start_at, swells (seconds where the track gets louder) and level_db. Pick a preset or bring your own track: "
+          "music preset=<id> (local) or `python -m drama_kit music <video> <out> --preset <id>`; payoff_at=<seconds in "
+          "your video> starts the song so a swell lands on your payoff. Free.")
+async def list_music(ctx: Context) -> dict[str, Any]:
+    def fn(member, h):
+        ps = _presets()
+        st = _style(member)
+        out = {"presets": ps, "count": len(ps),
+               "how": ("music video=<cut> preset=<id> [payoff_at=<s>] (local tool), or "
+                       "python -m drama_kit music <cut> <out> --preset <id> [--payoff-at <s>]; or bring your own track "
+                       "with music_path / <song>"),
+               "own_tracks": ("royalty-free: YouTube Audio Library, Pixabay Music, the TikTok and Meta commercial "
+                              "sound libraries, or your own licensed or generated track")}
+        if st:
+            d = style_mod.defaults(st)
+            out["your_style"] = {"preset": d["music_preset"], "own_file": d["music_file"], "level_db": d["music_level_db"]}
+        if not is_local():
+            base = _base_url(h)
+            for p in ps:
+                p["url"] = f"{base or ''}/music/{p['id']}.mp3"
+            out["note"] = ("mixing runs on your machine: the kit finds the presets in an installed drama-studio "
+                           "(uvx/pip) or in DRAMA_MUSIC_DIR; or download a track from its url")
+        return out
+    return await _call(ctx, "list_music", fn)
 
 
 # ---------------------------------------------------------------- captions + local kit
@@ -1125,16 +1308,37 @@ async def captions(ctx: Context, video: str, out: str, cues: list[dict[str, Any]
     return await _call(ctx, "captions", fn)
 
 
-async def music(ctx: Context, video: str, music_path: str, out: str = "", level_db: float = -13.0, duck: bool = True,
-                fade_in: float = 1.5, fade_out: float = 1.5, start_at: float = 0.0,
-                sections: list[list[float]] | None = None) -> dict[str, Any]:
+async def music(ctx: Context, video: str, music_path: str = "", preset: str = "", out: str = "",
+                level_db: float | None = None, duck: bool = True, fade_in: float | None = None,
+                fade_out: float | None = None, start_at: float | None = None, payoff_at: float | None = None,
+                sections: list[list[float]] | None = None, project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         src = _file(video, "video")
-        song = _file(music_path, "music_path")
+        pid, song, used = (preset or "").strip(), None, None
+        if music_path and pid:
+            raise ValueError("pass music_path OR preset, not both")
+        if music_path:
+            song = _file(music_path, "music_path")
+        st = _style(member, project_dir)
+        d = style_mod.defaults(st) if st else {}
+        lvl = level_db
+        if not pid and not song:
+            if d.get("music_preset"):
+                pid, used = d["music_preset"], "preset from your STYLE.md"
+            elif d.get("music_file"):
+                song, used = _file(d["music_file"], "STYLE.md music own file"), "own file from your STYLE.md"
+            else:
+                raise ValueError("pass preset=<id> (list_music) or music_path=<your track> (or set Music in STYLE.md)")
+        if lvl is None and d.get("music_level_db") is not None:
+            lvl = d["music_level_db"]
+            used = (used + "; " if used else "") + "level from your STYLE.md"
         dest = pathlib.Path(out).expanduser() if out else src.with_name(src.stem + "-music.mp4")
         if sections and any(len(x) != 2 for x in sections):
             raise ValueError("sections must be [[start, end], ...] in seconds")
-        r = _music_mod().mix(src, song, dest, level_db, duck, fade_in, fade_out, start_at, sections)
+        r = _music_mod().mix_preset(src, dest, str(song) if song else None, pid or None, payoff_at, lvl, duck, fade_in,
+                                    fade_out, start_at, sections)
+        if used:
+            r["style"] = used
         r["next"] = (f"listen to a few lines: every word must stay clear over the music; then captions video={r['out']} "
                      "(captions go on AFTER the music)")
         return r
@@ -1229,12 +1433,17 @@ LOCAL_TOOLS = [
           "Template: drama://templates/edl. Needs ffmpeg. Free."),
     (sync_check, "Lip-sync check of a cut made by `cut` (reads <video>.log.json): every clip must read 0.00. Needs "
                  "ffmpeg. Free."),
-    (music, "Mix YOUR music file under a cut (local paths), BEFORE captions; dialogue always wins. level_db: bed "
+    (music, "Mix a music bed under a cut (local paths), BEFORE captions; dialogue always wins. Pick a preset or bring "
+            "your own track: preset=<id> (list_music) or music_path=<file>; with neither, the Music line of your "
+            "STYLE.md is used. payoff_at=<seconds in the video>: start_at is chosen so the track's swell lands there "
+            "(measured on your own track too). level_db: bed "
             "loudness relative to the dialogue (default -13 = ~-27 LUFS bed against -14 LUFS dialogue); duck=true "
             "pulls it ~5 dB further under every line (sidechain on the dialogue), so ~18 dB under while people talk. "
-            "fade_in/fade_out (1.5 s), start_at (seconds into the song), loops a short song, trims to the video, "
+            "fade_in/fade_out (1.5 s, or the preset's), start_at (seconds into the song; default the preset's), loops "
+            "a short song, trims to the video, "
             "sections=[[start, end], ...] for music only in montage stretches. Video stream copied, final -14 LUFS. "
-            "Returns out + measured music vs dialogue loudness. Use only music you have the rights to. Needs ffmpeg. Free."),
+            "Returns out + measured music vs dialogue loudness. Own tracks: only music you have the rights to. Needs "
+            "ffmpeg. Free."),
     (captions, "Burn caption cues into a video at 1080 by 1920 (local paths). cues: [{at, end, text}] from "
                "caption_cues, or cues_path to a saved cues.json. Needs ffmpeg. Free."),
     (review_pack, "Frame-by-frame review pack of a video (local path): contact sheets per window + a reviewer "
@@ -1417,6 +1626,16 @@ async def health(request: Request):
 async def pad_asset(request: Request):
     """Neutral 2 s gray clip, attached as a reference video for the lower with-video billing rate. Public, no data."""
     return FileResponse(ASSETS / "pad-2s.mp4", media_type="video/mp4")
+
+
+@mcp.custom_route("/music/{name}", methods=["GET", "HEAD"])
+async def music_file(request: Request):
+    """Bundled preset tracks (public, same files as the package)."""
+    name = request.path_params.get("name", "")
+    files = {f"{p['id']}.mp3": p["path"] for p in _music_mod().presets()}
+    if name not in files:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(files[name], media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 _MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"RIFF", "image/webp"))

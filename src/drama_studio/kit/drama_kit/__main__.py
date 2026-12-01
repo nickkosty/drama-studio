@@ -7,7 +7,9 @@
   frames <video> [--at 1.2 3.4 ...] [--cuts] [--edl edl.json] [--outdir DIR]   PNG stills to look at
   cues   <words.json> [--script SCRIPT.md] [out.json]   caption cues (2-4 words, none under 0.7 s)
   music  <clean.mp4> <song> <out.mp4> [--level -13] [--no-duck] [--fade-in 1.5] [--fade-out 1.5] [--start-at 0]
-         [--section 2 9 --section 20 26]       music bed under the dialogue (before captions), -14 LUFS final
+         [--section 2 9 --section 20 26] [--payoff-at 24]   music bed under the dialogue (before captions)
+  music  <clean.mp4> <out.mp4> --preset story-ill-tell [--payoff-at 24]   a bundled track instead of your own
+  music  --list                                the bundled tracks (id, mood, best for, length)
   burn   <video> <cues.json> <out.mp4> [--y 0.72] [--font path.ttf]   burn captions at 1080 wide
   pack   <video> [outdir] [--script SCRIPT.md] [--facts FACTS.md] [--words words.json]   frame-by-frame review pack
   upload <file>                                temporary public URL on Kie's file host (needs KIE_API_KEY env)
@@ -26,10 +28,11 @@ def main(argv=None):
     s = sub.add_parser("frames"); s.add_argument("video", nargs="?"); s.add_argument("--at", nargs="*", type=float)
     s.add_argument("--cuts", action="store_true"); s.add_argument("--edl"); s.add_argument("--outdir")
     s = sub.add_parser("cues"); s.add_argument("words"); s.add_argument("out", nargs="?"); s.add_argument("--script")
-    s = sub.add_parser("music"); s.add_argument("video"); s.add_argument("song"); s.add_argument("out")
-    s.add_argument("--level", type=float, default=-13.0); s.add_argument("--no-duck", action="store_true")
-    s.add_argument("--fade-in", type=float, default=1.5); s.add_argument("--fade-out", type=float, default=1.5)
-    s.add_argument("--start-at", type=float, default=0.0); s.add_argument("--section", nargs=2, type=float, action="append")
+    s = sub.add_parser("music"); s.add_argument("files", nargs="*", help="<video> <song> <out>, or <video> <out> with --preset")
+    s.add_argument("--preset"); s.add_argument("--list", action="store_true"); s.add_argument("--payoff-at", type=float)
+    s.add_argument("--level", type=float); s.add_argument("--no-duck", action="store_true")
+    s.add_argument("--fade-in", type=float); s.add_argument("--fade-out", type=float)
+    s.add_argument("--start-at", type=float); s.add_argument("--section", nargs=2, type=float, action="append")
     s = sub.add_parser("burn"); s.add_argument("video"); s.add_argument("cues"); s.add_argument("out")
     s.add_argument("--y", type=float, default=0.72); s.add_argument("--font"); s.add_argument("--font-name", default="TikTok Sans")
     s = sub.add_parser("pack"); s.add_argument("video"); s.add_argument("outdir", nargs="?"); s.add_argument("--script")
@@ -70,7 +73,15 @@ def main(argv=None):
         r = {"out": str(out), "cues": len(c["cues"]), "preview": c["cues"][:6]}
     elif a.cmd == "music":
         from . import music
-        r = music.mix(a.video, a.song, a.out, a.level, not a.no_duck, a.fade_in, a.fade_out, a.start_at, a.section)
+        if a.list:
+            r = {"presets": music.list_presets()}
+        else:
+            want = 2 if a.preset else 3
+            if len(a.files) != want:
+                ap.error("music: <video> <song> <out>, or <video> <out> --preset <id>, or --list")
+            video, out = a.files[0], a.files[-1]
+            r = music.mix_preset(video, out, None if a.preset else a.files[1], a.preset, a.payoff_at, a.level,
+                                 not a.no_duck, a.fade_in, a.fade_out, a.start_at, a.section)
     elif a.cmd == "burn":
         from . import captions
         r = captions.burn(a.video, a.cues, a.out, a.y, a.font, a.font_name)

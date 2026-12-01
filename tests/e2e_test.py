@@ -128,6 +128,23 @@ async def main():
             res = [str(r.uri) for r in (await c.list_resources()).resources]
             print("resources:", res)
             ok(len(prompts) >= 3 and len(res) >= 10, "list_prompts + list_resources")
+            ok({"list_music", "my_style"} <= set(tools) and "music" not in tools, "hosted: list_music + my_style, no local music tool")
+            lm = data(await c.call_tool("list_music", {}))
+            ok(lm["count"] == 6 and all(p["url"].endswith(f"/music/{p['id']}.mp3") for p in lm["presets"])
+               and "your machine" in lm["note"], "list_music (hosted): presets + download urls, mixing stays local")
+            r = httpx2.get(lm["presets"][0]["url"])
+            ok(r.status_code == 200 and r.headers["content-type"].startswith("audio/mpeg") and len(r.content) > 100000,
+               "/music serves a preset track", f"{r.status_code} {len(r.content)} bytes")
+            ok(httpx2.get(f"{base}/music/studio.db").status_code == 404, "/music 404s anything that is not a preset")
+            d = data(await c.call_tool("my_style", {"action": "set", "fields": {
+                "pacing": {"Default pace": "heavy"}, "offer_claims": {"Allowed claims": "handmade"}}}))
+            g = data(await c.call_tool("my_style", {}))
+            ok(d.get("ok") and g["exists"] and g["summary"]["pace"] == "heavy" and "member data" in g["where"],
+               "hosted my_style set/get (member data)")
+            d = data(await c.call_tool("my_style", {"action": "log_result", "hook": "Open the box", "result": "best CTR yet"}))
+            ok(d.get("logged_to") == "Hooks that worked FOR ME", "hosted my_style log_result")
+            d = data(await c.call_tool("my_style", {"project_dir": "/tmp"}))
+            ok("only works locally" in d.get("error", ""), "hosted my_style refuses a local project_dir")
             m = await c.read_resource("drama://method")
             ok("STOP 1" in m.contents[0].text, "read drama://method")
             kf = await c.read_resource("drama://kit/file/cut.py")
@@ -293,6 +310,8 @@ async def main():
         async with client(url, other_key) as c:
             d = data(await c.call_tool("budget", {"action": "status", "slug": "the-toast"}))
             ok(d["approved"] is False, "budgets are per member")
+            d = data(await c.call_tool("my_style", {}))
+            ok(d["exists"] is False, "STYLE.md is per member")
 
         # ---------------- revoke -> 401
         rc, out = admin(env, "revoke", "test-member")
@@ -355,6 +374,13 @@ async def main():
     r = kit_run("music", str(edl.parent / "clean.mp4"), str(song), str(edl.parent / "clean-music.mp4"), "--fade-in", "0.5")
     print("[kit music]", r["duration_s"], r["loudness"])
     ok(abs(r["duration_s"] - r["video_s"]) < 0.05 and r["looped"], "kit music: looped bed, trimmed to the video")
+    r = kit_run("music", "--list")
+    ok(len(r["presets"]) == 6 and r["presets"][0]["id"] == "story-ill-tell", "kit music --list (presets from the installed package)")
+    r = kit_run("music", str(edl.parent / "clean.mp4"), str(edl.parent / "clean-preset.mp4"), "--preset", "story-ill-tell",
+                "--payoff-at", "3")
+    print("[kit music --preset]", r["start_at"], r["payoff"]["note"], r["loudness"]["music_under_dialogue_db"])
+    ok(abs(r["duration_s"] - r["video_s"]) < 0.05 and r["start_at"] == 64.0 and r["preset"]["id"] == "story-ill-tell",
+       "kit music --preset --payoff-at: swell lands at 3 s")
     r = kit_run("burn", str(edl.parent / "clean.mp4"), str(edl.parent / "cues.json"), str(proj / "final.mp4"))
     print("[kit burn]", r["size"], r["renderer"])
     r = kit_run("pack", str(proj / "final.mp4"))

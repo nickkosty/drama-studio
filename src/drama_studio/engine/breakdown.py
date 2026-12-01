@@ -321,7 +321,9 @@ def _seed(*xs):
     return int(hashlib.sha1("|".join(map(str, xs)).encode()).hexdigest(), 16)
 
 
-def remix(bd, facts_text="", engines=None, target_s=0, ref_names=()):
+def remix(bd, facts_text="", engines=None, target_s=0, ref_names=(), prefer=(), avoid=()):
+    """prefer/avoid: the member's engines from STYLE.md. Preferred engines rank first, avoided ones last, and one
+    direction always comes from outside the preferred set so the plan stays broad."""
     from .product import OCCASIONS, ANGLE_HINTS
     from .scriptfmt import parse_facts
     beats, dur = _beats_from(bd)
@@ -343,15 +345,28 @@ def remix(bd, facts_text="", engines=None, target_s=0, ref_names=()):
         if re.search(r"\b(?:" + rx + r")\b", ftext, re.I):
             for e in ANGLE_HINTS.get(occ, []):
                 score[e] += 1
+    prefer = [e for e in (prefer or []) if e in ENGINES]
+    avoid = [e for e in (avoid or []) if e in ENGINES and e not in chosen]
+    for e in prefer:
+        score[e] += 10
+    for e in avoid:
+        score[e] -= 20
     seed = _seed(facts.get("brand", ""), product, buyer, bd.get("slug", ""))
     order = sorted(ENGINES, key=lambda e: (-score[e], (seed >> (list(ENGINES).index(e) * 4)) & 0xFFFF))
+    forced = list(chosen)
     for e in order:
         if len(chosen) >= 3:
             break
         if e not in chosen and e != ref_engine:
             chosen.append(e)
+    chosen = chosen[:3]
+    if prefer and all(e in prefer for e in chosen):
+        out = next((e for e in order if e not in prefer and e not in avoid and e != ref_engine and e not in chosen), None)
+        if out:
+            i = max((j for j, e in enumerate(chosen) if e not in forced), default=len(chosen) - 1)
+            chosen[i] = out
     dirs = []
-    for e in chosen[:3]:
+    for e in chosen:
         en = ENGINES[e]
         dirs.append({"engine": e, "name": en["name"], "core_conflict": en["core_conflict"],
                      "who_wants_what": en["who_wants_what"], "turn": en["typical_turn"],
@@ -362,6 +377,11 @@ def remix(bd, facts_text="", engines=None, target_s=0, ref_names=()):
                                        "Pick a setting and occasion the reference doesn't use.",
                                        f"The evidence object at the turn is the {product} or points to it."],
                      "beat_map": {b["beat"]: f"{b['target_s']}s" for b in beats}})
+        if prefer:
+            dirs[-1]["your_style"] = e in prefer
+            if e not in prefer:
+                dirs[-1]["outside_your_style"] = ("outside your preferred engines on purpose: one fresh direction keeps "
+                                                  "your ads broad; skip it if it doesn't fit")
     p = bd.get("pacing", {})
     return {"reference": {"slug": bd.get("slug"), "length_s": round(dur, 1), "shots": p.get("shots"),
                           "shots_per_min": p.get("shots_per_min"), "avg_shot_s": p.get("avg_shot_s"),

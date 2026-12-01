@@ -48,6 +48,11 @@ Call drama-studio start_here and walk me through making my first ad.
 
 A full ad usually costs **$8 to $13** in Kie credits, billed to your own Kie account.
 
+**Make it yours.** The tools are the workflow; your `STYLE.md` is your taste. At setup your AI asks you a few
+questions (who buys, what you may claim, the angles you run, pace, look, music) and saves them with `my_style`. From
+then on the tools follow it, always adding one idea outside your usual so you stay broad. Log each ad's result
+(`my_style action=log_result`) and the profile learns from what worked for you.
+
 ## Research and ad breakdowns
 
 Free, no keys. The point: every ad ends up with its own story, not a copy of someone else's.
@@ -170,7 +175,8 @@ once, then restart your client.
 
 | Tool | What it does | Cost |
 |---|---|---|
-| `start_here` | Workflow + rules + which tool to call next (`stage=` for one stage) | free |
+| `start_here` | Workflow + rules + which tool to call next (`stage=` for one stage); shows your style when set | free |
+| `my_style` | Your `STYLE.md` (your taste): setup interview, get / set / update, `log_result` to learn from your ads | free |
 | `research_product` | Links to collect reviews, then buyer words, complaints, occasions, angles + a FACTS draft | free |
 | `find_stories` | Real Reddit drama stories ranked by drama score and fit to your product | free |
 | `breakdown_ad` | Any ad link or file -> shots, frames, transcript, pacing + a breakdown to fill (runs locally) | free |
@@ -192,7 +198,8 @@ once, then restart your client.
 | `frames` | PNG stills for your AI to look at: given times, every cut of a cut, or every in/out of an EDL | free |
 | `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS) | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |
-| `music` | Mix your own music file under a cut (ducked under dialogue, -14 LUFS), before captions | free |
+| `list_music` | Music presets that ship with drama-studio: mood, best for, length, start, swells | free |
+| `music` | Pick a preset or bring your own track: bed under a cut (ducked under dialogue, -14 LUFS), `payoff_at` lands the swell, before captions | free |
 | `captions` | Burn caption cues at 1080 by 1920 | free |
 | `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
 | `download` | Save a result URL to a local file before it expires | free |
@@ -278,9 +285,10 @@ src/drama_studio/
   db.py            SQLite: budgets, ledger, usage (+ member keys in hosted mode)
   admin.py         hosted member admin CLI
   builders.py      character / room / video prompt builders
-  engine/          script lint, estimate, prices, caption cues, Kie client, images (OpenAI stills),
+  engine/          script lint, estimate, prices, caption cues, Kie client, images (OpenAI stills), style (STYLE.md),
                    research: stories (engines + Reddit), product, breakdown (+ remix), originality
   content/         method, editing + review guides, playbook, rules, templates, fictional example
+  music/           preset music beds (mp3) + presets.json (mood, swells, start, level)
   kit/             drama_kit edit kit (cut, sync, words/speech, frames, music, captions, review pack, upload/download) + ffmpeg recipes
   assets/pad-2s.mp4  neutral 2 s clip for the cheaper with-video billing rate
 tests/stdio_test.py  local mode over the mcp stdio client

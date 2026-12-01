@@ -253,7 +253,9 @@ def _say(it, pron):
 
 def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=False, model=None, duration=None,
                  shots=None, selfie=False, extra="", pace="auto", room_ref=None, product_refs=None, refs=None,
-                 pronunciation=None, mood="", payoff=False):
+                 pronunciation=None, mood="", payoff=False, style=None):
+    """style: defaults from the member's STYLE.md ({wardrobe, cast_age, settings}) used only where not given."""
+    sd = style or {}
     text = beat_text if re.search(r"^\s*(#+\s*)?BEAT\b", beat_text or "", re.I | re.M) else "BEAT 1: \n" + (beat_text or "")
     _, beats = parse_script(text)
     if not beats or not beats[0]["items"]:
@@ -303,7 +305,13 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
 
     place = _clean(room or title)
     night = bool(re.search(r"\bnight\b|\bevening\b|after dark", f"{place} {time_of_day} {title}", re.I))
-    chars = characters or []
+    chars = [dict(c) for c in (characters or [])]
+    style_used = []
+    if sd.get("wardrobe") and any(not c.get("wardrobe") for c in chars):
+        for c in chars:
+            if not c.get("wardrobe"):
+                c["wardrobe"] = sd["wardrobe"]
+        style_used.append("wardrobe")
     named = {it["speaker"] for it in say}
     known = {_clean(c.get("name")).upper() for c in chars}
     missing = sorted(n for n in named if n not in known)
@@ -353,6 +361,13 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
                         else _clean(c["intention"]))
         scene.append("; ".join(bits) + ".")
     scene.append(f"Where: {place}.")
+    if sd.get("settings") and not room and not room_ref:
+        scene.append(f"Setting style: {_clean(sd['settings'])}.")
+        style_used.append("settings")
+    if sd.get("cast_age") and not insert and (not chars or any(not re.search(r"\d", str(c.get("look") or ""))
+                                                                    for c in chars)):
+        scene.append(f"Cast ages: {_clean(sd['cast_age'])} unless a character note says otherwise.")
+        style_used.append("cast_age")
     when = _clean(time_of_day)
     if night or not insert:
         scene.append("Time: night, fully dark outside, windows black, warm lamps on inside." if night
@@ -446,7 +461,7 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
                      "without it); check the model's duration limits on your provider")
     return {"beat": b["name"], "model": mkey, "why_model": why, "duration": dur, "est_spoken_s": round(secs, 1),
             "pace": None if insert else p, "kind": "insert" if insert else ("close" if is_close else "dialogue"),
-            "prompt": prompt, "references": ref_lines, "attach": attach, "warnings": warns,
+            "prompt": prompt, "references": ref_lines, "attach": attach, "warnings": warns, "style_used": style_used,
             "attach_note": ("pass attach.image_urls / audio_urls / video_urls to render_clip in exactly this order so "
                             "@Image/@Audio/@Video numbers match. render_clip adds the 'ignore the pad reference video' "
                             "line itself when it attaches the 2 s pad clip."),

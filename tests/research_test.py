@@ -7,7 +7,10 @@ downloader, remix_plan. No network (DRAMA_STUDIO_OFFLINE=1).
 import json, os, pathlib, shutil, subprocess, sys, tempfile
 
 os.environ["DRAMA_STUDIO_OFFLINE"] = "1"
-from drama_studio.engine import breakdown as bd, originality as orig, product, stories  # noqa: E402
+from drama_studio.engine import breakdown as bd, originality as orig, product, stories, style  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BRANDS = ("tulas", "carol", "morse", "0xroas", "aur\u00e9", "aure ")
 
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="drama-studio-research-"))
 
@@ -269,7 +272,53 @@ def test_breakdown():
        "different FACTS -> different directions")
 
 
+def test_style_prefs():
+    posts = [{"id": f"p{i}", "title": t, "body": b, "score": 500, "comments": 200, "sub": "AITAH", "over_18": False,
+              "url": f"https://reddit.com/{i}"} for i, (t, b) in enumerate([
+        ("My grandma passed away and I found her letters", "We buried her last week. The funeral was hard."),
+        ("My late dad left a voicemail I never heard", "He passed away in May; grief hits at night."),
+        ("My husband cheated with my best friend", "Found texts, the affair went on for a year."),
+        ("My MIL ruined our wedding", "My mother in law wore white at the wedding.")])]
+    r = stories.rank(posts, "", None, 0, 2, prefer=["grief_loss"])
+    ok(len(r) == 2 and r[0]["your_style"] and any(not x["your_style"] and x.get("outside_your_style") for x in r),
+       "find_stories ranking: preferred engine first, one story outside it kept", str([x["engines"][:1] for x in r]))
+    b = {"slug": "ref", "duration": 30, "shots": [{"start": 0}, {"start": 10}, {"start": 20}], "pacing": {}}
+    rp = bd.remix(b, "- Product: blanket\n", prefer=["grief_loss", "second_chance", "betrayal"], avoid=["in_law"])
+    es = [d["engine"] for d in rp["directions"]]
+    ok(len(set(es)) == 3 and sum(e in ("grief_loss", "second_chance", "betrayal") for e in es) == 2 and "in_law" not in es,
+       "remix: 2 preferred + 1 outside, avoided engine skipped", str(es))
+    t = style.update(style.template(), {"pacing": {"Default pace": "brisk"}})
+    ok(style.defaults(t)["pace"] == "brisk" and style.section_key("Hooks that worked FOR ME") == "hooks_worked",
+       "style: update + section names")
+
+
+def test_presets_and_wheel():
+    mdir = ROOT / "src" / "drama_studio" / "music"
+    data = json.loads((mdir / "presets.json").read_text())
+    need = {"id", "title", "file", "duration", "mood", "best_for", "start_at", "level_db", "fade_in", "fade_out",
+            "loop_ok", "swells", "quiet_intro", "lufs"}
+    ps = data["presets"]
+    ok(len(ps) == 6 and all(need <= set(p) for p in ps) and len({p["id"] for p in ps}) == 6
+       and all((mdir / p["file"]).is_file() and 0 <= p["start_at"] < p["duration"] for p in ps)
+       and all(s["at"] < p["duration"] for p in ps for s in p["swells"]), "presets.json valid, every file present")
+    blob = json.dumps(data).lower()
+    ok(not any(b in blob for b in BRANDS), "presets.json has no brand names")
+    uv = shutil.which("uv") or str(pathlib.Path.home() / ".hermes" / "bin" / "uv")
+    out = TMP / "wheel"
+    r = subprocess.run([uv, "build", "--wheel", "--out-dir", str(out), str(ROOT)], capture_output=True, text=True,
+                       timeout=300)
+    ok(r.returncode == 0, "uv build --wheel", (r.stderr or "")[-300:])
+    import zipfile
+    whl = next(out.glob("drama_studio-*.whl"))
+    names = set(zipfile.ZipFile(whl).namelist())
+    missing = [p["file"] for p in ps if f"drama_studio/music/{p['file']}" not in names]
+    ok(not missing and "drama_studio/music/presets.json" in names and "drama_studio/engine/style.py" in names,
+       "every preset file is in the built wheel", f"{whl.name} {whl.stat().st_size / 1e6:.1f} MB")
+
+
 if __name__ == "__main__":
+    test_style_prefs()
+    test_presets_and_wheel()
     test_stories()
     test_product()
     test_originality()
