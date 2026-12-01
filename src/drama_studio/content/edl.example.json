@@ -1,0 +1,11 @@
+{
+ "canvas": {"w": 480, "h": 854, "fps": 24},
+ "loudness": -14,
+ "main": [
+  {"id": "T1", "src": "../clips/T1.mp4", "in": 0.0, "out": 9.6},
+  {"id": "T2", "src": "../clips/T2.mp4", "in": 0.4, "out": 8.2},
+  {"id": "T3", "src": "../clips/T3.mp4", "in": 0.0, "out": 3.0, "mute": true},
+  {"id": "T4a", "src": "../clips/T4.mp4", "in": 0.0, "out": 12.5},
+  {"id": "T4b", "src": "../clips/T4.mp4", "in": 12.5, "out": 21.0, "zoom": 1.2, "focus": [0.5, 0.4]}
+ ]
+}

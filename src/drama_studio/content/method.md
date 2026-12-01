@@ -1,0 +1,112 @@
+# Drama ads: the method (start here)
+
+research -> concept -> script -> STOP 1 budget -> refs (faces, rooms) -> pilot -> STOP 2 -> render -> edit -> review
+-> captions -> final check -> STOP 3
+
+You build your OWN ad. This server teaches the method and gives you tools; it ships no finished scripts, no hook
+rankings and no one's private winners. Your brand facts, your story, your footage.
+
+Three stops for the member. Everything between stops runs without asking, inside one approved budget.
+
+## Hard rules
+- Ask the member one decision per question (button choices if your client has them).
+- Brand, product, offer and proof come only from the member's FACTS (template: `drama://templates/facts`). Claim nothing else.
+- Keys: your Kie and Gemini keys travel as `X-Kie-Key` / `X-Gemini-Key` headers in your MCP client config. Never
+  paste them in chat. The server never stores, logs or echoes them, and never uses anyone else's keys.
+- One budget per ad, approved at Stop 1 (`budget action=approve member_confirmed=true`). Paid tools
+  (`render_clip`, `kie_image`, `gemini_review`) default to `dry_run=true`, refuse without an approved budget and
+  refuse to go over it. Over budget = stop and go back to the member with what and why.
+- After every paid step say what it cost and what's left (`budget action=status`).
+- Media is URL-in / URL-out: the server never sees your disk. Refs must be public URLs (the local kit's `upload`
+  command turns a local file into a temporary Kie URL with your own key). Editing runs on your machine with the
+  local kit (`local_kit` tool / `drama://kit/*` resources).
+
+## 0. Setup (free)
+1. Make a project folder on your machine: `FACTS.md` at the root, one folder per ad in `ads/<slug>/`
+   (`SCRIPT.md`, `refs/`, `voices/`, `clips/`, `edit/`, `qc/`, `out/`).
+2. Fill `FACTS.md` from `drama://templates/facts` (brand, product words, offer phrases, where to buy, buyer's own
+   words, true proof). Keep real product photos in a folder; always attach them to renders.
+3. Install the local kit once: call `local_kit` and save the files it returns (needs ffmpeg).
+
+## 1. Research + concept
+Remake the skeleton of a proven ad (your own or a competitor's drama ad that is clearly scaling), never a 1:1 copy:
+keep the engine, change the story, setting and evidence object. Read what your live ads earn and where viewers drop,
+plus buyer reviews/comments for real words. Shortlist 3 concepts and let the member pick.
+Optional: `gemini_review mode=breakdown video_url=<reference ad URL>` maps the reference shot by shot (paid, small).
+Rules: `drama://rules/concept-and-script`, `drama://playbook`.
+
+## 2. Script
+Write `ads/<slug>/SCRIPT.md` in the engine format (`drama://templates/script`, worked example in
+`drama://examples/script` with its facts in `drama://examples/facts`). Mostly dialogue, lines of 2-8 words, one
+buyer. No target length. Never ship the first draft:
+1. `script_check script_text=... facts_text=...` until no FAIL.
+2. One script-doctor pass (rules in `drama://rules/concept-and-script`): quote each weak line, smallest fix.
+3. Read it aloud in your head: anything that sounds like AI gets rewritten. Re-run the check.
+
+## 3. STOP 1 (member): every spoken line + one budget
+1. `estimate script_text=... slug=<slug>` (no network). It returns `stop1_md` (every spoken line + the table).
+2. Show it in chat.
+3. Ask once: "Approve these lines and a budget of N credits (~$X)?" -> `Approve N credits` / `Change lines first` /
+   `Lower budget (720p->480p / fewer takes)` / `Stop`.
+4. Only after "Approve": `budget action=approve slug=<slug> credits=N member_confirmed=true`.
+
+## 4. Refs (cheap)
+`build_character_prompt` -> face lock (gray background, flat light, real skin) -> full body -> 3-panel sheet with
+headless body panels so the face stays sharp. `build_room_prompt` -> one empty master still per room, 3/4 view with
+two walls, no sunbeams or stray people; other angles derived from it. Render with `kie_image` (dry_run first) or
+any image tool, then use the public URLs. Real product photos always attached. Every character gets an intention.
+Rules: `drama://rules/video-prompting`.
+
+## 5. Pilot = the climax two-hander
+`build_video_prompt beat_text=<the payoff beat> characters=[...] room=...` -> edit -> `render_clip slug=<slug>
+clip_id=T6 model=seedance-2.5 duration=15 resolution=480p prompt=... image_urls=[...] dry_run=true` -> check the
+cost -> same call with `dry_run=false`. It returns a `task_id` at once; poll `task_status task_id=...` until it
+returns the video URL (polling never re-bills). Download it with the kit (`python -m drama_kit download URL clips/T6.mp4`).
+Then cut each character's voice from the pilot (5-15 s, one speaker, a calm line) into `voices/NAME.wav` (recipe in
+`drama://kit/recipes`), upload it, and bind it as an audio reference in the same slot in every later take.
+Review the pilot (step 8).
+
+## 6. STOP 2 (member): watch the pilot
+Send the clip and the review summary. Ask: `Looks right, render the rest` / `Fix voices` / `Fix faces/look` / `Stop`.
+Fixes that need a re-roll use `reroll=true` and must fit the budget.
+
+## 7. Render the rest
+Submit all remaining takes (`render_clip dry_run=false`), then poll each `task_status`. Inside the budget, re-roll
+takes the review flags as BLOCKER and say what and why. A refusal for over budget goes back to the member.
+Model per take: Seedance for people talking to each other; Wan for object/product/hand inserts and the to-camera
+close with the speaker's voice ref (max ~4 shots per 15 s).
+
+## 8. Review, frame by frame (every raw clip, then the cut)
+Locally: `python -m drama_kit pack <clip-or-cut> --script ads/<slug>/SCRIPT.md` -> frame sheets + `REVIEWER.md`
+checklist -> split the windows across reviewer subagents if your agent has them (<= 8 sheets each), one continuity
+reviewer on `shots.jpg` -> merge into `qc/REVIEW.md` -> fix every BLOCKER/MAJOR (trim, cut around, insert, re-roll).
+Do not flag or re-roll for eyelines near the lens. Check the hook's first 3 s for people fading into furniture.
+
+## 9. Edit (local)
+1. Write `ads/<slug>/edit/edl.json` (`drama://templates/edl`): whole takes at natural pace, cut 0.2-0.4 s after the
+   last word, 0.3-0.6 s holds between scenes, nothing slow after the payoff.
+2. `python -m drama_kit cut ads/<slug>/edit/edl.json` -> `edit/clean.mp4` (one ffmpeg graph, -14 LUFS, no captions).
+3. `python -m drama_kit sync ads/<slug>/edit/clean.mp4`: every clip must read 0.00 before anything else.
+4. Upload `clean.mp4` somewhere public (or `python -m drama_kit upload`), then `gemini_review mode=review
+   video_url=... script_text=...`; fix every BLOCKER/MAJOR and re-review until none. Gemini samples ~1 fps: trust its
+   story, pacing, glitch and close notes; verify sub-second sync claims with the kit's `sync` before re-cutting.
+
+## 10. Captions + final check (local)
+1. Word times: `python -m drama_kit words edit/clean.mp4` (faster-whisper; time each segment separately on cuts with
+   silent inserts), or any transcriber that gives word times.
+2. Cues: `caption_cues words=[...] script_text=...` (server, free) or `python -m drama_kit cues`.
+3. Burn: `python -m drama_kit burn edit/clean.mp4 cues.json out/final.mp4` (1080 by 1920, plain lanczos resize, no
+   AI upscale by default).
+4. Final check: spot-check captions vs heard words at 5+ timestamps; one caption lane (move a caption only off the
+   product or a screen being read); review pack on the final; `budget action=status`.
+
+## 11. STOP 3 (member): the final
+Send `out/final.mp4`, runtime, total spend vs budget, and one line for the learnings log (what changed vs the
+reference, results at 7 and 14 days).
+
+## Reference resources
+- `drama://method` (this guide), `drama://playbook`
+- `drama://rules/concept-and-script`, `drama://rules/video-prompting`, `drama://rules/production`
+- `drama://templates/script`, `drama://templates/facts`, `drama://templates/edl`
+- `drama://examples/script`, `drama://examples/facts`
+- `drama://kit/recipes`, `drama://kit/files`

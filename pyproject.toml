@@ -1,0 +1,24 @@
+[project]
+name = "drama-studio"
+version = "0.1.0"
+description = "Hosted MCP server that teaches the drama-ad method and gives members production tools (bring your own Kie + Gemini keys)."
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "mcp>=2.3,<3",
+    "uvicorn>=0.30",
+    "starlette>=0.40",
+]
+
+[project.scripts]
+drama-studio = "drama_studio.__main__:main"
+drama-studio-admin = "drama_studio.admin:main"
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pillow>=13.0.0",
+]

@@ -1,0 +1,95 @@
+"""Stop 1 estimate from a script file. No network calls.
+
+Clip length per beat = spoken lines x line_s (or words / 2.4 + 0.5 s for long lines)
++ VO words at 2.4 words/s + ~1 s per real action line + 1.5 s per text card, min 4 s. Beats longer than
+max_take split into several takes. Model per beat: [tag] on the BEAT header wins; otherwise two or more
+speakers -> dialogue model, no speech -> insert model, one speaker in the last beat -> close model.
+"""
+import math
+from . import prices
+from .script_check import is_event
+from .scriptfmt import parse_script
+
+DEFAULTS = {"line_s": 2.8, "action_s": 1.0, "card_s": 1.5, "min_take": 4, "max_take": 15,
+            "dialogue_model": "seedance-2.5", "insert_model": "wan-3.0", "close_model": "wan-3.0",
+            "resolution": "480p", "pad_ref_video": True, "reroll_pct": 25, "review_passes": 3,
+            "ref_breakdown_s": 120, "upscale": False}
+
+
+def _tag_model(tags):
+    for t in tags:
+        try:
+            return prices.model_key(t)
+        except ValueError:
+            continue
+    return None
+
+
+def estimate(script_text, **opts):
+    o = {**DEFAULTS, **{k: v for k, v in opts.items() if v is not None}}
+    meta, beats = parse_script(script_text)
+    if not beats:
+        raise ValueError("no BEAT headers found")
+    takes, story_s, spoken_total = [], 0.0, 0
+    pilot_marked = any("pilot" in b["tags"] for b in beats)
+    best_pilot = max(range(len(beats)), key=lambda i: sum(1 for it in beats[i]["items"] if it["kind"] == "say"))
+    for bi, b in enumerate(beats):
+        say = [it for it in b["items"] if it["kind"] == "say"]
+        speakers = {it["speaker"] for it in say}
+        vo_words = sum(len(it["text"].split()) for it in b["items"] if it["kind"] == "vo")
+        acts = sum(1 for it in b["items"] if it["kind"] == "act" and is_event(it["text"]))
+        cards = sum(1 for it in b["items"] if it["kind"] == "card")
+        secs = sum(max(o["line_s"], len(it["text"].split()) / 2.4 + 0.5) for it in say) + vo_words / 2.4 + acts * o["action_s"] + cards * o["card_s"]
+        spoken_total += len(say)
+        forced = next((int(t[:-1]) for t in b["tags"] if t.endswith("s") and t[:-1].isdigit()), None)
+        res = next((t for t in b["tags"] if t in ("480p", "720p", "1080p")), o["resolution"])
+        model = _tag_model(b["tags"])
+        if not model:
+            if not say and not vo_words:
+                model = prices.model_key(o["insert_model"])
+            elif bi == len(beats) - 1 and len(speakers) <= 1:
+                model = prices.model_key(o["close_model"])
+            elif len(speakers) >= 2:
+                model = prices.model_key(o["dialogue_model"])
+            else:
+                model = prices.model_key(o["dialogue_model"] if say else o["close_model"])
+        lim = prices.KIE_VIDEO[model]
+        total = forced or max(o["min_take"], secs)
+        n = 1 if forced else max(1, math.ceil(total / o["max_take"]))
+        story_s += total
+        for k in range(n):
+            dur = min(lim["max_s"], max(lim["min_s"], math.ceil(total / n)))
+            cr, note = prices.clip_credits(model, res, dur, pad_ref_video=o["pad_ref_video"])
+            is_pilot = ("pilot" in b["tags"]) if pilot_marked else (bi == best_pilot)
+            takes.append({"take": f"T{len(takes) + 1}", "beat": b["name"], "title": b["title"][:28], "model": model,
+                          "resolution": res, "seconds": dur, "credits": cr, "billing": note,
+                          "lines": len(say) * (k + 1) // n - len(say) * k // n, "pilot": bool(is_pilot and k == 0)})
+    clips = sum(t["credits"] for t in takes)
+    reroll = math.ceil(clips * o["reroll_pct"] / 100)
+    upscale = math.ceil(story_s * prices.KIE_VIDEO_UPSCALE_PER_S) if o["upscale"] else 0
+    g_usd = prices.gemini_usd(story_s, o["review_passes"]) + prices.gemini_usd(o["ref_breakdown_s"], 1)
+    g_cr = prices.usd_to_credits(g_usd)
+    kie_total = clips + reroll + upscale
+    budget = int(math.ceil((kie_total + g_cr) / 10.0) * 10)
+    return {"title": meta.get("title", ""), "beats": len(beats), "takes": takes, "spoken_lines": spoken_total,
+            "story_seconds": round(story_s), "render_seconds": sum(t["seconds"] for t in takes),
+            "clip_credits": clips, "reroll_pct": o["reroll_pct"], "reroll_credits": reroll, "upscale_credits": upscale,
+            "gemini_usd": round(g_usd, 3), "gemini_credits_equiv": g_cr, "kie_credits": kie_total,
+            "kie_usd": round(kie_total * prices.CREDIT_USD, 2), "budget_credits": budget,
+            "budget_usd": round(budget * prices.CREDIT_USD, 2), "credit_usd": prices.CREDIT_USD,
+            "options": o, "price_source": "drama_studio/engine/prices.py (verify at https://kie.ai/pricing)"}
+
+
+def render_text(e):
+    rows = [f"Stop 1 estimate: {e['title'] or 'untitled'}  ({e['beats']} beats, {len(e['takes'])} takes, "
+            f"{e['spoken_lines']} spoken lines, ~{e['story_seconds']}s story)",
+            f"{'take':5} {'beat':8} {'model':15} {'res':5} {'secs':>4} {'credits':>7}  note"]
+    for t in e["takes"]:
+        rows.append(f"{t['take']:5} {t['beat'].replace('BEAT ', 'B'):8} {t['model']:15} {t['resolution']:5} "
+                    f"{t['seconds']:>4} {t['credits']:>7}  {'PILOT ' if t['pilot'] else ''}{t['billing']}")
+    rows.append(f"Clips: {e['clip_credits']} cr | re-roll room +{e['reroll_pct']}%: {e['reroll_credits']} cr"
+                + (f" | upscale: {e['upscale_credits']} cr" if e["upscale_credits"] else " | no AI upscale"))
+    rows.append(f"Kie total: {e['kie_credits']} cr (~${e['kie_usd']:.2f}) | Gemini review: ~${e['gemini_usd']:.2f} "
+                f"(~{e['gemini_credits_equiv']} cr equiv)")
+    rows.append(f"BUDGET TO APPROVE: {e['budget_credits']} credits (~${e['budget_usd']:.2f} at ${e['credit_usd']}/credit)")
+    return "\n".join(rows)

@@ -1,0 +1,77 @@
+"""ffmpeg/ffprobe helpers. Every ffmpeg call gets -nostdin (a background ffmpeg without it can stall at 0% CPU
+waiting on the terminal). Encodes use the hardware H.264 encoder when present (VideoToolbox on macOS), else libx264."""
+import functools, json, shutil, subprocess
+
+
+class MediaError(RuntimeError):
+    pass
+
+
+def need(tool):
+    if not shutil.which(tool):
+        raise MediaError(f"{tool} not found on PATH (install ffmpeg)")
+
+
+def run(cmd, **kw):
+    cmd = list(cmd)
+    if cmd and cmd[0] == "ffmpeg" and "-nostdin" not in cmd:
+        cmd.insert(1, "-nostdin")
+    need(cmd[0])
+    r = subprocess.run(cmd, capture_output=True, **kw)
+    return r
+
+
+def ffmpeg(*args, check=True):
+    r = run(["ffmpeg", "-nostdin", "-v", "error", "-y", *map(str, args)])
+    if check and r.returncode:
+        err = r.stderr.decode("utf-8", "replace") if isinstance(r.stderr, bytes) else r.stderr
+        raise MediaError(f"ffmpeg failed: {err[-800:]}")
+    return r
+
+
+def probe(path):
+    r = run(["ffprobe", "-v", "error", "-show_entries",
+             "stream=index,codec_type,width,height,r_frame_rate:format=duration", "-of", "json", str(path)], text=True)
+    if r.returncode:
+        raise MediaError(f"ffprobe failed on {path}: {r.stderr[-300:]}")
+    return json.loads(r.stdout)
+
+
+def duration(path):
+    return float(probe(path)["format"]["duration"])
+
+
+def has_audio(path):
+    return any(s.get("codec_type") == "audio" for s in probe(path).get("streams", []))
+
+
+def video_info(path):
+    for s in probe(path).get("streams", []):
+        if s.get("codec_type") == "video":
+            num, _, den = (s.get("r_frame_rate") or "24/1").partition("/")
+            fps = float(num) / float(den or 1) if float(den or 1) else 24.0
+            return {"w": s["width"], "h": s["height"], "fps": fps}
+    raise MediaError(f"no video stream in {path}")
+
+
+@functools.lru_cache(maxsize=1)
+def encoders():
+    r = run(["ffmpeg", "-hide_banner", "-encoders"], text=True)
+    return r.stdout or ""
+
+
+@functools.lru_cache(maxsize=1)
+def filters():
+    r = run(["ffmpeg", "-hide_banner", "-filters"], text=True)
+    return r.stdout or ""
+
+
+def has_filter(name):
+    return f" {name} " in filters()
+
+
+def venc(bitrate="14M"):
+    """Hardware encoder args when available (fast, cool laptop), libx264 otherwise."""
+    if "h264_videotoolbox" in encoders():
+        return ["-c:v", "h264_videotoolbox", "-b:v", bitrate]
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]

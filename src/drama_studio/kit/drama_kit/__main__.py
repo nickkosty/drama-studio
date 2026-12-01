@@ -1,0 +1,65 @@
+"""python -m drama_kit <command> ...   (run from your project folder)
+
+  cut    <edl.json> [out.mp4]                  sync-safe cut (default out: <edl dir>/clean.mp4) + timeline log
+  sync   <clean.mp4>                           lip-sync check of a cut: every clip must read 0.00
+  words  <video> [out.words.json]              word times via faster-whisper (pip install faster-whisper)
+  cues   <words.json> [--script SCRIPT.md] [out.json]   caption cues (2-4 words, none under 0.7 s)
+  burn   <video> <cues.json> <out.mp4> [--y 0.72] [--font path.ttf]   burn captions at 1080 wide
+  pack   <video> [outdir] [--script SCRIPT.md] [--facts FACTS.md] [--words words.json]   frame-by-frame review pack
+  upload <file>                                temporary public URL on Kie's file host (needs KIE_API_KEY env)
+  download <url> <out>                         save a rendered clip
+"""
+import argparse, json, pathlib, sys
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m drama_kit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("cut"); s.add_argument("edl"); s.add_argument("out", nargs="?")
+    s = sub.add_parser("sync"); s.add_argument("video")
+    s = sub.add_parser("words"); s.add_argument("video"); s.add_argument("out", nargs="?"); s.add_argument("--model", default="small.en")
+    s = sub.add_parser("cues"); s.add_argument("words"); s.add_argument("out", nargs="?"); s.add_argument("--script")
+    s = sub.add_parser("burn"); s.add_argument("video"); s.add_argument("cues"); s.add_argument("out")
+    s.add_argument("--y", type=float, default=0.72); s.add_argument("--font"); s.add_argument("--font-name", default="TikTok Sans")
+    s = sub.add_parser("pack"); s.add_argument("video"); s.add_argument("outdir", nargs="?"); s.add_argument("--script")
+    s.add_argument("--facts"); s.add_argument("--words"); s.add_argument("--fps", type=float, default=4.0); s.add_argument("--window", type=float, default=5.0)
+    s = sub.add_parser("upload"); s.add_argument("file")
+    s = sub.add_parser("download"); s.add_argument("url"); s.add_argument("out")
+    a = ap.parse_args(argv)
+    rd = lambda p: pathlib.Path(p).read_text(encoding="utf-8") if p else None
+    if a.cmd == "cut":
+        from . import cut
+        edl = pathlib.Path(a.edl)
+        r = cut.cut(edl, pathlib.Path(a.out) if a.out else edl.parent / "clean.mp4")
+    elif a.cmd == "sync":
+        from . import sync_check
+        r = sync_check.check(a.video)
+    elif a.cmd == "words":
+        from . import captions
+        r = captions.words(a.video, a.out or str(pathlib.Path(a.video).with_suffix(".words.json")), a.model)
+    elif a.cmd == "cues":
+        from . import captions
+        ws = json.loads(pathlib.Path(a.words).read_text())["words"]
+        c = captions.cues(ws, rd(a.script))
+        out = pathlib.Path(a.out) if a.out else pathlib.Path(a.words).with_name("cues.json")
+        out.write_text(json.dumps(c, indent=1))
+        r = {"out": str(out), "cues": len(c["cues"]), "preview": c["cues"][:6]}
+    elif a.cmd == "burn":
+        from . import captions
+        r = captions.burn(a.video, a.cues, a.out, a.y, a.font, a.font_name)
+    elif a.cmd == "pack":
+        from . import review_pack
+        outdir = a.outdir or str(pathlib.Path(a.video).parent / f"pack-{pathlib.Path(a.video).stem}")
+        r = review_pack.build(a.video, outdir, a.fps, a.window, rd(a.script), a.words, rd(a.facts))
+    elif a.cmd == "upload":
+        from . import upload
+        r = {"url": upload.upload(a.file)}
+    else:
+        from . import upload
+        r = {"out": str(upload.download(a.url, a.out))}
+    print(json.dumps(r, indent=1, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

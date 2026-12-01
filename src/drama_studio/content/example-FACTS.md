@@ -1,0 +1,14 @@
+# Facts (fictional example brand; replace with your own in your project's FACTS.md)
+- Brand: Hollis Lane
+- Brand pronunciation: HOL-iss lane
+- Product: handwriting bracelet
+- Product words: handwriting bracelet, bracelet, engraved
+- What it is: a thin sterling silver cuff engraved with a short note in a loved one's real handwriting, copied from a photo of a card or letter.
+- Options: silver, gold, rose gold. Adjustable. Water-safe.
+- Offer: buy 2, get 1 free. Free shipping.
+- Offer phrases: buy 2 get 1 free | buy two, get one free
+- Where to buy: link below
+- Buyer: a woman 35+, buying for herself and the family grieving with her (the offer = one for each of them, bought in the story).
+- Buyer's own words: "like she's still writing to me", "I never take it off", "her writing on my wrist"
+- Proof: none yet (never invent review counts or ratings)
+- Never say: prices, delivery dates, materials not listed above
