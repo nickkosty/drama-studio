@@ -30,11 +30,20 @@ Your keys go in the client config's env block, never in chat:
 Free tools work with no keys at all. Budgets, the ledger and generated images live in `~/.drama-studio`
 (override with `DRAMA_STUDIO_HOME`).
 
+## Connect your AI
+
+Any MCP client: command `uvx`, args `--from git+https://github.com/nickkosty/drama-studio drama-studio`, env
+`KIE_API_KEY`, `GEMINI_API_KEY`, optional `OPENAI_API_KEY` (stdio transport). If the client can't find `uvx`, put
+its full path in `command` (`which uvx` on macOS/Linux, `where uvx` on Windows). The first launch downloads the
+package, so give the client a generous startup timeout where it has one.
+
 ### Claude Code
 ```bash
 claude mcp add drama-studio -e KIE_API_KEY=your-kie-key -e GEMINI_API_KEY=your-gemini-key \
   -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
+docs: https://code.claude.com/docs/en/mcp
+
 Add `-e OPENAI_API_KEY=your-openai-key` for OpenAI images. Add `--scope user` to have it in every project.
 
 ### Claude Desktop
@@ -54,25 +63,12 @@ Add `-e OPENAI_API_KEY=your-openai-key` for OpenAI images. Add `--scope user` to
   }
 }
 ```
-If Claude Desktop can't find `uvx`, put its full path in `command` (`which uvx` on macOS, `where uvx` on Windows).
+docs: https://modelcontextprotocol.io/docs/develop/connect-local-servers
 
 ### Cursor
-`~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
-```json
-{
-  "mcpServers": {
-    "drama-studio": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
-      "env": {
-        "KIE_API_KEY": "your-kie-key",
-        "GEMINI_API_KEY": "your-gemini-key",
-        "OPENAI_API_KEY": "your-openai-key (optional)"
-      }
-    }
-  }
-}
-```
+`~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project): same JSON as Claude Desktop above
+(`mcpServers` -> `drama-studio` -> `command`, `args`, `env`).
+docs: https://cursor.com/docs/mcp
 
 ### Hermes
 `~/.hermes/config.yaml`:
@@ -86,6 +82,134 @@ mcp_servers:
       GEMINI_API_KEY: "your-gemini-key"
       OPENAI_API_KEY: "your-openai-key"   # optional, for make_image provider=openai
 ```
+docs: https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp
+
+### OpenAI Codex (CLI and IDE extension)
+`~/.codex/config.toml` (or `.codex/config.toml` in a project):
+```toml
+[mcp_servers.drama-studio]
+command = "uvx"
+args = ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
+env = { KIE_API_KEY = "your-kie-key", GEMINI_API_KEY = "your-gemini-key" }
+startup_timeout_sec = 120   # default 10 s; the first uvx launch downloads the package
+```
+docs: https://developers.openai.com/codex/mcp
+
+Or: `codex mcp add drama-studio --env KIE_API_KEY=your-kie-key --env GEMINI_API_KEY=your-gemini-key -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio`.
+Check with `/mcp` in the Codex TUI.
+
+### T3 Code
+T3 Code runs agents (Claude Code, Codex, Grok Build, OpenCode and others), and each agent keeps loading the MCP
+servers from its own config, so the setup for that agent above already works inside T3 Code. To add drama-studio for
+every agent on a T3 Code environment, ask an agent in T3 Code to add the server (it asks for the keys in a private
+card and keeps them in T3 Code's secret store), or edit `~/.t3/userdata/settings.json`. Keys never go in that file:
+name environment variables instead, and export them in your shell profile.
+```json
+{
+  "mcpServers": {
+    "drama-studio": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
+      "env": { "KIE_API_KEY": "${KIE_API_KEY}", "GEMINI_API_KEY": "${GEMINI_API_KEY}" }
+    }
+  }
+}
+```
+docs: https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md
+
+A server that names a variable that isn't set is left out of the session, so only list the keys you have.
+
+### Grok
+**Grok Build (terminal)**: `~/.grok/config.toml` (or `.grok/config.toml` in a project):
+```toml
+[mcp_servers.drama-studio]
+command = "uvx"
+args = ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
+env = { KIE_API_KEY = "${KIE_API_KEY}", GEMINI_API_KEY = "${GEMINI_API_KEY}" }   # ${VAR} expands at load time
+startup_timeout_sec = 120
+```
+docs: https://docs.x.ai/build/features/mcp-servers
+
+Or `grok mcp add drama-studio -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio` (keys then
+come from your environment), and `grok mcp doctor drama-studio` to check it. Grok Build also reads `~/.claude.json`,
+`.cursor/mcp.json` and project `.mcp.json`, so a Claude Code or Cursor setup is picked up as is.
+
+**Grok Build Agents Window**: `mcp.json` with the same JSON as Claude Desktop above.
+docs: https://docs.grok.com/build/agents-window/mcp
+
+**Grok app (grok.com) and the xAI API**: custom MCP connectors and Remote MCP tools take a server URL only (Streamable
+HTTP or SSE, reachable from the public internet); they can't start a local stdio server. Use the optional hosted mode
+(`drama-studio serve`, see "Optional: host it"). It expects `Authorization: Bearer <member key>` plus the provider-key
+headers on every request: the xAI API takes these as `authorization` and `headers`; for a grok.com connector, check
+its connector form for header support.
+docs: https://docs.x.ai/grok/connectors, https://docs.x.ai/developers/tools/remote-mcp
+
+### Gemini CLI
+`~/.gemini/settings.json` (or `.gemini/settings.json` in a project):
+```json
+{
+  "mcpServers": {
+    "drama-studio": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
+      "env": {
+        "KIE_API_KEY": "your-kie-key",
+        "GEMINI_API_KEY": "your-gemini-key"
+      }
+    }
+  }
+}
+```
+docs: https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md
+
+`env` values can also reference your environment (`"$GEMINI_API_KEY"`). Check with `/mcp`.
+
+### OpenCode
+`opencode.json` / `opencode.jsonc` (project) or your global OpenCode config:
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "drama-studio": {
+        "type": "local",
+        "command": ["uvx", "--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
+        "environment": { "KIE_API_KEY": "your-kie-key", "GEMINI_API_KEY": "your-gemini-key" }
+      }
+    }
+  }
+}
+```
+docs: https://opencode.ai/docs/mcp-servers
+
+Or `opencode mcp add drama-studio --env KIE_API_KEY=your-kie-key -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio`.
+Older OpenCode configs put the server directly under `mcp` (no `servers` level); match what your version's docs show.
+
+### Windsurf (Cascade)
+Cascade's MCP menu -> **Open MCP config file** opens `mcp_config.json` (`~/.config/devin/mcp_config.json` on
+macOS/Linux, `%AppData%/devin/mcp_config.json` on Windows; older builds: `~/.codeium/windsurf/mcp_config.json`).
+Same JSON as Claude Desktop above (`mcpServers` -> `command`, `args`, `env`), then press refresh.
+docs: https://docs.devin.ai/windsurf/plugins/cascade/mcp
+
+### VS Code (GitHub Copilot)
+`~/.copilot/mcp-config.json` (all workspaces) or `.mcp.json` at the workspace root:
+```json
+{
+  "mcpServers": {
+    "drama-studio": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
+      "env": { "KIE_API_KEY": "your-kie-key", "GEMINI_API_KEY": "your-gemini-key" },
+      "tools": ["*"]
+    }
+  }
+}
+```
+docs: https://code.visualstudio.com/docs/agents/reference/mcp-configuration
+
+The older `.vscode/mcp.json` format (top-level `"servers"` instead of `"mcpServers"`, same `type`/`command`/`args`/`env`)
+is for VS Code's Local harness, which the docs mark deprecated.
 
 Then ask your agent: "Call drama-studio start_here and walk me through making my first ad."
 
@@ -110,6 +234,8 @@ once, then restart your client.
 | `task_status` | Poll a Kie task, settle the ledger, return the result URL | free |
 | `gemini_review` | Gemini watches your video (local path or URL): `breakdown` (shot map) or `review` (fix list) | paid (your key) |
 | `caption_cues` | Script text + word timings -> 2-4 word caption cues | free |
+| `words` | Word times per clip (faster-whisper when installed) or speech spans (ffmpeg silencedetect) | free |
+| `frames` | PNG stills for your AI to look at: given times, every cut of a cut, or every in/out of an EDL | free |
 | `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS) | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |
 | `captions` | Burn caption cues at 1080 by 1920 | free |
@@ -117,10 +243,18 @@ once, then restart your client.
 | `download` | Save a result URL to a local file before it expires | free |
 | `local_kit` | The same edit kit as a standalone Python package for your shell | free |
 
-**Prompts:** `start_here`, `write_script`, `stop1_approval`, `video_prompt_rules`.
-**Resources:** `drama://method`, `drama://playbook`, `drama://rules/{concept-and-script,video-prompting,production}`,
+**Prompts:** `start_here`, `write_script`, `stop1_approval`, `edit_video`, `video_prompt_rules`.
+**Resources:** `drama://method`, `drama://guide/editing`, `drama://playbook`, `drama://rules/{concept-and-script,video-prompting,production}`,
 `drama://templates/{script,facts,edl}`, `drama://examples/{script,facts}`, `drama://kit/recipes`,
 `drama://kit/files`, `drama://kit/file/{name}`.
+
+### Your AI edits the video
+Editing works like a human editor's workflow: your AI watches and reads the takes and makes every creative call
+(which take, every in/out point, every hold), writes `edit/edl.json` with a reason per cut, and checks its own work by
+looking at frames. The tools do the precise parts: `words` (timing), `review_pack` and `frames` (images it opens),
+`cut` (sync-safe), `sync_check`, `captions`. For effects the tools don't cover (speed ramps, inserts, overlays,
+crossfades, punch-ins) it writes its own ffmpeg from `drama://kit/recipes`. Guide: `drama://guide/editing`, or the
+`edit_video` prompt.
 
 ### Budget safety
 One budget per ad, approved at Stop 1 (`budget action=approve member_confirmed=true`, only after you said yes to
@@ -184,8 +318,8 @@ src/drama_studio/
   admin.py         hosted member admin CLI
   builders.py      character / room / video prompt builders
   engine/          script lint, estimate, prices, caption cues, Kie + Gemini clients, images (Gemini/OpenAI stills)
-  content/         method, playbook, rules, templates, fictional example
-  kit/             drama_kit edit kit (cut, sync, captions, review pack, upload/download) + ffmpeg recipes
+  content/         method, editing guide, playbook, rules, templates, fictional example
+  kit/             drama_kit edit kit (cut, sync, words/speech, frames, captions, review pack, upload/download) + ffmpeg recipes
   assets/pad-2s.mp4  neutral 2 s clip for the cheaper with-video billing rate
 tests/stdio_test.py  local mode over the mcp stdio client
 tests/e2e_test.py    hosted mode over streamable HTTP

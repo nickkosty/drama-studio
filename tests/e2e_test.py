@@ -332,6 +332,12 @@ async def main():
     print("[kit burn]", r["size"], r["renderer"])
     r = kit_run("pack", str(proj / "final.mp4"))
     print(f"[kit pack] {r['windows']} windows, {r['shots']} shots")
+    r = kit_run("speech", str(clips / "T1.mp4"))
+    ok(r["mode"] == "silencedetect" and r["spans"], "kit speech (silencedetect spans)", str(r["spans"][:2]))
+    r = kit_run("frames", str(edl.parent / "clean.mp4"), "--cuts")
+    ok(len(r["cuts"]) == 1 and pathlib.Path(r["cuts"][0]["strip"]).is_file(), "kit frames --cuts")
+    r = kit_run("frames", "--edl", str(edl))
+    ok(len(r["clips"]) == 2 and pathlib.Path(r["clips"][0]["in_frame"]).is_file(), "kit frames --edl")
     print(f"\nALL TESTS PASSED (no paid calls; temp dir {tmp})")
 
 

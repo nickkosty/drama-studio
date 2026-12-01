@@ -53,8 +53,9 @@ the member's price before a live run). Media is URL-in/URL-out; editing runs on 
 LOCAL_INSTRUCTIONS = """drama-studio (local) teaches the drama-ad method and gives production tools so the member builds their
 OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). Free tools:
 start_here, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
-caption_cues, task_status, make_image provider=manual, and the edit tools cut, sync_check, captions, review_pack,
-download (local paths, need ffmpeg). Paid tools use the member's own keys from env vars KIE_API_KEY / GEMINI_API_KEY /
+caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, captions,
+review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
+prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. Paid tools use the member's own keys from env vars KIE_API_KEY / GEMINI_API_KEY /
 OPENAI_API_KEY: make_image provider=kie|gemini|openai, render_clip, gemini_review. They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said
 yes) or over it. Models are the member's choice: list_models shows recommended ones; any model id works, unknown ids
@@ -216,8 +217,11 @@ STAGES = [
      "member_stop": True},
     {"stage": "render", "do": "Submit the remaining takes, poll each task; re-roll BLOCKERs inside the budget.",
      "tools": ["build_video_prompt", "render_clip", "task_status", "budget"], "member_stop": False},
-    {"stage": "edit", "do": "Write edl.json; kit cut -> clean.mp4; kit sync (every clip 0.00).",
-     "tools": ["local_kit"], "member_stop": False, "read": ["drama://rules/production", "drama://kit/recipes"]},
+    {"stage": "edit", "do": "Your AI edits it; the tools do the precise parts. Follow drama://guide/editing: word times "
+     "per clip, look at frame sheets, decide every in/out with a one-line reason in edit/edl.json, kit cut -> clean.mp4, "
+     "kit sync (every clip 0.00), look at the frames at every cut, fix and make a v2 when something looks off.",
+     "tools": ["local_kit"], "member_stop": False,
+     "read": ["drama://guide/editing", "drama://rules/production", "drama://kit/recipes"]},
     {"stage": "review", "do": "Kit review pack (frame sheets) + gemini_review mode=review on a public URL of the cut; fix "
      "every BLOCKER/MAJOR.", "tools": ["gemini_review"], "member_stop": False},
     {"stage": "captions", "do": "Word times (kit words) -> caption_cues -> kit burn at 1080 by 1920.",
@@ -227,7 +231,7 @@ STAGES = [
 ]
 
 
-LOCAL_EDIT_TOOLS = ["cut", "sync_check", "captions", "review_pack", "download"]
+LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "captions", "review_pack", "download"]
 
 
 def _stages():
@@ -239,7 +243,8 @@ def _stages():
         st = dict(st)
         if "local_kit" in st["tools"]:
             st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
-                "setup": ["list_models"], "edit": ["cut", "sync_check"], "captions": ["captions"]}.get(st["stage"], [])
+                "setup": ["list_models"], "edit": ["words", "review_pack", "cut", "sync_check", "frames"],
+                "captions": ["words", "captions"]}.get(st["stage"], [])
         if st["stage"] == "setup":
             st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts, "
                         "check ffmpeg is installed (ffmpeg -version).")
@@ -248,9 +253,13 @@ def _stages():
             st["do"] = ("review_pack (frame sheets) + gemini_review mode=review on the cut (local path is fine); fix "
                         "every BLOCKER/MAJOR.")
         elif st["stage"] == "edit":
-            st["do"] = "Write edl.json; cut -> clean.mp4; sync_check (every clip 0.00)."
+            st["do"] = ("Your AI edits it; the tools do the precise parts. Follow drama://guide/editing (prompt "
+                        "edit_video): words per clip, review_pack/frames and LOOK at the frames, decide every in/out "
+                        "and write edit/edl.json with a one-line reason per cut, cut -> clean.mp4, sync_check (every "
+                        "clip 0.00), frames cuts=true and inspect each cut; iterate to a v2 when something looks off.")
         elif st["stage"] == "captions":
-            st["do"] = "Word times (kit words) -> caption_cues -> save cues.json -> captions (burn at 1080 by 1920)."
+            st["do"] = ("Word times (words tool) -> caption_cues with the script -> save cues.json -> captions (burn "
+                        "at 1080 by 1920) -> frames at 5+ caption times and look (not covering the product).")
         out.append(st)
     return out
 
@@ -287,9 +296,10 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
                     "Reference stills: make_image with provider kie, gemini, openai or manual (ChatGPT, Midjourney or "
                     "any image app, then a public URL)."),
                    ("Local file paths work as references (auto-uploaded to Kie's file host when a URL is needed); "
-                    "edit with the cut, sync_check, captions and review_pack tools (need ffmpeg)." if is_local() else
+                    "you edit the video yourself (drama://guide/editing): words, frames, review_pack, cut, sync_check "
+                    "and captions do the precise parts (need ffmpeg)." if is_local() else
                     "Media is URL-in/URL-out; editing runs locally with the kit (local_kit).")],
-               "resources": ["drama://method", "drama://playbook", "drama://rules/concept-and-script",
+               "resources": ["drama://method", "drama://guide/editing", "drama://playbook", "drama://rules/concept-and-script",
                              "drama://rules/video-prompting", "drama://rules/production", "drama://templates/script",
                              "drama://templates/facts", "drama://templates/edl", "drama://examples/script",
                              "drama://examples/facts", "drama://kit/recipes", "drama://kit/files"]}
@@ -892,7 +902,8 @@ async def local_kit(ctx: Context, include_files: bool = True) -> dict[str, Any]:
     def fn(member, h):
         out = {"install": ["Install ffmpeg.", "Write every entry of `files` to <project>/<path> exactly as named.",
                            "Optional: pip install pillow faster-whisper.", "Run: python -m drama_kit --help"],
-               "commands": ["cut", "sync", "words", "cues", "burn", "pack", "upload", "download"],
+               "commands": ["cut", "sync", "words", "speech", "frames", "cues", "burn", "pack", "upload", "download"],
+               "editing_guide": "drama://guide/editing (your AI edits the video; the kit does the precise parts)",
                "recipes_md": _read(KIT / "recipes.md")}
         if include_files:
             out["files"] = kit_files()
@@ -911,6 +922,11 @@ def _kit():
     return k_cut, k_sync, k_captions, k_pack, k_upload
 
 
+def _frames_mod():
+    from .kit.drama_kit import frames as k_frames
+    return k_frames
+
+
 def _file(p, what):
     q = pathlib.Path(str(p or "")).expanduser()
     if not str(p or "").strip() or not q.is_file():
@@ -922,7 +938,9 @@ async def cut(ctx: Context, edl_path: str, out: str = "") -> dict[str, Any]:
     def fn(member, h):
         edl = _file(edl_path, "edl_path")
         r = _kit()[0].cut(edl, pathlib.Path(out).expanduser() if out else edl.parent / "clean.mp4")
-        r["next"] = f"sync_check video={r['out']} (every clip must read 0.00)"
+        r["out"], r["log"] = str(pathlib.Path(r["out"]).resolve()), str(pathlib.Path(r["log"]).resolve())
+        r["next"] = (f"sync_check video={r['out']} (every clip must read 0.00), then frames video={r['out']} "
+                     "cuts=true and look at every cut")
         return r
     return await _call(ctx, "cut", fn)
 
@@ -950,7 +968,9 @@ async def captions(ctx: Context, video: str, out: str, cues: list[dict[str, Any]
         dest.parent.mkdir(parents=True, exist_ok=True)
         r = _kit()[2].burn(str(src), str(cj), str(dest), y,
                            str(_file(font_path, "font_path")) if font_path else None, font_name)
-        r["next"] = "spot-check captions at 5+ timestamps, then review_pack on the final"
+        r["out"] = str(pathlib.Path(r["out"]).resolve())
+        r["next"] = (f"frames video={r['out']} times=[5+ caption times] and look (words match, not covering the "
+                     "product), then review_pack on the final")
         return r
     return await _call(ctx, "captions", fn)
 
@@ -967,6 +987,59 @@ async def review_pack(ctx: Context, video: str, outdir: str = "", script_path: s
     return await _call(ctx, "review_pack", fn)
 
 
+async def words(ctx: Context, video: str, out: str = "", model: str = "small.en", engine: str = "auto",
+                noise_db: float = -32, min_silence: float = 0.25) -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(video, "video")
+        k = _kit()[2]
+        eng = (engine or "auto").strip().lower()
+        if eng not in ("auto", "whisper", "silence"):
+            raise ValueError("engine must be auto | whisper | silence")
+        use_whisper = eng == "whisper" or (eng == "auto" and k.has_whisper())
+        if use_whisper:
+            dest = pathlib.Path(out).expanduser() if out else src.with_suffix(".words.json")
+            r = k.words(str(src), str(dest), model)
+            ws = json.loads(dest.read_text()).get("words", [])
+            r["preview"] = ws[:40]
+            r["last_word_end"] = ws[-1]["e"] if ws else None
+            r["next"] = ("pick each clip's out ~0.2-0.4 s after its last word; for captions pass these words to "
+                         "caption_cues with the script")
+            return r
+        dest = pathlib.Path(out).expanduser() if out else src.with_suffix(".speech.json")
+        r = k.speech(str(src), str(dest), noise_db, min_silence)
+        r["note"] = ("faster-whisper is not installed, so these are speech spans (where sound is), not words. Enough "
+                     "for in/out points; for caption timing install faster-whisper (pip install faster-whisper) in the "
+                     "same environment, or use any transcriber that gives word times")
+        r["next"] = "out point ~0.2-0.4 s after the span that ends the last line; look at the frames there before deciding"
+        return r
+    return await _call(ctx, "words", fn)
+
+
+async def frames(ctx: Context, video: str = "", times: list[float] | None = None, cuts: bool = False,
+                 edl_path: str = "", outdir: str = "", width: int = 540) -> dict[str, Any]:
+    def fn(member, h):
+        f = _frames_mod()
+        w = max(120, min(int(width or 540), 1080))
+        if edl_path:
+            edl = _file(edl_path, "edl_path")
+            od = pathlib.Path(outdir).expanduser() if outdir else edl.parent / f"frames-{edl.stem}"
+            r = f.edl(edl, od, w)
+            r["next"] = "open every in_frame/out_frame: no half-blink, no stray shot, no mid-gesture freeze; adjust the EDL"
+            return r
+        src = _file(video, "video")
+        od = pathlib.Path(outdir).expanduser() if outdir else src.parent / f"frames-{src.stem}"
+        if cuts:
+            r = f.cuts(src, od, w)
+            r["next"] = "open every strip + first/last frame; fix any cut that shows a stray frame, re-cut, look again"
+            return r
+        if not times:
+            raise ValueError("pass times=[seconds, ...], or cuts=true (a video made by cut), or edl_path")
+        r = f.at(src, times, od, w)
+        r["next"] = "open the PNGs and look"
+        return r
+    return await _call(ctx, "frames", fn)
+
+
 async def download(ctx: Context, url: str, out: str) -> dict[str, Any]:
     def fn(member, h):
         if not re.match(r"^https?://", url or ""):
@@ -978,6 +1051,13 @@ async def download(ctx: Context, url: str, out: str) -> dict[str, Any]:
 
 
 LOCAL_TOOLS = [
+    (words, "Timing of what is said in a clip or cut (local path), to decide in/out points and time captions. "
+            "engine=auto uses faster-whisper word times ({w, s, e}) when it is installed, else ffmpeg silencedetect "
+            "speech spans + silences. Writes <video>.words.json or <video>.speech.json and returns the path. Free."),
+    (frames, "PNG stills for YOU to open and look at (local paths): times=[s, ...] on any video; cuts=true on a video "
+             "made by `cut` = last frame before + first frame after every cut + a frame strip around it; edl_path = "
+             "the in and out frame of every clip in an EDL, from the source takes, before you cut. Returns absolute "
+             "file paths. Needs ffmpeg. Free."),
     (cut, "Sync-safe cut of your clips from an edl.json (local paths; src paths relative to the EDL): one ffmpeg graph, "
           "video and audio trimmed together, -14 LUFS. Writes clean.mp4 (or out) + a timeline log for sync_check. "
           "Template: drama://templates/edl. Needs ffmpeg. Free."),
@@ -986,7 +1066,8 @@ LOCAL_TOOLS = [
     (captions, "Burn caption cues into a video at 1080 by 1920 (local paths). cues: [{at, end, text}] from "
                "caption_cues, or cues_path to a saved cues.json. Needs ffmpeg. Free."),
     (review_pack, "Frame-by-frame review pack of a video (local path): contact sheets per window + a reviewer "
-                  "checklist; pass script_path / facts_path / words_path to include them. Needs ffmpeg. Free."),
+                  "checklist; pass script_path / facts_path / words_path to include them. Returns the sheet paths: "
+                  "open them and look. Needs ffmpeg. Free."),
     (download, "Save a rendered result URL (task_status / make_image) to a local file before it expires. Free."),
 ]
 
@@ -1012,6 +1093,8 @@ def run_stdio():
 
 RESOURCES = {
     "drama://method": ("method.md", "The method: start-here guide, research to final, 3 member stops"),
+    "drama://guide/editing": ("editing.md", "Editing guide for the AI: watch the takes, decide every cut, write the "
+                              "EDL, check sync and every cut frame, music, captions, final check, iterate"),
     "drama://playbook": ("playbook.md", "Playbook: what to make next (80/20, iteration grid, cheapest test, hooks)"),
     "drama://rules/concept-and-script": ("concept-and-script.md", "Concept and script rules, script-doctor pass, close"),
     "drama://rules/video-prompting": ("video-prompting.md", "Video prompting rules (takes, model choice, failure modes, refs)"),
@@ -1082,6 +1165,19 @@ def prompt_stop1(script: str, slug: str = "") -> str:
             "(every spoken line + the budget table), then ask me ONE question: approve these lines and this budget / "
             "change lines first / lower budget / stop. Only after I approve, call budget action=approve with "
             "member_confirmed=true. Never render before that.\n\n## Script\n" + script)
+
+
+@mcp.prompt(name="edit_video", description="Edit the ad yourself like a human editor: takes -> EDL -> cut -> checks "
+            "-> captions -> final")
+def prompt_edit_video(slug: str = "", project_dir: str = "") -> str:
+    where = f"ads/{slug}/" if slug else "ads/<slug>/"
+    if project_dir:
+        where = f"{project_dir.rstrip('/')}/{where}"
+    return (f"Edit my ad in {where} yourself, the way a human editor would: you watch and read the material and make "
+            "every creative decision; the drama-studio tools (words, review_pack, frames, cut, sync_check, captions) "
+            "do the precise parts. Open and look at every frame sheet and PNG they return. Follow this guide step by "
+            "step, write edit/edl.json with a one-line reason per cut, and finish with the final check list. When "
+            "something looks off, make a v2 and tell me what changed.\n\n" + _read(CONTENT / "editing.md"))
 
 
 @mcp.prompt(name="video_prompt_rules", description="The video prompting rules to apply when writing take prompts")

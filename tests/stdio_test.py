@@ -66,7 +66,7 @@ async def main():
     async with server(home) as c:
         tools = sorted(t.name for t in (await c.list_tools()).tools)
         print("tools:", tools)
-        ok({"cut", "sync_check", "captions", "review_pack", "download", "list_models", "render_clip", "make_image",
+        ok({"cut", "sync_check", "captions", "review_pack", "download", "words", "frames", "list_models", "render_clip", "make_image",
             "start_here", "estimate", "budget"} <= set(tools), f"stdio list_tools ({len(tools)}) incl. local edit tools")
         d = data(await c.call_tool("start_here", {}))
         ok(d["mode"] == "local" and d["member"] == "local" and d["next"]["stage"] == "setup", "start_here (local mode)",
@@ -76,6 +76,16 @@ async def main():
         ok(any("any model id" in r for r in d["hard_rules"]), "start_here: models are your choice")
         ed = data(await c.call_tool("start_here", {"stage": "edit"}))
         ok("cut" in ed["current"]["tools"] and "local_kit" not in ed["current"]["tools"], "edit stage uses the cut tool")
+        ok({"words", "frames", "review_pack"} <= set(ed["current"]["tools"]) and "Your AI edits it" in ed["current"]["do"]
+           and "drama://guide/editing" in ed["current"]["read"], "edit stage is agent-led and points to the guide")
+        prompts = [p.name for p in (await c.list_prompts()).prompts]
+        ok("edit_video" in prompts, "edit_video prompt listed", str(prompts))
+        gp = await c.get_prompt("edit_video", {"slug": "the-toast"})
+        gtxt = gp.messages[0].content.text
+        ok("ads/the-toast/" in gtxt and "edl.json" in gtxt and "sync_check" in gtxt and "frames" in gtxt,
+           "get_prompt edit_video carries the editing guide")
+        g = (await c.read_resource("drama://guide/editing")).contents[0].text
+        ok("# Editing guide" in g and "-nostdin" in g and "1080x1920" in g, "resource drama://guide/editing")
         d = data(await c.call_tool("list_models", {}))
         ok("any model id" in d["note"] and "seedance-2.5" in d["video"], "list_models: recommended + any id", d["note"][:60])
 
@@ -185,6 +195,39 @@ async def main():
         ok(fin.is_file() and "error" not in d, "captions tool (burn)", json.dumps(d)[:300])
         d = data(await c.call_tool("review_pack", {"video": str(fin)}))
         ok("error" not in d and d.get("windows", 0) >= 1, "review_pack tool", f"{d.get('windows')} windows")
+        # ---------------- agent-led editing helpers: words, frames (local paths the agent opens)
+        t3 = clips / "T3.mp4"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=480x854:r=24:d=4",
+                        "-f", "lavfi", "-i", "sine=f=500:d=4,volume='between(t,1,2.5)':eval=frame", "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(t3)], check=True)
+        d = data(await c.call_tool("words", {"video": str(t3), "engine": "silence"}))
+        sp = d.get("spans", [])
+        print("[words silence]", sp)
+        ok(d.get("mode") == "silencedetect" and len(sp) == 1 and abs(sp[0]["s"] - 1.0) < 0.15
+           and abs(sp[0]["e"] - 2.5) < 0.15 and pathlib.Path(d["out"]).is_file(),
+           "words (silencedetect): one speech span ~1.0-2.5 s, json path returned", d.get("out", d.get("error", "")))
+        d = data(await c.call_tool("words", {"video": str(t3)}))
+        ok(d.get("mode") in ("silencedetect", "faster-whisper") and "error" not in d, "words engine=auto", d.get("mode"))
+        d = data(await c.call_tool("frames", {"edl_path": str(edl)}))
+        pngs = [x[k] for x in d.get("clips", []) for k in ("in_frame", "out_frame")]
+        ok(len(pngs) == 4 and all(pathlib.Path(x).is_absolute() and pathlib.Path(x).is_file() for x in pngs),
+           "frames edl_path: in/out frame per clip, absolute PNG paths", d.get("error", d.get("outdir", "")))
+        d = data(await c.call_tool("frames", {"video": str(cut_out), "cuts": True}))
+        cs = d.get("cuts", [])
+        print("[frames cuts]", [(x["t"], x["from"], x["to"]) for x in cs])
+        ok(d.get("cut_source") == "log" and len(cs) == 1 and abs(cs[0]["t"] - 2.5) < 0.05 and cs[0]["from"] == "T1"
+           and all(pathlib.Path(cs[0][k]).is_file() for k in ("last_before", "first_after", "strip")),
+           "frames cuts=true: last/first frame + strip at the cut from the timeline log", d.get("error", ""))
+        d = data(await c.call_tool("frames", {"video": str(fin), "times": [0.5, 1.0, 99]}))
+        fr = d.get("frames", [])
+        ok(len(fr) == 3 and all(pathlib.Path(x["png"]).is_file() for x in fr), "frames times (clamped past the end)",
+           str([x["t"] for x in fr]))
+        d = data(await c.call_tool("frames", {"video": str(fin)}))
+        ok("times" in d.get("error", ""), "frames without times/cuts/edl: clear error")
+        d = data(await c.call_tool("review_pack", {"video": str(cut_out)}))
+        ok(d.get("sheets") and all(pathlib.Path(x).is_absolute() and pathlib.Path(x).is_file() for x in d["sheets"]),
+           "review_pack returns absolute sheet paths to open")
+
         d = data(await c.call_tool("cut", {"edl_path": str(tmp / "missing.json")}))
         ok("not found" in d.get("error", ""), "cut reports a missing EDL as an error (never raises)")
         d = data(await c.call_tool("download", {"url": "https://example.com/x.mp4", "out": str(tmp / "x.mp4")}))

@@ -28,7 +28,47 @@ def words(src, out, model="small.en"):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     pathlib.Path(out).write_text(json.dumps({"words": ws}, indent=0))
-    return {"out": str(out), "words": len(ws)}
+    return {"out": str(pathlib.Path(out).resolve()), "words": len(ws), "mode": "faster-whisper"}
+
+
+def speech(src, out=None, noise_db=-32, min_silence=0.25):
+    """No transcriber? ffmpeg silencedetect gives speech spans [{s, e}] (where sound is) and the silences between
+    them: enough to place in/out points (cut ~0.2-0.4 s after a span ends). Not word-level, no text."""
+    dur = media.duration(src)
+    r = media.run(["ffmpeg", "-nostdin", "-i", str(src), "-vn", "-af",
+                   f"silencedetect=noise={noise_db}dB:d={min_silence}", "-f", "null", "-"], text=True)
+    sil, cur = [], None
+    for line in (r.stderr or "").splitlines():
+        m = re.search(r"silence_start: (-?[\d.]+)", line)
+        if m:
+            cur = max(0.0, float(m.group(1)))
+        m = re.search(r"silence_end: ([\d.]+)", line)
+        if m and cur is not None:
+            sil.append((cur, float(m.group(1))))
+            cur = None
+    if cur is not None:
+        sil.append((cur, dur))
+    spans, t = [], 0.0
+    for a, b in sil:
+        if a - t > 0.05:
+            spans.append({"s": round(t, 3), "e": round(a, 3)})
+        t = b
+    if dur - t > 0.05:
+        spans.append({"s": round(t, 3), "e": round(dur, 3)})
+    res = {"mode": "silencedetect", "duration": round(dur, 3), "spans": spans,
+           "silences": [{"s": round(a, 3), "e": round(b, 3)} for a, b in sil]}
+    if out:
+        pathlib.Path(out).write_text(json.dumps(res, indent=0))
+        res["out"] = str(pathlib.Path(out).resolve())
+    return res
+
+
+def has_whisper():
+    try:
+        import faster_whisper  # noqa: F401
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _tok(s):

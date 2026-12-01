@@ -3,6 +3,8 @@
   cut    <edl.json> [out.mp4]                  sync-safe cut (default out: <edl dir>/clean.mp4) + timeline log
   sync   <clean.mp4>                           lip-sync check of a cut: every clip must read 0.00
   words  <video> [out.words.json]              word times via faster-whisper (pip install faster-whisper)
+  speech <video> [out.speech.json]             speech spans + silences via ffmpeg silencedetect (no transcriber needed)
+  frames <video> [--at 1.2 3.4 ...] [--cuts] [--edl edl.json] [--outdir DIR]   PNG stills to look at
   cues   <words.json> [--script SCRIPT.md] [out.json]   caption cues (2-4 words, none under 0.7 s)
   burn   <video> <cues.json> <out.mp4> [--y 0.72] [--font path.ttf]   burn captions at 1080 wide
   pack   <video> [outdir] [--script SCRIPT.md] [--facts FACTS.md] [--words words.json]   frame-by-frame review pack
@@ -18,6 +20,9 @@ def main(argv=None):
     s = sub.add_parser("cut"); s.add_argument("edl"); s.add_argument("out", nargs="?")
     s = sub.add_parser("sync"); s.add_argument("video")
     s = sub.add_parser("words"); s.add_argument("video"); s.add_argument("out", nargs="?"); s.add_argument("--model", default="small.en")
+    s = sub.add_parser("speech"); s.add_argument("video"); s.add_argument("out", nargs="?")
+    s = sub.add_parser("frames"); s.add_argument("video", nargs="?"); s.add_argument("--at", nargs="*", type=float)
+    s.add_argument("--cuts", action="store_true"); s.add_argument("--edl"); s.add_argument("--outdir")
     s = sub.add_parser("cues"); s.add_argument("words"); s.add_argument("out", nargs="?"); s.add_argument("--script")
     s = sub.add_parser("burn"); s.add_argument("video"); s.add_argument("cues"); s.add_argument("out")
     s.add_argument("--y", type=float, default=0.72); s.add_argument("--font"); s.add_argument("--font-name", default="TikTok Sans")
@@ -37,6 +42,19 @@ def main(argv=None):
     elif a.cmd == "words":
         from . import captions
         r = captions.words(a.video, a.out or str(pathlib.Path(a.video).with_suffix(".words.json")), a.model)
+    elif a.cmd == "speech":
+        from . import captions
+        r = captions.speech(a.video, a.out or str(pathlib.Path(a.video).with_suffix(".speech.json")))
+    elif a.cmd == "frames":
+        from . import frames
+        base = pathlib.Path(a.edl or a.video)
+        od = a.outdir or str(base.parent / f"frames-{base.stem}")
+        if a.edl:
+            r = frames.edl(a.edl, od)
+        elif a.cuts:
+            r = frames.cuts(a.video, od)
+        else:
+            r = frames.at(a.video, a.at or [0.0], od)
     elif a.cmd == "cues":
         from . import captions
         ws = json.loads(pathlib.Path(a.words).read_text())["words"]

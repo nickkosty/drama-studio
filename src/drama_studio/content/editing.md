@@ -1,0 +1,121 @@
+# Editing guide (for the AI doing the edit)
+
+You are the editor. You watch and read the material and make every creative decision: which take, where each clip
+starts and ends, how long a reaction holds, what gets cut. The tools are helpers that do the precise parts (word
+times, frame grabs, a sync-safe cut, a lip-sync check, caption burn). Never hand the decisions to a tool, and never
+judge a cut you haven't looked at.
+
+Tool names below are the local MCP tools; on a hosted server the same steps run with the kit
+(`python -m drama_kit words|speech|frames|pack|cut|sync|cues|burn`). Every tool returns absolute file paths: open
+the images and look at them.
+
+Folder: `ads/<slug>/` with `SCRIPT.md`, `clips/`, `edit/`, `qc/`, `out/`.
+
+## 1. Gather the takes
+1. List `clips/` and match every file to its beat in `SCRIPT.md` (T1 = beat 1, re-rolls as T3b, T3c...).
+2. For each beat pick the take to use. If there are several, look at the review sheets of each (step 3) and pick on
+   faces, hands, sync and performance, not on the first one you find.
+3. Note anything missing (a beat with no usable take): that is a re-roll inside the budget or a cut-around, decided
+   now, not after the edit.
+
+## 2. Word timings per clip
+`words video=clips/T1.mp4` for every take you use.
+- With faster-whisper installed you get word times `[{w, s, e}]`. Without it you get speech spans and silences from
+  ffmpeg silencedetect: enough to place cuts, not enough for captions.
+- Time each clip separately. Whole-cut times drift after silent inserts.
+- Write down per clip: first word start, last word end, and any line that is clipped, doubled or mumbled.
+
+## 3. Review sheets: LOOK at the frames
+`review_pack video=clips/T1.mp4 script_path=ads/<slug>/SCRIPT.md` per take. Open every sheet it returns
+(`sheets`, `shots_sheet`) and read `REVIEWER.md`.
+- Mark defects with times: hands, faces morphing, props popping, the wrong mouth moving, people fading into
+  furniture, daylight in a night window, garbled screens.
+- A defect inside a line you need = re-roll or cover it with an insert. A defect before the first word or after the
+  last = trim it out.
+- Split the sheets across reviewer subagents if you have them (<= 8 sheets each), then merge.
+
+## 4. Decide in and out points per clip
+For every clip decide `in` and `out` yourself, with a reason:
+- `in`: just before the action or first word that matters. Drop dead air and the model's settling frames at the head
+  (often the first 0.2-0.5 s).
+- `out`: ~0.2-0.4 s after the last word, unless you hold a reaction on purpose. A reaction is held because it
+  lands the beat, not because the take is long.
+- Between scenes: a natural hold of 0.3-0.6 s. Nothing slow after the payoff; the close follows fast.
+- Inside one scene, a line and its answer stay tight. A silent reaction insert between them usually kills the beat.
+- Take boundaries: generated takes often end on a flash, a morph or a frame from another shot. Keep `out` at least a
+  few frames clear of the end of the take.
+- Check your choices before cutting: `frames edl_path=ads/<slug>/edit/edl.json` exports the `in` and `out` frame of
+  every clip from the source takes. Open them. No half-blinks, no frozen mid-gesture, no stray shot.
+- Step through each boundary with `frames video=clips/T2.mp4 times=[7.9, 8.0, 8.1, 8.2]` when unsure.
+
+## 5. Write the EDL
+`ads/<slug>/edit/edl.json` (template `drama://templates/edl`). Write it yourself, one entry per clip, in story order,
+with a one-line `reason` per cut:
+
+```json
+{"canvas": {"w": 480, "h": 854, "fps": 24}, "loudness": -14,
+ "main": [
+  {"id": "T1", "src": "../clips/T1.mp4", "in": 0.3, "out": 9.6, "reason": "drop settling frames; out 0.3 s after 'again'"},
+  {"id": "T2", "src": "../clips/T2b.mp4", "in": 0.4, "out": 8.2, "reason": "re-roll b: hands clean; hold on her face 0.4 s"},
+  {"id": "T3", "src": "../clips/T3.mp4", "in": 0.0, "out": 3.0, "mute": true, "reason": "product insert, 3 s max"}
+ ]}
+```
+
+Options per clip: `mute` (inserts without dialogue), `zoom` + `focus` (punch-in, e.g. `1.2`, `[0.5, 0.4]`).
+`src` paths are relative to the EDL. Canvas = the takes' own size and fps; the final is scaled at caption time.
+
+## 6. Cut
+`cut edl_path=ads/<slug>/edit/edl.json` -> `edit/clean.mp4` + `clean.mp4.log.json`. One ffmpeg graph: every clip's
+video and audio are trimmed together, so lip sync stays as generated; -14 LUFS.
+Never cut by rendering segments separately and joining them (picture drifts off the voices after ~20 s).
+
+## 7. Sync check
+`sync_check video=ads/<slug>/edit/clean.mp4`: every clip must read 0.00. Static shots can read +-1 frame as match
+noise; look at those. Anything else off: fix the EDL and re-cut. Nothing else happens until sync is clean.
+
+## 8. Look at every cut
+`frames video=ads/<slug>/edit/clean.mp4 cuts=true` -> per cut the last frame before, the first frame after and a
+strip of the frames around it. Open every one.
+- A frame from another shot in the strip, a flash, a black frame, a jump inside a shot: move that `in`/`out` by a few
+  frames and re-cut.
+- Listen around each cut too: a word clipped mid-syllable or a breath cut in half means the `out` is too tight.
+- Then watch the whole cut start to finish (or read `review_pack` sheets of it) for pacing: does every beat land,
+  is any hold too long, does the close come fast?
+
+## 9. Music (optional)
+A low bed under the voices, mixed on `clean.mp4` BEFORE captions, ~12-20 dB under the dialogue and ducked under
+lines (recipe "Music bed" in `drama://kit/recipes`). Or music only in montage stretches. Dialogue always wins.
+
+## 10. Captions
+1. Word times on the cut: `words video=edit/clean.mp4` (faster-whisper), or per segment and offset by each clip's
+   `start` in `clean.mp4.log.json` when the cut has silent inserts.
+2. Cues: `caption_cues words=[...] script_text=<SCRIPT.md>`: spelling from the script, timing from the words, 2-4
+   words per cue, none under 0.7 s. Fix any cue that reads wrong before burning.
+3. Burn: `captions video=edit/clean.mp4 out=out/final.mp4 cues=[...]` (1080 by 1920, one lane, lanczos scale).
+4. `frames video=out/final.mp4 times=[...]` at 5+ caption times: the words match what is heard, nothing covers the
+   product or a screen being read (move only those cues, `y=`).
+
+## 11. Final check list
+- [ ] `sync_check` clean on the cut (every clip 0.00).
+- [ ] Every cut inspected (`frames cuts=true`): no stray, black or flash frames.
+- [ ] Resolution 1080x1920: `ffprobe -v error -show_entries stream=width,height -of csv=p=0 out/final.mp4`.
+- [ ] Loudness about -14 LUFS: `ffmpeg -nostdin -i out/final.mp4 -af loudnorm=print_format=summary -f null -`
+      (Input Integrated).
+- [ ] Captions match the heard words and never cover the product.
+- [ ] The hook's first 3 s are clean (no one fading into furniture); the close says brand + offer + where to buy.
+- [ ] `review_pack video=out/final.mp4` sheets looked at; `gemini_review mode=review` if the budget has it.
+
+## 12. Iterate
+When anything looks off, fix it and make a v2: `edit/edl-v2.json` -> `edit/clean-v2.mp4` -> `out/final-v2.mp4`.
+Keep v1. Tell the member in one or two lines what changed and why ("v2: T4 out 0.3 s earlier, a frame of T5 was
+flashing at 21.4 s; held the reaction after 'you kept it?' 0.4 s longer").
+
+## Beyond the tools: write your own ffmpeg
+When the tools don't cover something (speed ramps, inserts over dialogue, overlays, crossfades, punch-ins, freeze
+frames, a screen recording inside a phone), write the ffmpeg command yourself from the recipes in
+`drama://kit/recipes`. Rules:
+- Always `-nostdin` (without it a background ffmpeg can stall at 0% CPU).
+- Use the hardware H.264 encoder when ffmpeg has one (`ffmpeg -hide_banner -encoders | grep h264_`:
+  `h264_videotoolbox` on macOS, `h264_nvenc` / `h264_qsv` / `h264_amf` on PCs), else `libx264 -crf 18`.
+- Work on `clean.mp4` or on a single clip, never re-encode dialogue segments separately and join them.
+- Keep picture and sound changes in the same filter graph so sync holds; run `frames` on the result and look.

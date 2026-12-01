@@ -103,4 +103,7 @@ def build(video, outdir, fps=4.0, window=5.0, script_text=None, words_json=None,
            "how": "split windows across reviewer subagents (<=8 sheets each, in parallel) + one continuity reviewer "
                   "on shots.jpg; merge into REVIEW.md; fix every BLOCKER/MAJOR"}
     (outdir / "manifest.json").write_text(json.dumps(man, indent=1))
-    return {"windows": len(windows), "shots": len(shots), "out": str(outdir), "manifest": str(outdir / "manifest.json")}
+    return {"windows": len(windows), "shots": len(shots), "out": str(outdir.resolve()),
+            "manifest": str((outdir / "manifest.json").resolve()), "brief": str((outdir / "REVIEWER.md").resolve()),
+            "sheets": [str(pathlib.Path(w["sheet"]).resolve()) for w in windows],
+            "shots_sheet": str((outdir / "shots.jpg").resolve()) if shots else None}

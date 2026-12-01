@@ -23,7 +23,8 @@ Three stops for the member. Everything between stops runs without asking, inside
   refuse to go over it. Over budget = stop and go back to the member with what and why.
 - After every paid step say what it cost and what's left (`budget action=status`).
 - Media: running locally, refs can be local file paths (uploaded to Kie's file host automatically when a render needs
-  a URL) and the edit tools (`cut`, `sync_check`, `captions`, `review_pack`, `download`) work on your files directly.
+  a URL) and the edit tools (`words`, `frames`, `cut`, `sync_check`, `captions`, `review_pack`, `download`) work on your files
+  directly.
   On a hosted server media is URL-in / URL-out: refs must be public URLs (`python -m drama_kit upload <file>`) and
   editing runs on your machine with the kit (`local_kit` tool / `drama://kit/*` resources).
 
@@ -99,20 +100,28 @@ checklist -> split the windows across reviewer subagents if your agent has them 
 reviewer on `shots.jpg` -> merge into `qc/REVIEW.md` -> fix every BLOCKER/MAJOR (trim, cut around, insert, re-roll).
 Do not flag or re-roll for eyelines near the lens. Check the hook's first 3 s for people fading into furniture.
 
-## 9. Edit (local)
-1. Write `ads/<slug>/edit/edl.json` (`drama://templates/edl`): whole takes at natural pace, cut 0.2-0.4 s after the
-   last word, 0.3-0.6 s holds between scenes, nothing slow after the payoff.
-2. `cut edl_path=ads/<slug>/edit/edl.json` (or `python -m drama_kit cut ...`) -> `edit/clean.mp4` (one ffmpeg
+## 9. Edit (local): your AI edits it; the tools do the precise parts
+The agent edits like a human editor: it watches and reads the takes and makes every creative call (which take,
+every in/out point, every hold). The tools do the precise parts. Step-by-step guide: `drama://guide/editing`
+(prompt `edit_video`). In short:
+1. Word times per clip (`words`), review sheets per take (`review_pack`): open the frames and look.
+2. Decide every in/out yourself: cut 0.2-0.4 s after the last word, 0.3-0.6 s holds between scenes, keep clear of
+   stray frames at take boundaries, nothing slow after the payoff. Check them with `frames edl_path=...`.
+3. Write `ads/<slug>/edit/edl.json` (`drama://templates/edl`) with a one-line `reason` per cut.
+4. `cut edl_path=ads/<slug>/edit/edl.json` (or `python -m drama_kit cut ...`) -> `edit/clean.mp4` (one ffmpeg
    graph, -14 LUFS, no captions).
-3. `sync_check video=ads/<slug>/edit/clean.mp4` (or `python -m drama_kit sync ...`): every clip must read 0.00 before
+5. `sync_check video=ads/<slug>/edit/clean.mp4` (or `python -m drama_kit sync ...`): every clip must read 0.00 before
    anything else.
-4. Locally pass the `clean.mp4` path; hosted, upload it somewhere public first. Then `gemini_review mode=review
+6. `frames video=ads/<slug>/edit/clean.mp4 cuts=true`: look at the frames at every cut; fix and re-cut.
+7. Locally pass the `clean.mp4` path; hosted, upload it somewhere public first. Then `gemini_review mode=review
    video_url=... script_text=...`; fix every BLOCKER/MAJOR and re-review until none. Gemini samples ~1 fps: trust its
-   story, pacing, glitch and close notes; verify sub-second sync claims with the kit's `sync` before re-cutting.
+   story, pacing, glitch and close notes; verify sub-second sync claims with `sync_check` before re-cutting.
+8. Something looks off: make a v2 (`edl-v2.json` -> `clean-v2.mp4`) and say what changed. Effects the tools don't
+   cover (speed ramps, inserts, overlays, crossfades, punch-ins): write the ffmpeg yourself from `drama://kit/recipes`.
 
 ## 10. Captions + final check (local)
-1. Word times: `python -m drama_kit words edit/clean.mp4` (faster-whisper; time each segment separately on cuts with
-   silent inserts), or any transcriber that gives word times.
+1. Word times: `words video=edit/clean.mp4` (or `python -m drama_kit words edit/clean.mp4`; faster-whisper; time each
+   segment separately on cuts with silent inserts), or any transcriber that gives word times.
 2. Cues: `caption_cues words=[...] script_text=...` (server, free) or `python -m drama_kit cues`.
 3. Burn: `captions video=edit/clean.mp4 out=out/final.mp4 cues=[...]` (or `python -m drama_kit burn edit/clean.mp4
    cues.json out/final.mp4`): 1080 by 1920, plain lanczos resize, no AI upscale by default.
@@ -124,7 +133,7 @@ Send `out/final.mp4`, runtime, total spend vs budget, and one line for the learn
 reference, results at 7 and 14 days).
 
 ## Reference resources
-- `drama://method` (this guide), `drama://playbook`
+- `drama://method` (this guide), `drama://guide/editing`, `drama://playbook`
 - `drama://rules/concept-and-script`, `drama://rules/video-prompting`, `drama://rules/production`
 - `drama://templates/script`, `drama://templates/facts`, `drama://templates/edl`
 - `drama://examples/script`, `drama://examples/facts`

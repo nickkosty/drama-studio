@@ -1,8 +1,9 @@
 # Local kit: install + exact ffmpeg recipes
 
 Everything here runs on YOUR machine with YOUR files. Running drama-studio locally (the default install), the MCP
-tools `cut`, `sync_check`, `captions`, `review_pack` and `download` run this same code for you; the kit below is for
-a hosted server or for the shell.
+tools `words`, `frames`, `cut`, `sync_check`, `captions`, `review_pack` and `download` run this same code for you; the
+kit below is for a hosted server or for the shell. Your AI edits the video (`drama://guide/editing`); when the tools
+don't cover an effect it writes its own ffmpeg from these recipes.
 
 ## Install the kit (once)
 1. Install ffmpeg (macOS: `brew install ffmpeg`; Windows: `winget install ffmpeg`; Linux: your package manager).
@@ -18,6 +19,10 @@ python -m drama_kit download <video URL> ads/<slug>/clips/T6.mp4
 python -m drama_kit cut ads/<slug>/edit/edl.json        # -> edit/clean.mp4 + clean.mp4.log.json
 python -m drama_kit sync ads/<slug>/edit/clean.mp4      # every clip must read 0.00
 python -m drama_kit words ads/<slug>/edit/clean.mp4     # -> clean.words.json (faster-whisper)
+python -m drama_kit speech ads/<slug>/clips/T1.mp4      # -> T1.speech.json (speech spans, ffmpeg only)
+python -m drama_kit frames ads/<slug>/edit/clean.mp4 --cuts          # PNGs at every cut + a strip around it
+python -m drama_kit frames --edl ads/<slug>/edit/edl.json            # in/out frame of every clip, before cutting
+python -m drama_kit frames ads/<slug>/clips/T2.mp4 --at 7.9 8.0 8.1  # stills at given times
 python -m drama_kit cues ads/<slug>/edit/clean.words.json --script ads/<slug>/SCRIPT.md
 python -m drama_kit burn ads/<slug>/edit/clean.mp4 ads/<slug>/edit/cues.json ads/<slug>/out/final.mp4
 python -m drama_kit pack ads/<slug>/out/final.mp4 --script ads/<slug>/SCRIPT.md --facts FACTS.md
@@ -71,6 +76,55 @@ ffmpeg -nostdin -y -i edit/clean.mp4 -vf scale=1080:1920:flags=lanczos -c:v libx
 Cut a product close-up insert at ~3 s (details clump after that):
 ```
 ffmpeg -nostdin -y -i clips/T3.mp4 -t 3 -c:v libx264 -crf 18 -c:a aac clips/T3-3s.mp4
+```
+
+## Editor's recipes (write your own when the tools don't cover it)
+Encoder: replace `-c:v libx264 -crf 18` with the hardware encoder when ffmpeg has one
+(`ffmpeg -hide_banner -encoders | grep h264_`): `-c:v h264_videotoolbox -b:v 14M` on macOS, `-c:v h264_nvenc -cq 19`
+on NVIDIA. Work on `clean.mp4` or one clip; keep picture and sound in the same graph; look at the result with `frames`.
+
+Punch-in on part of a clip (1.2x toward a point, rest untouched) is best done in the EDL (`zoom`, `focus`). Animated
+push-in (1.0x -> 1.2x over the first 2 s at 24 fps, centered) on one clip:
+```
+ffmpeg -nostdin -y -i clips/T4.mp4 -vf "scale=960:-2,zoompan=z='min(1+0.2*in/48\,1.2)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=480x854:fps=24,setsar=1" \
+ -c:v libx264 -crf 18 -c:a copy clips/T4-push.mp4
+```
+
+Speed ramp on a silent insert (2x, no dialogue in it):
+```
+ffmpeg -nostdin -y -i clips/T3.mp4 -vf "setpts=0.5*PTS" -an -c:v libx264 -crf 18 clips/T3-fast.mp4
+```
+Slow-mo with sound (0.8x, pitch kept): `-filter_complex "[0:v]setpts=1.25*PTS[v];[0:a]atempo=0.8[a]" -map "[v]" -map "[a]"`.
+
+Insert over dialogue (cutaway at 6.0-8.0 s of clean.mp4, the voices keep running):
+```
+ffmpeg -nostdin -y -i edit/clean.mp4 -i clips/T3-3s.mp4 -filter_complex \
+ "[1:v]scale=480:854,setsar=1,setpts=PTS-STARTPTS+6.0/TB[ins];[0:v][ins]overlay=enable='between(t,6.0,8.0)':eof_action=pass[v]" \
+ -map "[v]" -map 0:a -c:v libx264 -crf 18 -c:a copy edit/clean-ins.mp4
+```
+
+Overlay (a real phone screen or logo, PNG with alpha, 2.0-5.0 s):
+```
+ffmpeg -nostdin -y -i edit/clean.mp4 -i refs/screen.png -filter_complex \
+ "[1:v]scale=300:-2[o];[0:v][o]overlay=(W-w)/2:H*0.25:enable='between(t,2.0,5.0)'[v]" -map "[v]" -map 0:a -c:v libx264 -crf 18 -c:a copy edit/clean-ovl.mp4
+```
+
+Crossfade between two scene clips (0.3 s, only between scenes, never inside dialogue):
+```
+ffmpeg -nostdin -y -i a.mp4 -i b.mp4 -filter_complex \
+ "[0:v][1:v]xfade=transition=fade:duration=0.3:offset=<len(a)-0.3>[v];[0:a][1:a]acrossfade=d=0.3[a]" -map "[v]" -map "[a]" \
+ -c:v libx264 -crf 18 -c:a aac -b:a 192k ab.mp4
+```
+
+Freeze frame (hold the last frame of a clip 0.6 s):
+```
+ffmpeg -nostdin -y -i clips/T6.mp4 -vf "tpad=stop_mode=clone:stop_duration=0.6" -af "apad=pad_dur=0.6" -c:v libx264 -crf 18 -c:a aac clips/T6-hold.mp4
+```
+
+Check loudness and size of a final:
+```
+ffmpeg -nostdin -i out/final.mp4 -af loudnorm=print_format=summary -f null - 2>&1 | grep "Input Integrated"
+ffprobe -v error -show_entries stream=width,height -of csv=p=0 out/final.mp4
 ```
 
 ## Rules that matter
