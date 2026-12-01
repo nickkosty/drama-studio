@@ -197,7 +197,9 @@ async def main():
             ok("error" in d and "public http" in d["error"], "render_clip rejects local paths (URL-in only)")
             d = data(await c.call_tool("build_character_prompt", {"name": "Maya", "description": "a woman in her early 30s, "
                                        "shoulder-length dark hair, tired eyes", "wardrobe": "gray knit sweater"}))
-            ok(set(d["prompts"]) == {"face_lock", "full_body", "sheet"}, "build_character_prompt (face lock / full body / sheet)")
+            ok(set(d["prompts"]) == {"face_lock", "profile", "outfit"} and d["prompts"]["outfit"]["ref_resolution"] == "2K"
+               and "SAME person" in d["prompts"]["profile"]["prompt"] and any("bleed" in r for r in d["rules"]),
+               "build_character_prompt (face lock -> profile + headless outfit, 2K, face-bleed rule)")
             ok(all(p in d["works_with"] for p in ("kie", "openai", "manual")) and GONE not in d["works_with"],
                "build_character_prompt says the prompt works with every image provider")
             face = d["prompts"]["face_lock"]["prompt"]
@@ -237,7 +239,8 @@ async def main():
                                {"name": "Renee", "look": "late 30s, sharp bob", "position": "seat left of Dad",
                                 "intention": "prove she was the good daughter"}]}))
             print("[build_video_prompt]", d["model"], d["duration"], "s | warnings:", d["warnings"])
-            ok(d["model"] == "seedance-2.5" and "silent beat" in d["prompt"], "build_video_prompt applies the rules")
+            ok(d["model"] == "seedance-2.5" and "silent beat" in d["prompt"] and "SHOTS:" in d["prompt"]
+               and "@Audio1 only for MAYA's voice" in d["prompt"], "build_video_prompt applies the rules")
             d = data(await c.call_tool("caption_cues", {"script_text": script, "words": [
                 {"w": w, "s": 0.3 * i, "e": 0.3 * i + 0.25} for i, w in enumerate("you came empty handed again i brought something later".split())]}))
             print("[caption_cues]", " / ".join(x["text"] for x in d["cues"]))
@@ -347,6 +350,11 @@ async def main():
     ok(r["in_sync"], "kit sync: every clip 0.00")
     (edl.parent / "cues.json").write_text(json.dumps({"cues": [{"at": 0.2, "end": 1.4, "text": "You came empty-handed."},
                                                                {"at": 1.6, "end": 3.0, "text": "Again."}]}))
+    song = proj / "song.wav"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=220:d=2", str(song)], check=True)
+    r = kit_run("music", str(edl.parent / "clean.mp4"), str(song), str(edl.parent / "clean-music.mp4"), "--fade-in", "0.5")
+    print("[kit music]", r["duration_s"], r["loudness"])
+    ok(abs(r["duration_s"] - r["video_s"]) < 0.05 and r["looped"], "kit music: looped bed, trimmed to the video")
     r = kit_run("burn", str(edl.parent / "clean.mp4"), str(edl.parent / "cues.json"), str(proj / "final.mp4"))
     print("[kit burn]", r["size"], r["renderer"])
     r = kit_run("pack", str(proj / "final.mp4"))

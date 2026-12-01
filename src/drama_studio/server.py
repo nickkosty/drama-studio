@@ -250,7 +250,7 @@ STAGES = [
 ]
 
 
-LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "captions", "review_pack", "download"]
+LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "captions", "review_pack", "download"]
 
 
 def _stages():
@@ -449,8 +449,9 @@ async def budget(ctx: Context, action: str = "status", slug: str = "", credits: 
 # ---------------------------------------------------------------- prompt builders
 
 @mcp.tool(description="Build reference-image prompts for one character: face lock (gray background, flat light, real "
-          "skin) -> full body -> 3-panel sheet with headless body panels. Returns prompts + which image model and refs "
-          "to use. kind: face_lock | full_body | sheet | all. Free.")
+          "skin) -> side profile and headless outfit plate, both image-to-image from the face lock of the SAME person. "
+          "Recommends 2K refs. Returns prompts + which image model and refs to use. kind: face_lock | profile | outfit "
+          "| all (full_body / sheet on request). Free.")
 async def build_character_prompt(ctx: Context, name: str, description: str, wardrobe: str = "", age: str = "",
                                  kind: str = "all", extra: str = "") -> dict[str, Any]:
     return await _call(ctx, "build_character_prompt",
@@ -458,22 +459,49 @@ async def build_character_prompt(ctx: Context, name: str, description: str, ward
 
 
 @mcp.tool(description="Build room reference prompts: one EMPTY master still (3/4 view, two walls, no sunbeams, no "
-          "people; night = windows black) plus derived angles (e.g. ['reverse', 'close on the table']). Free.")
+          "people, no readable text; night = windows black) plus angles derived from it by image-to-image (e.g. "
+          "['reverse', 'close on the table']). Recommends 2K refs. Free.")
 async def build_room_prompt(ctx: Context, room: str, time_of_day: str = "day", details: str = "",
                             angles: list[str] | None = None) -> dict[str, Any]:
     return await _call(ctx, "build_room_prompt",
                        lambda m, h: builders.room_prompts(room, time_of_day, details, angles if angles is not None else ["reverse"]))
 
 
-@mcp.tool(description="Build a video take prompt from ONE script beat (paste the BEAT block) + character notes "
-          "[{name, look, wardrobe, position, intention, voice_ref: bool}] + room. Applies the video-prompting rules "
-          "(pacing and silent beats, positions, night windows, voice slots, selfie = camera is the phone, max ~4 shots "
-          "per 15 s), picks model + duration, and lists what to attach. Free.")
+@mcp.tool(description="Build a structured video take prompt from ONE script beat (paste the BEAT block). Blocks: "
+          "REFERENCES (every attached ref numbered @Image1/@Audio1... with exactly one job), STYLE, SCENE, SHOTS (timed "
+          "shots covering the duration, last line on its own single), RULES, CONTINUITY, PACE. characters: [{name, "
+          "look, wardrobe, position, intention, face_ref, outfit_ref, voice_ref}] where each *_ref is a URL/path or "
+          "true (attach later). room_ref, product_refs [url or {url, job}], refs [{type: image|audio|video, job, url}]. "
+          "pace: brisk | heavy | auto (heavy for [pilot]/[heavy] beats or payoff=true). pronunciation {word: "
+          "respelling}. Returns `attach` lists in the exact order render_clip needs so the @ numbers match. Free.")
 async def build_video_prompt(ctx: Context, beat_text: str, characters: list[dict[str, Any]] | None = None,
                              room: str = "", time_of_day: str = "", is_close: bool = False, model: str = "",
-                             duration: int = 0, shots: int = 0, selfie: bool = False, extra: str = "") -> dict[str, Any]:
+                             duration: int = 0, shots: int = 0, selfie: bool = False, extra: str = "",
+                             pace: str = "auto", room_ref: str = "", product_refs: list[Any] | None = None,
+                             refs: list[dict[str, Any]] | None = None, pronunciation: dict[str, str] | None = None,
+                             mood: str = "", payoff: bool = False) -> dict[str, Any]:
     return await _call(ctx, "build_video_prompt", lambda m, h: builders.video_prompt(
-        beat_text, characters, room, time_of_day, is_close, model or None, duration or None, shots or None, selfie, extra))
+        beat_text, characters, room, time_of_day, is_close, model or None, duration or None, shots or None, selfie, extra,
+        pace, room_ref or None, product_refs, refs, pronunciation, mood, payoff))
+
+
+def _final_prompt(prompt, n_imgs, n_auds, vids, pad, seedance):
+    """Prompt sent to the model: adds the pad-ignore line; warns about attached refs the prompt never names."""
+    out, warns = prompt.rstrip(), []
+    if pad:
+        n = len(vids) + 1
+        if not re.search(rf"@Video{n}(?!\d)", out):
+            out += f"\n\nIgnore the reference video @Video{n} entirely (it is only a technical placeholder)."
+    if vids:
+        warns.append(f"you attached {len(vids)} video ref(s): scope each one in the prompt ('Use @Video1 only for ...'), "
+                     "or the model copies its people, motion or audio")
+    if seedance:
+        for kind, n in (("Image", n_imgs), ("Audio", n_auds), ("Video", len(vids))):
+            silent = [f"@{kind}{i}" for i in range(1, n + 1) if not re.search(rf"@{kind}{i}(?!\d)", out)]
+            if silent:
+                warns.append(f"attached but never mentioned in the prompt: {', '.join(silent)}. Give each one job "
+                             f"('Use @{kind}1 only for ...'): unscoped refs leak faces, rooms or voices into the take")
+    return out, warns
 
 
 # ---------------------------------------------------------------- paid: Kie
@@ -668,7 +696,10 @@ async def kie_image(ctx: Context, slug: str, ref_id: str, prompt: str, model: st
           "(recommended today: seedance-2.5 for people talking to each other, wan-3.0 for inserts and the to-camera "
           "close, seedance-2-fast for cheap drafts; list_models). Ids not in the price table are passed to Kie as-is "
           "with a generic input (prompt, duration, resolution, aspect_ratio, image_urls...): pass credits_per_second "
-          "(your price) before a live run, and extra_input={...} for fields that model needs. Refs: image_urls, "
+          "(your price) before a live run, and extra_input={...} for fields that model needs. pad_ref_video (auto: on "
+          "when you attach no video of your own) adds the 2 s pad clip LAST among reference videos for the cheaper "
+          "rate and appends 'Ignore the reference video @VideoN entirely' to the prompt; the dry run shows the final "
+          "prompt and warns about attached refs the prompt never names. Refs: image_urls, "
           "audio_urls, video_urls or first_frame_url (exclusive); public URLs, or local file paths in local mode "
           "(uploaded to Kie's file host at the live run). dry_run defaults to true (plan + cost, no network). Live "
           "renders refuse without an approved budget, over budget, or for a clip already rendered unless "
@@ -677,7 +708,7 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
                       duration: int = 10, resolution: str = "480p", aspect_ratio: str = "9:16",
                       image_urls: list[str] | None = None, audio_urls: list[str] | None = None,
                       video_urls: list[str] | None = None, ref_video_seconds: float = 0, first_frame_url: str = "",
-                      pad_ref_video: bool = True, dry_run: bool = True, reroll: bool = False,
+                      pad_ref_video: bool | None = None, dry_run: bool = True, reroll: bool = False,
                       task_id: str = "", credits_per_second: float = 0,
                       extra_input: dict[str, Any] | None = None) -> dict[str, Any]:
     def fn(member, h):
@@ -710,7 +741,8 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
             raise ValueError("pass ref_video_seconds (total length of video_urls) so the cost is exact")
         base = None if is_local() else _base_url(h)
         rate = m["per_s"][res] if m else None
-        pad = (bool(pad_ref_video) and bool(m) and not credits_per_second and not first and not vids
+        want_pad = (not vids) if pad_ref_video is None else bool(pad_ref_video)   # auto: only when no own video
+        pad = (want_pad and bool(m) and not credits_per_second and not first
                and rate["with_video"] < rate["no_video"] and (is_local() or bool(base)))
         if not pad:
             pad_url = None
@@ -718,7 +750,9 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
             pad_url = "uploaded to Kie's file host at the live run"
         else:
             pad_url = f"{base}/assets/pad-2s.mp4"
-        cost, note = prices.clip_credits(mk or model, res, dur, pad_ref_video=pad, ref_video_s=ref_video_seconds or 0,
+        final, ref_warns = _final_prompt(prompt, len(imgs), len(auds), vids, pad, bool(m) and m["family"] == "seedance")
+        ref_s = (ref_video_seconds or 0) + (prices.PAD_SECONDS if pad and vids else 0)
+        cost, note = prices.clip_credits(mk or model, res, dur, pad_ref_video=pad, ref_video_s=ref_s,
                                          credits_per_second=credits_per_second or None)
         warn = None if cost is not None else _unknown("credits_per_second")
         if cost is None:
@@ -728,9 +762,9 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
         prior = db.find(member, slug, clip_id)
         plan = {"slug": db.slugify(slug), "clip_id": clip_id, "model": mk or api, "kie_model": api,
                 "known_model": bool(m), "resolution": res,
-                "duration": dur, "aspect_ratio": aspect_ratio, "prompt_chars": len(prompt), "image_urls": imgs,
+                "duration": dur, "aspect_ratio": aspect_ratio, "prompt_chars": len(final), "image_urls": imgs,
                 "audio_urls": auds, "video_urls": vids, "first_frame_url": first, "pad_ref_video": pad,
-                "pad_url": pad_url, "credits": cost, "billing": note,
+                "pad_url": pad_url, "pad_ref": f"@Video{len(vids) + 1}" if pad else None, "prompt": final, "credits": cost, "billing": note,
                 "usd": None if cost is None else round(cost * prices.CREDIT_USD, 2), "extra_input": extra_input or {}}
         if _dry(dry_run):
             out = {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
@@ -738,6 +772,8 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
                    "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
             if warn:
                 out["warning"] = warn
+            if ref_warns:
+                out["ref_warnings"] = ref_warns
             if not m:
                 out["model_note"] = ("not a built-in model: it is sent to Kie as-is with a generic input; if Kie "
                                      "rejects a field, pass extra_input={...} with what the model's page asks for")
@@ -760,7 +796,7 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
             return {"error": "reference upload failed (not billed)", "reason": _scrub(e, h)[:400]}
         entry = db.reserve(member, slug, "video", cost, clip=clip_id, model=mk or api,
                            extra={"reroll": bool(reroll), "seconds": dur, "resolution": res})
-        inp = {"prompt": prompt, "duration": dur, "aspect_ratio": aspect_ratio}
+        inp = {"prompt": final, "duration": dur, "aspect_ratio": aspect_ratio}
         if m and m["family"] == "seedance":
             inp.update(resolution=res, generate_audio=True)
         elif m:
@@ -1011,7 +1047,7 @@ async def local_kit(ctx: Context, include_files: bool = True) -> dict[str, Any]:
     def fn(member, h):
         out = {"install": ["Install ffmpeg.", "Write every entry of `files` to <project>/<path> exactly as named.",
                            "Optional: pip install pillow faster-whisper.", "Run: python -m drama_kit --help"],
-               "commands": ["cut", "sync", "words", "speech", "frames", "cues", "burn", "pack", "upload", "download"],
+               "commands": ["cut", "sync", "words", "speech", "frames", "cues", "music", "burn", "pack", "upload", "download"],
                "editing_guide": "drama://guide/editing (your AI edits the video; the kit does the precise parts)",
                "recipes_md": _read(KIT / "recipes.md")}
         if include_files:
@@ -1029,6 +1065,11 @@ def _kit():
     from .kit.drama_kit import captions as k_captions, cut as k_cut, review_pack as k_pack, sync_check as k_sync
     from .kit.drama_kit import upload as k_upload
     return k_cut, k_sync, k_captions, k_pack, k_upload
+
+
+def _music_mod():
+    from .kit.drama_kit import music as k_music
+    return k_music
 
 
 def _frames_mod():
@@ -1082,6 +1123,22 @@ async def captions(ctx: Context, video: str, out: str, cues: list[dict[str, Any]
                      "product), then review_pack on the final")
         return r
     return await _call(ctx, "captions", fn)
+
+
+async def music(ctx: Context, video: str, music_path: str, out: str = "", level_db: float = -13.0, duck: bool = True,
+                fade_in: float = 1.5, fade_out: float = 1.5, start_at: float = 0.0,
+                sections: list[list[float]] | None = None) -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(video, "video")
+        song = _file(music_path, "music_path")
+        dest = pathlib.Path(out).expanduser() if out else src.with_name(src.stem + "-music.mp4")
+        if sections and any(len(x) != 2 for x in sections):
+            raise ValueError("sections must be [[start, end], ...] in seconds")
+        r = _music_mod().mix(src, song, dest, level_db, duck, fade_in, fade_out, start_at, sections)
+        r["next"] = (f"listen to a few lines: every word must stay clear over the music; then captions video={r['out']} "
+                     "(captions go on AFTER the music)")
+        return r
+    return await _call(ctx, "music", fn)
 
 
 async def review_pack(ctx: Context, video: str, outdir: str = "", script_path: str = "", facts_path: str = "",
@@ -1172,6 +1229,12 @@ LOCAL_TOOLS = [
           "Template: drama://templates/edl. Needs ffmpeg. Free."),
     (sync_check, "Lip-sync check of a cut made by `cut` (reads <video>.log.json): every clip must read 0.00. Needs "
                  "ffmpeg. Free."),
+    (music, "Mix YOUR music file under a cut (local paths), BEFORE captions; dialogue always wins. level_db: bed "
+            "loudness relative to the dialogue (default -13 = ~-27 LUFS bed against -14 LUFS dialogue); duck=true "
+            "pulls it ~5 dB further under every line (sidechain on the dialogue), so ~18 dB under while people talk. "
+            "fade_in/fade_out (1.5 s), start_at (seconds into the song), loops a short song, trims to the video, "
+            "sections=[[start, end], ...] for music only in montage stretches. Video stream copied, final -14 LUFS. "
+            "Returns out + measured music vs dialogue loudness. Use only music you have the rights to. Needs ffmpeg. Free."),
     (captions, "Burn caption cues into a video at 1080 by 1920 (local paths). cues: [{at, end, text}] from "
                "caption_cues, or cues_path to a saved cues.json. Needs ffmpeg. Free."),
     (review_pack, "Frame-by-frame review pack of a video (local path): contact sheets per window + a reviewer "

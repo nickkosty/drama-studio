@@ -94,7 +94,7 @@ async def main():
     async with server(home) as c:
         tools = sorted(t.name for t in (await c.list_tools()).tools)
         print("tools:", tools)
-        ok({"cut", "sync_check", "captions", "review_pack", "download", "words", "frames", "list_models", "render_clip", "make_image",
+        ok({"cut", "sync_check", "captions", "review_pack", "download", "words", "frames", "list_models", "render_clip", "make_image", "music",
             "start_here", "estimate", "budget", "find_stories", "research_product", "breakdown_ad", "remix_plan",
             "originality_check"} <= set(tools), f"stdio list_tools ({len(tools)}) incl. local edit + research tools")
         d = data(await c.call_tool("start_here", {}))
@@ -259,6 +259,69 @@ async def main():
         d = data(await c.call_tool("render_clip", {**unk, "credits_per_second": 1000}))
         ok(d["budget_ok"] is False and "over budget" in d["budget_reason"], "unknown model priced over budget: budget_ok false")
 
+        # ---------------- structured video prompt + render_clip final prompt (pad ignore line, ref scoping)
+        import re as _re
+        beat4 = "BEAT 4:" + script.split("BEAT 4:")[1].split("BEAT 5:")[0]
+        cast = [{"name": "Maya", "look": "early 30s, dark hair", "wardrobe": "gray knit sweater", "position":
+                 "standing at the end of the table", "face_ref": True, "voice_ref": True},
+                {"name": "Renee", "look": "late 30s, sharp bob", "wardrobe": "black blouse", "position": "seated left of Dad",
+                 "face_ref": True, "voice_ref": True},
+                {"name": "Dad", "look": "60, gray beard", "wardrobe": "blue shirt", "position": "head of the table",
+                 "face_ref": True}]
+        vp = data(await c.call_tool("build_video_prompt", {"beat_text": beat4, "characters": cast, "room": "dining room",
+                                                           "time_of_day": "night", "room_ref": "true"}))
+        P = vp["prompt"]
+        print("\n[build_video_prompt BEAT 4]\n" + P + "\n")
+        heads = [h for h in ("REFERENCES:", "STYLE:", "SCENE:", "SHOTS:", "RULES:", "CONTINUITY:", "PACE:")]
+        pos = [P.find(h) for h in heads]
+        ok(all(x >= 0 for x in pos) and pos == sorted(pos), "build_video_prompt: 7 labeled blocks in order")
+        shots = _re.findall(r"^SHOT (\d+) \((\d+)-(\d+)s\), ([^:]+): (.*)$", P, _re.M)
+        ok(shots and int(shots[0][1]) == 0 and int(shots[-1][2]) == vp["duration"]
+           and all(int(shots[i][2]) == int(shots[i + 1][1]) for i in range(len(shots) - 1))
+           and len(shots) <= -(-vp["duration"] * 4 // 15), "SHOT timings cover the duration, max ~4 per 15 s",
+           f"{len(shots)} shots / {vp['duration']}s")
+        last = shots[-1]
+        ok("single on RENEE" in last[3] and last[4].count(" says:") == 1 and "I'm sorry, Maya." in last[4],
+           "the last line gets its own single on the speaker", last[3])
+        att = vp["attach"]
+        ok(len(att["image_urls"]) == 4 and len(att["audio_urls"]) == 2 and att["video_urls"] == []
+           and "@Image1 only for the room" in P and "@Image2 only for MAYA's face" in P and "@Image4 only for DAD's face" in P
+           and "@Audio1 only for MAYA's voice" in P and "@Audio2 only for RENEE's voice" in P
+           and "RENEE" in att["image_urls"][2] and "RENEE" in att["audio_urls"][1],
+           "scoped @Image/@Audio indices match the attach order")
+        ok(vp["pace"] == "heavy" and "silent beat" in P and "windows black" in P, "pilot beat -> heavy pace auto")
+        b1 = data(await c.call_tool("build_video_prompt", {"beat_text": "BEAT 1:" + script.split("BEAT 1:")[1].split("BEAT 2:")[0],
+                                                           "characters": cast}))
+        ok(b1["pace"] == "brisk" and "Brisk" in b1["prompt"], "non-payoff beat -> brisk pace auto")
+        ok(not any(w in P.lower() for w in ("cinematic", "bokeh", "shallow depth")), "no glossy-film words in the prompt")
+        imgs = [f"https://example.com/refs/{i}.png" for i in range(4)]
+        auds = ["https://example.com/refs/maya.mp3", "https://example.com/refs/renee.mp3"]
+        rc = {"slug": "the-toast", "clip_id": "T4", "model": "seedance-2.5", "duration": vp["duration"],
+              "prompt": P, "image_urls": imgs, "audio_urls": auds}
+        d = data(await c.call_tool("render_clip", rc))
+        fp = d["plan"]["prompt"]
+        print("[render_clip final prompt tail]", fp[-120:].replace("\n", " | "))
+        ok(d["plan"]["pad_ref_video"] and d["plan"]["pad_ref"] == "@Video1" and fp.startswith(P) and
+           fp.endswith("Ignore the reference video @Video1 entirely (it is only a technical placeholder).")
+           and not d.get("ref_warnings"), "render_clip dry run: final prompt with the pad @Video1 ignore line, no warnings")
+        d = data(await c.call_tool("render_clip", {**rc, "prompt": P + "\nIgnore the reference video @Video1."}))
+        ok(d["plan"]["prompt"].count("@Video1") == 1, "pad line not added twice when the prompt already names it")
+        own = {**rc, "video_urls": ["https://example.com/refs/move.mp4"], "ref_video_seconds": 3, "pad_ref_video": True}
+        d = data(await c.call_tool("render_clip", own))
+        fp = d["plan"]["prompt"]
+        ok(d["plan"]["pad_ref"] == "@Video2" and "Ignore the reference video @Video2 entirely" in fp
+           and "@Video1" not in fp.replace(P, "") and any("scope each one" in w for w in d.get("ref_warnings", []))
+           and any("@Video1" in w and "never mentioned" in w for w in d["ref_warnings"])
+           and "+5s ref" in d["plan"]["billing"], "own video + pad: pad becomes @Video2, own video must be scoped",
+           d["plan"]["billing"])
+        d = data(await c.call_tool("render_clip", {**own, "pad_ref_video": None}))
+        ok(d["plan"]["pad_ref_video"] is False and "Ignore the reference video" not in d["plan"]["prompt"],
+           "pad auto: off when you attach your own video")
+        d = data(await c.call_tool("render_clip", {**rc, "image_urls": imgs + ["https://example.com/refs/extra.png"],
+                                                   "audio_urls": auds + ["https://example.com/refs/x.mp3"]}))
+        w = " ".join(d.get("ref_warnings", []))
+        ok("@Image5" in w and "@Audio3" in w and d["dry_run"], "attached refs never mentioned -> warning, not failure", w[:90])
+
         d = data(await c.call_tool("make_image", {"provider": "manual", "prompt": "portrait", "image_urls": [str(face)]}))
         ok(d["provider"] == "manual" and d["attach"] == [str(face.resolve())] and d["credits"] == 0,
            "make_image manual: free, local ref path accepted")
@@ -339,6 +402,30 @@ async def main():
         d = data(await c.call_tool("review_pack", {"video": str(cut_out)}))
         ok(d.get("sheets") and all(pathlib.Path(x).is_absolute() and pathlib.Path(x).is_file() for x in d["sheets"]),
            "review_pack returns absolute sheet paths to open")
+
+        # ---------------- music bed on synthetic audio: sine "dialogue" bursts + a short tone "song" (loops)
+        mv = proj / "ads" / "the-toast" / "edit" / "dlg.mp4"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=360x640:r=24:d=8",
+                        "-f", "lavfi", "-i", "sine=f=440:d=8,volume='if(lt(mod(t,2),1.3),1,0)':eval=frame",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(mv)], check=True)
+        song = proj / "music" / "song.wav"
+        song.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=220:d=3", "-af",
+                        "volume=0.8", str(song)], check=True)
+        mo = proj / "ads" / "the-toast" / "edit" / "dlg-music.mp4"
+        d = data(await c.call_tool("music", {"video": str(mv), "music_path": str(song), "out": str(mo)}))
+        print("[music]", json.dumps({k: d.get(k) for k in ("duration_s", "video_s", "looped", "ducked", "loudness")}))
+        L = d.get("loudness", {})
+        ok(mo.is_file() and abs(d["duration_s"] - d["video_s"]) < 0.05 and d["looped"] and d["ducked"]
+           and L["music_bed_lufs"] < L["dialogue_lufs"] and L["music_under_dialogue_db"] >= 10
+           and abs(L["final_lufs"] + 14) <= 1.5, "music tool: output exists, length = video, music under dialogue, -14 LUFS",
+           d.get("error", ""))
+        d = data(await c.call_tool("music", {"video": str(mv), "music_path": str(song), "out": str(mo),
+                                             "sections": [[2, 5]], "duck": False, "start_at": 1}))
+        ok(d.get("sections") == [[2.0, 5.0]] and abs(d["duration_s"] - d["video_s"]) < 0.05
+           and d["loudness"]["music_bed_lufs"] < d["loudness"]["dialogue_lufs"], "music tool: sections only, no duck")
+        d = data(await c.call_tool("music", {"video": str(mv), "music_path": str(tmp / "none.mp3")}))
+        ok("not found" in d.get("error", ""), "music tool: missing song -> clear error")
 
         d = data(await c.call_tool("cut", {"edl_path": str(tmp / "missing.json")}))
         ok("not found" in d.get("error", ""), "cut reports a missing EDL as an error (never raises)")

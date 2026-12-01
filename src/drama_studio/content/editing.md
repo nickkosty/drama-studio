@@ -84,8 +84,22 @@ strip of the frames around it. Open every one.
   is any hold too long, does the close come fast?
 
 ## 9. Music (optional)
-A low bed under the voices, mixed on `clean.mp4` BEFORE captions, ~12-20 dB under the dialogue and ducked under
-lines (recipe "Music bed" in `drama://kit/recipes`). Or music only in montage stretches. Dialogue always wins.
+Mix music on `clean.mp4` BEFORE captions. Dialogue always wins.
+
+`music video=edit/clean.mp4 music_path=<song> out=edit/clean-music.mp4` (kit: `python -m drama_kit music ...`):
+- `level_db=-13` (default): the bed sits ~13 dB under the dialogue's loudness (~-27 LUFS against -14 LUFS
+  dialogue); `duck=true` pulls it ~5 dB further under every line, so ~18 dB under while people talk.
+- `fade_in=1.5`, `fade_out=1.5` soft start and end; `start_at` = seconds into the song to begin.
+- Short songs loop, long ones are trimmed to the video; the video stream is copied; the final mix is -14 LUFS.
+- `sections=[[2, 9], [21, 27]]` keeps music only in montage stretches (each fades in and out).
+- Check the returned `loudness.music_under_dialogue_db` (10+ is right) and listen to a few lines: every word must
+  stay clear. If not, lower `level_db`.
+
+Where to get music: only tracks you have the rights to. Royalty-free sources: YouTube Audio Library, Pixabay Music,
+the TikTok and Meta commercial sound libraries, or your own licensed or generated track. Match the mood: for
+emotional family dramas a soft piano or strings bed; no lyrics under dialogue.
+
+Then caption the music version (`captions video=edit/clean-music.mp4 ...`).
 
 ## 10. Captions
 1. Word times on the cut: `words video=edit/clean.mp4` (faster-whisper), or per segment and offset by each clip's

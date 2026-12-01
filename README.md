@@ -192,6 +192,7 @@ once, then restart your client.
 | `frames` | PNG stills for your AI to look at: given times, every cut of a cut, or every in/out of an EDL | free |
 | `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS) | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |
+| `music` | Mix your own music file under a cut (ducked under dialogue, -14 LUFS), before captions | free |
 | `captions` | Burn caption cues at 1080 by 1920 | free |
 | `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
 | `download` | Save a result URL to a local file before it expires | free |
@@ -203,7 +204,7 @@ once, then restart your client.
 `drama://kit/files`, `drama://kit/file/{name}`.
 
 ### Editing and review
-Your AI edits like a human editor: it reads the timings, looks at the frames, picks every cut with a reason (`edit/edl.json`), and the tools do the precise parts (`words`, `frames`, `cut`, `sync_check`, `captions`; its own ffmpeg from `drama://kit/recipes` for anything extra). Guide: `drama://guide/editing`.
+Your AI edits like a human editor: it reads the timings, looks at the frames, picks every cut with a reason (`edit/edl.json`), and the tools do the precise parts (`words`, `frames`, `cut`, `sync_check`, `music`, `captions`; its own ffmpeg from `drama://kit/recipes` for anything extra). Guide: `drama://guide/editing`.
 
 Then it reviews like a senior editor checking a cut before it runs: your AI builds the review pack and
 opens every frame sheet, looks at the frames at every cut, reads the transcript against the script line by line,
@@ -280,7 +281,7 @@ src/drama_studio/
   engine/          script lint, estimate, prices, caption cues, Kie client, images (OpenAI stills),
                    research: stories (engines + Reddit), product, breakdown (+ remix), originality
   content/         method, editing + review guides, playbook, rules, templates, fictional example
-  kit/             drama_kit edit kit (cut, sync, words/speech, frames, captions, review pack, upload/download) + ffmpeg recipes
+  kit/             drama_kit edit kit (cut, sync, words/speech, frames, music, captions, review pack, upload/download) + ffmpeg recipes
   assets/pad-2s.mp4  neutral 2 s clip for the cheaper with-video billing rate
 tests/stdio_test.py  local mode over the mcp stdio client
 tests/e2e_test.py    hosted mode over streamable HTTP

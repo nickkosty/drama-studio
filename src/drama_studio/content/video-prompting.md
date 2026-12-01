@@ -1,37 +1,141 @@
 # Video prompting rules (any video model; examples use Seedance / Wan via Kie)
 
-`build_video_prompt`, `build_character_prompt` and `build_room_prompt` apply these rules; read them anyway.
+`build_video_prompt`, `build_character_prompt` and `build_room_prompt` apply these rules; read them anyway, then
+edit the generated text before any paid call.
 
-## Takes
-- One scene = one take. 4-15 s holds identity best; 30 s is the ceiling.
-- Dialogue takes rush by default. Budget ~2.8 s per spoken line and write the pauses into every shot of an emotional
-  scene ("a silent beat on her face before she answers"), plus a slow pace line.
-- Multi-shot takes: max ~4 shots per 15 s; 7-8 shots in 15 s feels rushed.
-- Each character: name, look (from the ref sheet), wardrobe, position in the room, and an intention for the take.
-- Bind each character's voice ref (cut from the pilot) in the same audio slot in every take.
-- Night scenes: write "fully dark outside, windows black" in every night prompt or the model renders daylight.
-- Keep seating/positions consistent across takes of one scene; say who sits where in every prompt.
+## The prompt template: seven labeled blocks, always in this order
+A video model reads a long flat paragraph as one blurred wish. Labeled blocks keep each instruction in its lane.
+
+1. **REFERENCES**: one line per attached file, each with exactly one job. Kie Seedance names refs by type and
+   attach order: `@Image1..N` (image_urls order), `@Audio1..N` (audio_urls), `@Video1..N` (video_urls). An
+   unscoped ref leaks: a room photo with a person in it adds a stranger, a face ref copies its sweater.
+2. **STYLE**: the look and the editing grammar (see below).
+3. **SCENE**: who is in the room (look + wardrobe in words, where each one sits or stands, what each one wants),
+   where, when, the mood.
+4. **SHOTS**: timed shots that cover the whole take, one physical action before each line.
+5. **RULES**: who speaks what, and what must never appear.
+6. **CONTINUITY**: objects, clothes, props and positions that must not drift.
+7. **PACE**: brisk or heavy.
+
+Fictional example (the example script, BEAT 4, 15 s, refs attached in this order):
+
+```
+REFERENCES:
+- Use @Image1 only for the room (dining room): layout, furniture and light; ignore any people in it.
+- Use @Image2 only for MAYA's face and hair; ignore its background and clothes.
+- Use @Image3 only for RENEE's face and hair; ignore its background and clothes.
+- Use @Image4 only for DAD's face and hair; ignore its background and clothes.
+- Use @Audio1 only for MAYA's voice.
+- Use @Audio2 only for RENEE's voice.
+
+STYLE:
+Vertical 9:16, realistic phone-shot drama: natural light, flat contrast, a little grain, slight handheld movement,
+everything in focus. Built from separate shots joined by clean hard cuts: establish on a two-shot or medium wide,
+then tight singles, then reverses. People talk to each other, not to the lens.
+
+SCENE:
+MAYA: early 30s, shoulder-length dark hair; wearing a gray knit sweater; standing at the end of the table.
+RENEE: late 30s, sharp bob; wearing a black blouse; seated left of Dad.
+DAD: 60, gray beard, reading glasses; wearing a blue button-down shirt; seated at the head of the table.
+Where: dining room. Time: night, fully dark outside, windows black, warm lamps on inside.
+Mood: quiet and held back, the room very still.
+
+SHOTS:
+SHOT 1 (0-6s), medium wide, all three in frame: Open on a silent beat on RENEE's face. Renee stands and raises
+her glass. RENEE says: "To Dad. And to the one who showed up." ...
+SHOT 4 (13-15s), tight single on RENEE: Open on a silent beat on RENEE's face. Renee opens the box and puts her
+glass down. RENEE says: "I'm sorry, Maya."
+
+RULES:
+Each line is spoken once, in the written order, only by the named speaker. Listeners keep their mouths closed ...
+
+CONTINUITY:
+Objects keep their exact shape all take. Clothes, props, phones and furniture never change, merge, appear or move
+by themselves ...
+
+PACE:
+Heavy: open every shot with a silent beat on a face, about one second of silence before each line ...
+```
+
+`render_clip` adds one more line itself when it attaches the 2 s pad clip (the cheap-rate placeholder):
+`Ignore the reference video @VideoN entirely (it is only a technical placeholder).` N is the pad's position among
+reference videos: `@Video1` normally, `@Video2` if you attached one video of your own. Every video you attach
+yourself needs its own scoped line ("Use @Video1 only for the camera move"). The dry run prints the final prompt and
+warns about any attached ref the prompt never names.
+
+## STYLE: what to write, what never to write
+- Write: realistic phone-shot drama, natural light, flat contrast, a little grain, slight handheld movement,
+  everything in focus; separate shots joined by clean hard cuts; people talk to each other, not to the lens (the
+  close and selfie takes are the exception).
+- Never write: "cinematic", "bokeh", "shallow depth of field", "moody grade", "color grade", "film look",
+  "flawless skin". They push the model toward a glossy ad look that viewers scroll past as fake.
+
+## SHOTS
+- Budget ~2.8 s per spoken line (long lines: words / 2.4 + 0.5 s). 4-15 s per take holds identity best; 30 s is
+  the ceiling. A beat that needs more becomes two takes, cut on a reaction.
+- 1-2 lines per shot, max ~4 shots per 15 s. 7-8 shots in 15 s feels rushed.
+- Open on a two-shot or medium wide, then singles over the listener's shoulder, then reverses.
+- The LAST line of a take gets its own tight single on the speaker: models often give the final line to the wrong
+  mouth when two faces are in frame.
+- Put one motivating physical action before a line when the beat gives one ("Dad lifts the bracelet to the light").
+- Write emotion as body language, never as a named feeling: not "she is heartbroken" but "her chin drops, she
+  sets the fork down without a sound".
+- Never put a spoken line on a far wide: mouths are too small to sync and the voice drifts to the wrong person.
+
+## RULES block (dialogue takes)
+Each line once, in the written order, only by the named speaker; listeners keep their mouths closed; no extra or
+improvised lines, no laughter unless written; accurate lip sync; no subtitles, captions, on-screen text or music;
+faces and identities stay the same the whole take. Pass `pronunciation={"Hollis": "HOLL-iss"}` for names the model
+gets wrong.
+
+## CONTINUITY block
+Objects keep their exact shape; clothes, props, phones and furniture never change, merge, appear or move by
+themselves; props are held or resting on a surface, never floating; hands calm, one small gesture per shot, no
+pointing or counting on fingers; seats and positions stay the same; no costume changes inside a take.
+
+## PACE
+- `pace=auto` (default): heavy for the payoff, confession or emotional beat (tag the beat `[pilot]` or `[heavy]`, or
+  pass `payoff=true` for the last non-close beat); brisk for everything else. Tag `[brisk]` to force brisk.
+- Brisk: real back-and-forth, no dead air, the last line ends near the end of the take.
+- Heavy: open every shot with a silent beat on a face, about one second of silence before each line, nobody answers
+  right away. Dialogue takes rush by default, so heavy beats need this written in.
+
+## Take types
+- **Dialogue** (Seedance 2.5 today): several people talking to each other. Full template.
+- **Close** (`is_close=true`, a "to camera" or "selfie" beat): one speaker to the lens, their voice ref attached.
+  Selfie: the camera IS the phone (arm's-length framing, no phone visible), or the model renders a phone in her hand.
+  Never crop to hide it; re-prompt. Clone the close voice from a calm line, not a crying one.
+- **Insert** (Wan 3.0 today, no dialogue): short prompt, hands and object only, real product photos attached as
+  refs, ~3 s (product details start to clump after that).
+- Text cards are added in the edit, never asked of the video model.
+
+## Known failure modes (check in review)
+- Wides with 4+ people can duplicate a cast member. Keep wides to 3 people or crop tighter.
+- Wides reseat people between takes. When a scene is assembled from several takes, open it on a medium and drop any
+  wide whose seating contradicts the other takes.
+- Last line misattributed to the other person in frame: give it its own single (the builder does this).
+- Phones and ordering: never show the screen inside the take (AI screens are nonsense). Shoot face and hands with the
+  phone held low, then cut to a real screen insert (a real page screenshot over a hand still) so the viewer SEES it.
+- No costume changes inside a take; a change of clothes means a new take with a new outfit ref.
+- Voices: the same voice ref in the same audio slot for each character in every take; cut 6-9 s of clean speech
+  (no music, no overlap) for each voice sample.
+- A word that comes out slurred twice: rewrite the line around it, don't re-roll a third time.
+- People fading in or out of furniture in the first seconds.
+- Stray 1-3 frames from another shot at take boundaries; trims can land on them. Step through every cut.
+- Small product text is unreadable in AI video: show a close insert built from real product photos.
+- Glances into the lens are normal and not a defect. Don't flag or re-roll for them.
+
+## Refs
+- Render refs at 2K when the image model allows it. Test takes at 480p: sharp 2K refs still lift the detail.
+- Character: face lock first (gray background, flat light, real skin), then a side profile by image-to-image of the
+  SAME person, then a headless outfit plate (neck down) so wardrobe locks without a second face.
+- Rooms: one empty master still per room (3/4 view, two walls, no sunbeams, no people), then every other angle by
+  image-to-image from the master.
+- Remove readable text and numbers from props, posters, mugs and screens in every ref.
+- Any face in any ref can bleed into the video: give every visible person their own face ref, or keep other faces
+  out of the refs entirely.
+- Always attach real product photos for inserts. Beauty over literal product detail.
 
 ## Model choice
 Models are your choice; these are just what works well today (`list_models`). Any model id your provider supports
 works: pass its price (`credits_per_second`) and, for request fields a new model needs, `extra_input`.
-- Seedance (2.5): several people talking to each other.
-- Wan (3.0): objects, product and hand inserts (cut product close-ups at ~3 s before details start to clump),
-  and the to-camera close with the speaker's voice ref.
-- A selfie-style close renders a phone in her hand unless the prompt says the camera IS the phone.
-  Never crop to hide it; re-prompt.
-- Clone the close voice from a calm line, not a crying one.
-
-## Known failure modes (check in review)
-- People fading in or out of furniture in the first seconds.
-- Stray 1-3 frames from another shot at take boundaries; trims can land on them. Step through every cut.
-- AI phone screens show nonsense: never let one be read. When a character orders, cut to a real screen insert
-  (a mockup page screenshot composited over a hand still) so the viewer SEES the order.
-- Small text/details on the product are unreadable in AI video: show a close insert built from real product photos.
-- Eyelines near the lens are normal off-center eyelines. Don't flag or re-roll for them.
-
-## Refs
-- Face lock first (gray background, flat light, real skin), then full body, then a 3-panel sheet with headless body
-  panels (the face stays sharp). Fresh faces per ad beat reusing old images.
-- Rooms: one empty master still per room, 3/4 view with two walls, no sunbeams, no stray people; derive other angles.
-- Always attach real product photos. Beauty over literal product detail.
