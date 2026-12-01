@@ -6,6 +6,9 @@ from .engine.script_check import is_event
 from .engine.scriptfmt import parse_script
 
 NEG_STILL = "no text, no watermark, no logo, no extra people, no beauty filter, no plastic skin"
+WORKS_WITH = ("Each prompt works in any image generator: make_image provider=kie (nano-banana; 'model' below), "
+              "provider=gemini, provider=openai, or provider=manual to paste it into ChatGPT, Midjourney or any image "
+              "app. Steps that list image_urls need those reference images attached.")
 
 
 def _clean(s):
@@ -49,7 +52,9 @@ def character_prompts(name, description, wardrobe="", age="", kind="all", extra=
             "rules": ["Face lock first, then full body, then the sheet; each step references the previous image URL.",
                       "Fresh faces per ad beat reusing old images.",
                       "In every take prompt give this character a name, look, wardrobe, position in the room and an intention.",
-                      "kie_image renders a still (dry_run first); or use any image tool you like and paste the public URL."]}
+                      "make_image renders a still (dry_run first) with provider kie, gemini or openai; provider=manual "
+                      "gives you the prompt + steps for ChatGPT, Midjourney or any image app."],
+            "works_with": WORKS_WITH}
 
 
 # ---------------------------------------------------------------- rooms
@@ -74,7 +79,9 @@ def room_prompts(room, time_of_day="day", details="", angles=("reverse",)):
     return {"room": room, "night": night, "prompts": out,
             "rules": ["One empty master still per room; derive every other angle from it.",
                       "No sunbeams and no stray people in room stills.",
-                      "Night rooms: say 'fully dark outside, windows black' in every image AND every take prompt."]}
+                      "Night rooms: say 'fully dark outside, windows black' in every image AND every take prompt.",
+                      "make_image renders a still (dry_run first) with provider kie, gemini, openai or manual."],
+            "works_with": WORKS_WITH}
 
 
 # ---------------------------------------------------------------- video takes

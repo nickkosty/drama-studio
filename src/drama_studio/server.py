@@ -1,5 +1,6 @@
 """drama-studio: hosted MCP server (streamable HTTP at /mcp) that teaches the drama-ad method and gives members
-production tools. Members bring their own Kie + Gemini keys per request (headers X-Kie-Key / X-Gemini-Key);
+production tools. Members bring their own provider keys per request (headers X-Kie-Key / X-Gemini-Key /
+X-OpenAI-Key);
 those keys are never stored, logged or echoed. Every request needs `Authorization: Bearer <member key>`.
 """
 import json, os, pathlib, re
@@ -8,10 +9,10 @@ from typing import Any
 import anyio
 from mcp.server.mcpserver import Context, MCPServer
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 
 from . import builders, db
-from .engine import cues as cues_mod, estimate as est_mod, kie, prices, review, script_check as sc_mod
+from .engine import cues as cues_mod, estimate as est_mod, images, kie, prices, review, script_check as sc_mod
 from .engine.gemini import Client as GeminiClient, GeminiError, models as gemini_models
 from .engine.scriptfmt import parse_script
 
@@ -27,10 +28,11 @@ def _read(p):
 
 INSTRUCTIONS = """drama-studio teaches the drama-ad method and gives production tools so the member builds their OWN ad.
 Call `start_here` first (it returns the workflow and which tool to call next). Free tools: start_here, script_check,
-estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status.
-Paid tools (member's own keys): kie_image, render_clip (X-Kie-Key), gemini_review (X-Gemini-Key). They default to
-dry_run=true and refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the
-member said yes) or over it. Media is URL-in/URL-out; editing runs on the member's machine with the local kit."""
+estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
+make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|gemini|openai (X-Kie-Key /
+X-Gemini-Key / X-OpenAI-Key), render_clip (X-Kie-Key), gemini_review (X-Gemini-Key). They default to dry_run=true and
+refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
+or over it. Media is URL-in/URL-out; editing runs on the member's machine with the local kit."""
 
 mcp = MCPServer("drama-studio", title="Drama Studio", version=VERSION, instructions=INSTRUCTIONS,
                 description="Learn and produce AI drama-style video ads with your own keys.")
@@ -50,8 +52,11 @@ def _bearer(h):
     return a[7:].strip() if a.lower().startswith("bearer ") else ""
 
 
+SECRET_HEADERS = ("x-kie-key", "x-gemini-key", "x-openai-key")
+
+
 def _secrets(h):
-    return [s for s in (_bearer(h), (h.get("x-kie-key") or "").strip(), (h.get("x-gemini-key") or "").strip()) if s]
+    return [s for s in (_bearer(h), *((h.get(k) or "").strip() for k in SECRET_HEADERS)) if s]
 
 
 def _scrub(s, h):
@@ -84,10 +89,11 @@ async def _call(ctx, tool, fn):
     except Exception as e:  # noqa: BLE001 - tools must never raise into the client
         out, ok = {"error": _scrub(f"{type(e).__name__}: {e}", h)}, False
     spent = int(out.pop("_spent", 0) or 0)
+    provider = out.pop("_provider", None)
     plan = out.get("plan") if isinstance(out.get("plan"), dict) else {}
     est = spent or plan.get("credits") or out.get("credits_equiv") or 0
     await anyio.to_thread.run_sync(lambda: db.log_usage(member, tool, ok, est, spent, bool(out.get("dry_run")),
-                                                        None if ok else _scrub(out.get("error"), h)))
+                                                        None if ok else _scrub(out.get("error"), h), provider))
     return out
 
 
@@ -117,7 +123,7 @@ STAGES = [
     {"stage": "stop1", "do": "estimate -> show every spoken line + the budget -> member says yes -> budget approve "
      "member_confirmed=true.", "tools": ["estimate", "budget"], "member_stop": True},
     {"stage": "refs", "do": "Face lock -> full body -> sheet per character; one empty master per room; real product photos.",
-     "tools": ["build_character_prompt", "build_room_prompt", "kie_image", "task_status"], "member_stop": False,
+     "tools": ["build_character_prompt", "build_room_prompt", "make_image", "task_status"], "member_stop": False,
      "read": ["drama://rules/video-prompting"]},
     {"stage": "pilot", "do": "Render the climax two-hander first; cut voice refs from it.",
      "tools": ["build_video_prompt", "render_clip", "task_status"], "member_stop": False},
@@ -143,11 +149,15 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
     def fn(member, h):
         names = [s["stage"] for s in STAGES]
         out = {"member": member, "workflow": " -> ".join(names),
-               "keys": {"kie": bool((h.get("x-kie-key") or "").strip()), "gemini": bool((h.get("x-gemini-key") or "").strip())},
+               "keys": {"kie": bool((h.get("x-kie-key") or "").strip()), "gemini": bool((h.get("x-gemini-key") or "").strip()),
+                        "openai": bool((h.get("x-openai-key") or "").strip())},
                "hard_rules": [
                    "You build your OWN ad from your own FACTS; claim nothing that is not in FACTS.",
                    "One budget per ad approved at Stop 1; paid tools default to dry_run=true and refuse without/over it.",
-                   "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, X-Gemini-Key).",
+                   "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, X-Gemini-Key, "
+                   "optional X-OpenAI-Key).",
+                   "Reference stills: make_image with provider kie, gemini, openai or manual (ChatGPT, Midjourney or "
+                   "any image app, then a public URL).",
                    "Media is URL-in/URL-out; editing runs locally with the kit (local_kit)."],
                "resources": ["drama://method", "drama://playbook", "drama://rules/concept-and-script",
                              "drama://rules/video-prompting", "drama://rules/production", "drama://templates/script",
@@ -167,8 +177,10 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
             out["next"] = STAGES[0]
         missing = [k for k, v in out["keys"].items() if not v]
         if missing:
-            out["note"] = (f"no {' / '.join(missing)} key header: free tools work; paid tools will refuse until you add "
-                           f"X-Kie-Key / X-Gemini-Key to your MCP client config")
+            hdr = {"kie": "X-Kie-Key", "gemini": "X-Gemini-Key", "openai": "X-OpenAI-Key"}
+            out["note"] = (f"no {' / '.join(missing)} key header: free tools (and make_image provider=manual) work; a "
+                           f"paid tool needs its provider's header ({', '.join(hdr[k] for k in missing)}) in your MCP "
+                           f"client config")
         return out
     return await _call(ctx, "start_here", fn)
 
@@ -292,50 +304,126 @@ def _settle(member, key, entry):
     return st, urls, why, e
 
 
-@mcp.tool(description="Render ONE reference still on Kie with YOUR key (X-Kie-Key): face lock, full body, sheet or room. "
-          "model nano-banana (text to image) or nano-banana-edit (needs image_urls). dry_run defaults to true (cost + "
-          "budget check, no network). Live: needs an approved budget; returns task_id, then poll task_status.")
-async def kie_image(ctx: Context, slug: str, ref_id: str, prompt: str, model: str = "nano-banana",
-                    image_urls: list[str] | None = None, aspect_ratio: str = "9:16", dry_run: bool = True,
-                    reroll: bool = False) -> dict[str, Any]:
-    def fn(member, h):
-        if not slug or not ref_id or not prompt.strip():
-            raise ValueError("slug, ref_id and prompt are required")
-        mk = prices.image_key(model)
+PROVIDERS = ("kie", "gemini", "openai", "manual")
+KEY_HEADER = {"kie": "X-Kie-Key", "gemini": "X-Gemini-Key", "openai": "X-OpenAI-Key"}
+
+
+def _manual_image(prompt, imgs, aspect_ratio):
+    mj = f" --ar {aspect_ratio}" if re.fullmatch(r"\d+:\d+", str(aspect_ratio or "")) else ""
+    steps = ["Open ChatGPT (image generation), Midjourney, the Gemini app or any image app you like.",
+             (f"Download and attach the {len(imgs)} reference image(s) in `attach`, then paste `prompt`."
+              if imgs else "Paste `prompt` (text to image, nothing to attach)."),
+             f"Ask for a {aspect_ratio} image (Midjourney: add{mj or ' the aspect ratio flag'} at the end).",
+             "Download the image you like best.",
+             "Turn it into a public URL: `python -m drama_kit upload <file>` (local kit, your own KIE_API_KEY; Kie keeps "
+             "it ~24 h) or any public image host.",
+             "Pass that URL on as image_urls: the next make_image step (full body, sheet, room angle) or render_clip."]
+    return {"provider": "manual", "prompt": prompt, "attach": imgs, "aspect_ratio": aspect_ratio,
+            "midjourney_suffix": mj.strip(), "steps": steps, "credits": 0, "_provider": "manual",
+            "note": "No network call and no budget: you run it in your own image app."}
+
+
+def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll):
+    prov = str(provider or "kie").strip().lower()
+    if prov not in PROVIDERS:
+        raise ValueError(f"provider must be one of {', '.join(PROVIDERS)}")
+    if not prompt.strip():
+        raise ValueError("prompt is required (build one with build_character_prompt / build_room_prompt)")
+    imgs = _urls("image_urls", image_urls)
+    if prov == "manual":
+        return _manual_image(prompt, imgs, aspect_ratio)
+    if not slug or not ref_id:
+        raise ValueError("slug and ref_id are required (one budget per ad)")
+    clip = f"img:{ref_id}"
+    key = (h.get(KEY_HEADER[prov].lower()) or "").strip()
+    if prov == "kie":
+        mk = prices.image_key(model or ("nano-banana-edit" if imgs else "nano-banana"))
         m = prices.KIE_IMAGE[mk]
-        imgs = _urls("image_urls", image_urls)
         if m["refs"] and not imgs:
             raise ValueError(f"{mk} needs image_urls (reference images)")
         cost = m["credits"]
-        clip = f"img:{ref_id}"
-        ok, reason = db.check(member, slug, cost)
-        prior = db.find(member, slug, clip)
-        plan = {"slug": db.slugify(slug), "ref_id": ref_id, "model": mk, "kie_model": m["api"], "aspect_ratio": aspect_ratio,
-                "image_urls": imgs, "prompt_chars": len(prompt), "credits": cost}
-        key = (h.get("x-kie-key") or "").strip()
-        if _dry(dry_run):
-            return {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
-                    "already_rendered": bool(prior), "note": "No network call made. Set dry_run=false to render."}
-        if not key:
-            return {"error": "refused", "reason": "missing X-Kie-Key header: add your own Kie key to your MCP client config"}
-        if not ok:
-            return {"error": "refused", "reason": reason, "plan": plan}
-        if prior and not reroll:
-            return {"error": "refused", "reason": f"{ref_id} already has a {prior[-1]['status']} render (task "
-                    f"{prior[-1]['task_id']}). Pass reroll=true to re-render, or poll task_status.", "plan": plan}
-        entry = db.reserve(member, slug, "image", cost, clip=clip, model=mk)
+        plan = {"provider": "kie", "slug": db.slugify(slug), "ref_id": ref_id, "model": mk, "kie_model": m["api"],
+                "aspect_ratio": aspect_ratio, "image_urls": imgs, "prompt_chars": len(prompt), "credits": cost,
+                "usd": round(cost * prices.CREDIT_USD, 3)}
+    else:
+        mk = (model or "").strip() or (images.gemini_model() if prov == "gemini" else images.openai_model())
+        q = str(quality or "medium").lower()
+        usd, note = prices.image_usd(prov, mk, q, aspect_ratio, len(imgs))
+        cost = prices.usd_to_credits(usd)
+        plan = {"provider": prov, "slug": db.slugify(slug), "ref_id": ref_id, "model": mk, "aspect_ratio": aspect_ratio,
+                "image_urls": imgs, "prompt_chars": len(prompt), "credits": cost, "est_usd": round(usd, 4),
+                "billing": note}
+        if prov == "openai":
+            plan.update(quality=q, size=prices.openai_size(aspect_ratio),
+                        endpoint="/v1/images/edits" if imgs else "/v1/images/generations")
+    ok, reason = db.check(member, slug, cost)
+    prior = db.find(member, slug, clip)
+    if _dry(dry_run):
+        return {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "key_present": bool(key),
+                f"{prov}_key_present": bool(key), "already_rendered": bool(prior), "_provider": prov,
+                "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
+    if not key:
+        return {"error": "refused", "reason": f"missing {KEY_HEADER[prov]} header: add your own {prov} key to your MCP "
+                "client config (or use provider=manual)", "plan": plan, "_provider": prov}
+    if not ok:
+        return {"error": "refused", "reason": reason, "plan": plan, "_provider": prov}
+    if prior and not reroll:
+        return {"error": "refused", "reason": f"{ref_id} already has a {prior[-1]['status']} render "
+                f"({prior[-1]['task_id'] or prior[-1]['result_url'] or prior[-1]['id']}). Pass reroll=true to re-render.",
+                "plan": plan, "_provider": prov}
+    entry = db.reserve(member, slug, "image", cost, clip=clip, model=f"{prov}:{mk}", extra={"provider": prov})
+    if prov == "kie":
         inp = {"prompt": prompt, "output_format": "png", "aspect_ratio": aspect_ratio}
         if imgs:
             inp["image_urls"] = imgs
         try:
-            task_id = kie.create_task(key, m["api"], inp)
+            task_id = kie.create_task(key, prices.KIE_IMAGE[mk]["api"], inp)
         except Exception as e:  # noqa: BLE001 - nothing billed
             db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
-            return {"error": "submit failed (not billed)", "reason": _scrub(e, h)[:400]}
+            return {"error": "submit failed (not billed)", "reason": _scrub(e, h)[:400], "_provider": prov}
         db.update(member, entry, task_id=task_id)
-        return {"ok": True, "submitted": task_id, "credits": cost, "_spent": cost,
+        return {"ok": True, "provider": "kie", "submitted": task_id, "credits": cost, "_spent": cost, "_provider": prov,
                 "next": f"task_status task_id={task_id}", "budget": db.budget_status(member, slug)}
-    return await _call(ctx, "kie_image", fn)
+    base = _base_url(h)
+    try:
+        if prov == "gemini":
+            data, mime, used = images.gemini_image(key, prompt, imgs, aspect_ratio, mk)
+        else:
+            data, mime, used = images.openai_image(key, prompt, imgs, aspect_ratio, plan["quality"], mk)
+    except Exception as e:  # noqa: BLE001 - treat as not billed
+        db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
+        return {"error": f"{prov} image failed (not billed)", "reason": _scrub(e, h)[:400], "_provider": prov}
+    name = images.save(data)
+    url = f"{base}/files/{name}" if base else f"/files/{name}"
+    db.update(member, entry, status="billed", result_url=url, model=f"{prov}:{used}")
+    return {"ok": True, "provider": prov, "model": used, "url": url, "credits_equiv": cost, "_spent": cost,
+            "_provider": prov, "expires": "48 h after creation: download it now",
+            "next": (f"download it: python -m drama_kit download '{url}' ads/{db.slugify(slug)}/refs/{ref_id}.png; "
+                     "the URL also works as an image_urls reference for make_image and render_clip for 48 h"),
+            "budget": db.budget_status(member, slug)}
+
+
+@mcp.tool(description="Make ONE reference still (face lock, full body, sheet, room) with the generator you choose. "
+          "provider: 'kie' (nano-banana / nano-banana-edit, X-Kie-Key; returns task_id, poll task_status), 'gemini' "
+          "(Google image model, X-Gemini-Key), 'openai' (GPT image model, X-OpenAI-Key; quality low|medium|high), or "
+          "'manual' (free, no network: returns the prompt + steps for ChatGPT, Midjourney or any image app). "
+          "image_urls are public reference images. Gemini/OpenAI results come back as a public URL valid 48 h that "
+          "works as a reference for later renders. Paid providers count against the ad budget, default dry_run=true "
+          "and refuse without their key, without an approved budget or over it.")
+async def make_image(ctx: Context, prompt: str, provider: str = "kie", slug: str = "", ref_id: str = "",
+                     model: str = "", image_urls: list[str] | None = None, aspect_ratio: str = "9:16",
+                     quality: str = "medium", dry_run: bool = True, reroll: bool = False) -> dict[str, Any]:
+    return await _call(ctx, "make_image", lambda m, h: _make_image(
+        m, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll))
+
+
+@mcp.tool(description="Same as make_image provider=kie (kept for older prompts): one reference still on Kie with YOUR "
+          "key (X-Kie-Key). dry_run defaults to true; live returns task_id, then poll task_status.")
+async def kie_image(ctx: Context, slug: str, ref_id: str, prompt: str, model: str = "nano-banana",
+                    image_urls: list[str] | None = None, aspect_ratio: str = "9:16", dry_run: bool = True,
+                    reroll: bool = False) -> dict[str, Any]:
+    return await _call(ctx, "kie_image", lambda m, h: _make_image(
+        m, h, "kie", slug, ref_id, prompt, model, image_urls, aspect_ratio, "medium", dry_run, reroll))
 
 
 @mcp.tool(description="Render ONE video take on Kie with YOUR key (X-Kie-Key): seedance-2.5 for people talking to each "
@@ -449,7 +537,7 @@ def _task_status(member, h, task_id):
     return out
 
 
-@mcp.tool(description="State of a Kie task you submitted (render_clip or kie_image): waiting/queuing/generating/success/"
+@mcp.tool(description="State of a Kie task you submitted (render_clip or make_image provider=kie): waiting/queuing/generating/success/"
           "fail. On success returns the result URL and settles your ledger; failed tasks are zeroed (Kie doesn't bill "
           "them). Free (needs X-Kie-Key for pending tasks).")
 async def task_status(ctx: Context, task_id: str) -> dict[str, Any]:
@@ -641,6 +729,22 @@ async def pad_asset(request: Request):
     return FileResponse(ASSETS / "pad-2s.mp4", media_type="video/mp4")
 
 
+_MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"RIFF", "image/webp"))
+
+
+@mcp.custom_route("/files/{name}", methods=["GET", "HEAD"])
+async def hosted_file(request: Request):
+    """Images made by make_image (gemini/openai). Public by design so render providers can fetch them as refs:
+    unguessable uuid names, deleted after 48 h, no listing."""
+    p = images.file_path(request.path_params.get("name", ""))
+    if not p:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    head = p.open("rb").read(12)
+    mime = next((m for sig, m in _MAGIC if head.startswith(sig)), "image/png")
+    return FileResponse(p, media_type=mime, headers={"Cache-Control": "public, max-age=3600",
+                                                     "X-Content-Type-Options": "nosniff"})
+
+
 class AuthMiddleware:
     """Every /mcp request needs a valid, unrevoked member key, else 401 before the MCP layer sees it."""
 
@@ -669,4 +773,5 @@ def build_app():
     app = mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, transport_security=sec,
                                   host="0.0.0.0")
     db.connect().close()  # create the schema at boot
+    images.cleanup()      # drop hosted images older than 48 h
     return AuthMiddleware(app)

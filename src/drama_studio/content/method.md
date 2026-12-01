@@ -3,18 +3,19 @@
 research -> concept -> script -> STOP 1 budget -> refs (faces, rooms) -> pilot -> STOP 2 -> render -> edit -> review
 -> captions -> final check -> STOP 3
 
-You build your OWN ad. This server teaches the method and gives you tools; it ships no finished scripts, no hook
-rankings and no one's private winners. Your brand facts, your story, your footage.
+You build your OWN ad: this server teaches the method and gives you the tools to go from research to a finished,
+captioned cut. Bring your brand facts, write your story, render your footage.
 
 Three stops for the member. Everything between stops runs without asking, inside one approved budget.
 
 ## Hard rules
 - Ask the member one decision per question (button choices if your client has them).
 - Brand, product, offer and proof come only from the member's FACTS (template: `drama://templates/facts`). Claim nothing else.
-- Keys: your Kie and Gemini keys travel as `X-Kie-Key` / `X-Gemini-Key` headers in your MCP client config. Never
-  paste them in chat. The server never stores, logs or echoes them, and never uses anyone else's keys.
+- Keys: your Kie and Gemini keys (and optionally an OpenAI key for images) travel as `X-Kie-Key` / `X-Gemini-Key` /
+  `X-OpenAI-Key` headers in your MCP client config. Never paste them in chat. The server never stores, logs or echoes
+  them.
 - One budget per ad, approved at Stop 1 (`budget action=approve member_confirmed=true`). Paid tools
-  (`render_clip`, `kie_image`, `gemini_review`) default to `dry_run=true`, refuse without an approved budget and
+  (`render_clip`, `make_image` with a paid provider, `gemini_review`) default to `dry_run=true`, refuse without an approved budget and
   refuse to go over it. Over budget = stop and go back to the member with what and why.
 - After every paid step say what it cost and what's left (`budget action=status`).
 - Media is URL-in / URL-out: the server never sees your disk. Refs must be public URLs (the local kit's `upload`
@@ -53,8 +54,14 @@ buyer. No target length. Never ship the first draft:
 ## 4. Refs (cheap)
 `build_character_prompt` -> face lock (gray background, flat light, real skin) -> full body -> 3-panel sheet with
 headless body panels so the face stays sharp. `build_room_prompt` -> one empty master still per room, 3/4 view with
-two walls, no sunbeams or stray people; other angles derived from it. Render with `kie_image` (dry_run first) or
-any image tool, then use the public URLs. Real product photos always attached. Every character gets an intention.
+two walls, no sunbeams or stray people; other angles derived from it. Render with `make_image` (dry_run first) and
+the generator you prefer:
+- `provider=kie` (nano-banana, your Kie key) returns a `task_id`; poll `task_status` for the URL.
+- `provider=gemini` (your Gemini key) or `provider=openai` (your OpenAI key, `quality=low|medium|high`) returns a
+  public URL at once (valid 48 h; download it, and use it as a reference for the next step or a render).
+- `provider=manual` (free) returns the prompt, what to attach and short steps for ChatGPT, Midjourney or any image
+  app; then `python -m drama_kit upload <file>` (or any public image host) gives you the URL to pass on.
+Real product photos always attached. Every character gets an intention.
 Rules: `drama://rules/video-prompting`.
 
 ## 5. Pilot = the climax two-hander

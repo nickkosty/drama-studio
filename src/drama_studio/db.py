@@ -1,6 +1,6 @@
 """SQLite store at $DATA_DIR/studio.db: member keys (sha256 only), usage log, per-member per-ad budgets + ledger.
 
-Never stores Kie/Gemini keys. Ledger status: reserved (task submitted, not settled) and billed count as spent;
+Never stores Kie/Gemini/OpenAI keys. Ledger status: reserved (task submitted, not settled) and billed count as spent;
 failed counts 0 (Kie doesn't bill failed tasks). Gemini calls are recorded in credit-equivalents so one number
 covers the whole ad.
 """
@@ -52,6 +52,12 @@ def connect():
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(SCHEMA)
+    if "provider" not in {r[1] for r in c.execute("PRAGMA table_info(usage)")}:
+        try:
+            c.execute("ALTER TABLE usage ADD COLUMN provider TEXT")  # migrate older databases
+            c.commit()
+        except sqlite3.OperationalError:  # another connection added it first
+            pass
     return c
 
 
@@ -109,18 +115,20 @@ def member_for_key(key):
 
 # ---------------------------------------------------------------- usage
 
-def log_usage(member, tool, ok, est_credits=0, spent_credits=0, dry_run=False, error=None):
-    """est_credits: what the call costs or would cost (dry runs and refusals too); spent_credits: actually reserved."""
-    _q("INSERT INTO usage(member, tool, at, ok, est_credits, spent_credits, dry_run, error) VALUES (?,?,?,?,?,?,?,?)",
+def log_usage(member, tool, ok, est_credits=0, spent_credits=0, dry_run=False, error=None, provider=None):
+    """est_credits: what the call costs or would cost (dry runs and refusals too); spent_credits: actually reserved.
+    provider: kie | gemini | openai | manual for image calls (None otherwise)."""
+    _q("INSERT INTO usage(member, tool, at, ok, est_credits, spent_credits, dry_run, error, provider) "
+       "VALUES (?,?,?,?,?,?,?,?,?)",
        (member, tool, now(), 1 if ok else 0, int(est_credits or 0), int(spent_credits or 0), 1 if dry_run else 0,
-        (error or "")[:300] or None), write=True)
+        (error or "")[:300] or None, provider), write=True)
 
 
 def usage(member=None, limit=50):
     where, args = ("WHERE member=?", (member,)) if member else ("", ())
     summary = _q(f"SELECT member, COUNT(*) calls, SUM(ok) ok, SUM(1-ok) errors, SUM(est_credits) est_credits, "
                  f"SUM(spent_credits) spent_credits, MAX(at) last_at FROM usage {where} GROUP BY member ORDER BY member", args)
-    recent = _q(f"SELECT member, tool, at, ok, est_credits, spent_credits, dry_run, error FROM usage {where} ORDER BY id DESC LIMIT ?",
+    recent = _q(f"SELECT member, tool, provider, at, ok, est_credits, spent_credits, dry_run, error FROM usage {where} ORDER BY id DESC LIMIT ?",
                 args + (limit,))
     return {"summary": summary, "recent": recent}
 

@@ -1,5 +1,5 @@
-"""End-to-end local test. ZERO paid calls: the server runs with DRAMA_STUDIO_OFFLINE=1 (the Kie/Gemini clients refuse
-any network call) and the test never sends a request that could reach createTask/generateContent anyway.
+"""End-to-end local test. ZERO paid calls: the server runs with DRAMA_STUDIO_OFFLINE=1 (the Kie/Gemini/OpenAI clients
+refuse any network call), all keys are fake, and live calls are only made where a refusal or the offline guard stops them.
 
   uv run python tests/e2e_test.py
 
@@ -16,6 +16,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONTENT = ROOT / "src" / "drama_studio" / "content"
 FAKE_KIE = "test-fake-kie-key-0000"        # never valid; proves keys are not stored/echoed
 FAKE_GEM = "test-fake-gemini-key-0000"
+FAKE_OAI = "test-fake-openai-key-0000"
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cf"
+                    "c0f01f0005000201a5b1d6a10000000049454e44ae426082")
 PY = sys.executable
 
 
@@ -32,7 +35,7 @@ def admin(env, *args):
     return r.returncode, r.stdout + r.stderr
 
 
-def client(url, key=None, kie=None, gem=None):
+def client(url, key=None, kie=None, gem=None, oai=None):
     h = {}
     if key:
         h["Authorization"] = f"Bearer {key}"
@@ -40,6 +43,8 @@ def client(url, key=None, kie=None, gem=None):
         h["X-Kie-Key"] = kie
     if gem:
         h["X-Gemini-Key"] = gem
+    if oai:
+        h["X-OpenAI-Key"] = oai
     return Client(streamable_http_client(url, http_client=httpx2.AsyncClient(headers=h, timeout=60)))
 
 
@@ -72,6 +77,11 @@ async def main():
     key = next(line.split()[-1] for line in out.splitlines() if line.startswith("key:"))
     rc, out = admin(env, "add", "other-member")
     other_key = next(line.split()[-1] for line in out.splitlines() if line.startswith("key:"))
+    files = tmp / "data" / "files"
+    files.mkdir(parents=True, exist_ok=True)
+    stale = files / ("0" * 32 + ".png")
+    stale.write_bytes(PNG)
+    os.utime(stale, (time.time() - 3 * 86400, time.time() - 3 * 86400))  # 3 days old: removed at startup
     srv = subprocess.Popen([PY, "-m", "drama_studio"], env=env, cwd=ROOT)
     try:
         for _ in range(100):
@@ -90,6 +100,19 @@ async def main():
         ok(r.status_code == 401, "unknown key -> 401", str(r.status_code))
         r = httpx2.post(url, json=init, headers={**hdr, "Authorization": f"Bearer {key}"})
         ok(r.status_code == 200, "valid key -> 200 on initialize", str(r.status_code))
+
+        # ---------------- /files: hosted images are public (no auth), unguessable, expire after 48 h
+        base = f"http://127.0.0.1:{port}"
+        ok(not stale.exists(), "startup cleanup deletes hosted files older than 48 h")
+        fname = os.urandom(16).hex() + ".png"
+        (files / fname).write_bytes(PNG)
+        r = httpx2.get(f"{base}/files/{fname}")
+        ok(r.status_code == 200 and r.content == PNG and r.headers["content-type"].startswith("image/png"),
+           "/files serves a written image without auth", f"{r.status_code} {r.headers.get('content-type')}")
+        r = httpx2.get(f"{base}/files/{os.urandom(16).hex()}.png")
+        ok(r.status_code == 404, "/files 404s an unknown id", str(r.status_code))
+        r = httpx2.get(f"{base}/files/studio.db")
+        ok(r.status_code == 404, "/files 404s anything that is not <uuid>.png", str(r.status_code))
 
         script = (CONTENT / "example-script.md").read_text()
         facts = (CONTENT / "example-FACTS.md").read_text()
@@ -113,7 +136,9 @@ async def main():
 
             d = data(await c.call_tool("start_here", {}))
             ok(d["next"]["stage"] == "setup" and "method" in d, "start_here", f"workflow: {d['workflow']}")
-            ok(d["keys"] == {"kie": False, "gemini": False}, "start_here sees no provider keys", d.get("note", ""))
+            ok(d["keys"] == {"kie": False, "gemini": False, "openai": False}, "start_here sees no provider keys",
+               d.get("note", ""))
+            ok(any("make_image" in x for x in d["hard_rules"]), "start_here mentions make_image providers")
             d = data(await c.call_tool("start_here", {"stage": "script"}))
             ok(d["next"]["stage"] == "stop1", "start_here stage=script -> next stop1", str(d["next"]["tools"]))
 
@@ -154,8 +179,35 @@ async def main():
             d = data(await c.call_tool("build_character_prompt", {"name": "Maya", "description": "a woman in her early 30s, "
                                        "shoulder-length dark hair, tired eyes", "wardrobe": "gray knit sweater"}))
             ok(set(d["prompts"]) == {"face_lock", "full_body", "sheet"}, "build_character_prompt (face lock / full body / sheet)")
+            ok(all(p in d["works_with"] for p in ("kie", "gemini", "openai", "manual")),
+               "build_character_prompt says the prompt works with every image provider")
+            face = d["prompts"]["face_lock"]["prompt"]
             d = data(await c.call_tool("build_room_prompt", {"room": "dining room", "time_of_day": "night"}))
             ok("windows black" in d["prompts"]["master"]["prompt"], "build_room_prompt (night master)")
+            ok("manual" in d["works_with"] and "openai" in d["works_with"], "build_room_prompt mentions every provider")
+
+            # make_image: manual is free, the paid providers dry-run and refuse without their key
+            ref = ["https://example.com/refs/maya-face.png"]
+            d = data(await c.call_tool("make_image", {"provider": "manual", "prompt": face, "image_urls": ref}))
+            ok(d["provider"] == "manual" and d["prompt"] == face and d["attach"] == ref and d["credits"] == 0
+               and any("drama_kit upload" in x for x in d["steps"]) and "dry_run" not in d,
+               "make_image manual: prompt + refs + steps, no budget, no network", d["steps"][0][:50])
+            img = {"slug": "the-toast", "ref_id": "maya-face", "prompt": face}
+            for prov in ("kie", "gemini", "openai"):
+                d = data(await c.call_tool("make_image", {**img, "provider": prov}))
+                ok(d["dry_run"] is True and d["plan"]["credits"] > 0 and d["budget_ok"] is False
+                   and d["key_present"] is False, f"make_image {prov} defaults to dry_run",
+                   f"{d['plan']['model']}: {d['plan']['credits']} cr {d['plan'].get('billing', '')}")
+            d = data(await c.call_tool("make_image", {**img, "provider": "openai", "quality": "high", "image_urls": ref}))
+            ok(d["plan"]["size"] == "1024x1536" and d["plan"]["endpoint"] == "/v1/images/edits",
+               "make_image openai: 9:16 -> 1024x1536, refs -> edits endpoint", f"{d['plan']['credits']} cr")
+            d = data(await c.call_tool("make_image", {**img, "provider": "kie", "image_urls": ref}))
+            ok(d["plan"]["model"] == "nano-banana-edit", "make_image kie picks nano-banana-edit when refs are attached")
+            for prov, hdr_name in (("kie", "X-Kie-Key"), ("gemini", "X-Gemini-Key"), ("openai", "X-OpenAI-Key")):
+                d = data(await c.call_tool("make_image", {**img, "provider": prov, "dry_run": False}))
+                ok(d.get("error") == "refused" and hdr_name in d["reason"], f"make_image {prov} live refuses without {hdr_name}")
+            d = data(await c.call_tool("make_image", {**img, "provider": "midjourney-api"}))
+            ok("error" in d and "provider must be" in d["error"], "make_image rejects unknown providers")
             beat = script.split("BEAT 4:")[1].split("BEAT 5:")[0]
             d = data(await c.call_tool("build_video_prompt", {"beat_text": "BEAT 4:" + beat, "room": "dining room, night",
                 "characters": [{"name": "Maya", "look": "early 30s, dark hair", "position": "standing by the door",
@@ -172,13 +224,17 @@ async def main():
             ok("drama_kit/cut.py" in kit["files"] and "ffmpeg" in kit["recipes_md"], f"local_kit ({len(kit['files'])} files)")
 
         # ---------------- member with a (fake) Kie key: budget gates fire BEFORE any network call
-        async with client(url, key, kie=FAKE_KIE, gem=FAKE_GEM) as c:
+        async with client(url, key, kie=FAKE_KIE, gem=FAKE_GEM, oai=FAKE_OAI) as c:
             d = data(await c.call_tool("render_clip", {**clip, "dry_run": False}))
             ok(d.get("error") == "refused" and "no approved budget" in d["reason"], "render_clip live refuses without a budget",
                d["reason"][:60])
             d = data(await c.call_tool("kie_image", {"slug": "the-toast", "ref_id": "maya-face", "prompt": "portrait",
                                                       "dry_run": False}))
-            ok(d.get("error") == "refused" and "no approved budget" in d["reason"], "kie_image live refuses without a budget")
+            ok(d.get("error") == "refused" and "no approved budget" in d["reason"], "kie_image (alias) live refuses without a budget")
+            for prov in ("kie", "gemini", "openai"):
+                d = data(await c.call_tool("make_image", {**img, "provider": prov, "dry_run": False}))
+                ok(d.get("error") == "refused" and "no approved budget" in d["reason"],
+                   f"make_image {prov} live refuses without a budget (key present)")
             d = data(await c.call_tool("gemini_review", {"slug": "the-toast", "video_url": "https://example.com/cut.mp4",
                                                           "duration_s": 60, "dry_run": False}))
             ok(d.get("error") == "refused" and "no approved budget" in d["reason"], "gemini_review live refuses without a budget")
@@ -190,6 +246,18 @@ async def main():
                f"{budget_cr} cr (~${d['approved_usd']})")
             d = data(await c.call_tool("render_clip", clip))
             ok(d["dry_run"] and d["budget_ok"] is True and d["kie_key_present"], "render_clip dry_run inside the budget")
+            for prov in ("kie", "gemini", "openai"):
+                d = data(await c.call_tool("make_image", {**img, "provider": prov}))
+                ok(d["dry_run"] and d["budget_ok"] is True and d["key_present"] is True,
+                   f"make_image {prov} dry_run inside the budget, key seen")
+            # live inside the budget: the offline guard stops it before any network; nothing is billed
+            d = data(await c.call_tool("make_image", {**img, "provider": "gemini", "dry_run": False}))
+            ok("not billed" in d.get("error", "") and "offline" in d.get("reason", ""),
+               "make_image gemini live: offline guard, not billed", d.get("reason", "")[:60])
+            d = data(await c.call_tool("make_image", {**img, "provider": "openai", "dry_run": False, "reroll": True}))
+            ok("not billed" in d.get("error", "") and FAKE_OAI not in json.dumps(d), "make_image openai live: offline guard, not billed")
+            d = data(await c.call_tool("budget", {"action": "status", "slug": "the-toast"}))
+            ok(d["spent_credits"] == 0, "failed image calls cost 0 credits")
             big = {**clip, "duration": 30, "resolution": "1080p", "dry_run": False}
             d = data(await c.call_tool("render_clip", big))
             ok(d.get("error") == "refused" and "over budget" in d["reason"], "render_clip live over budget refused (no network)",
@@ -197,7 +265,7 @@ async def main():
             d = data(await c.call_tool("task_status", {"task_id": "nope"}))
             ok("error" in d, "task_status rejects tasks not in your ledger")
             s = json.dumps(d)
-            ok(FAKE_KIE not in s, "provider key never echoed")
+            ok(FAKE_KIE not in s and FAKE_GEM not in s and FAKE_OAI not in s, "provider keys never echoed")
 
         # ---------------- isolation: another member sees no budget for the same slug
         async with client(url, other_key) as c:
@@ -217,10 +285,16 @@ async def main():
         print("[usage recent]", json.dumps(u["recent"][:3]))
         ok(u["summary"] and u["summary"][0]["calls"] >= 20, "usage log rows per call")
         raw = b"".join(p.read_bytes() for p in (tmp / "data").glob("studio.db*"))
-        ok(FAKE_KIE.encode() not in raw and FAKE_GEM.encode() not in raw and key.encode() not in raw,
+        ok(FAKE_KIE.encode() not in raw and FAKE_GEM.encode() not in raw and FAKE_OAI.encode() not in raw
+           and key.encode() not in raw,
            "DB holds no provider keys and no plaintext member key")
         con = sqlite3.connect(tmp / "data" / "studio.db")
-        print("[ledger rows]", con.execute("SELECT COUNT(*) FROM ledger").fetchone()[0], "(no paid call was ever reserved)")
+        provs = {r[0] for r in con.execute("SELECT DISTINCT provider FROM usage WHERE provider IS NOT NULL")}
+        print("[usage providers]", sorted(provs))
+        ok(provs >= {"kie", "gemini", "openai", "manual"}, "usage log rows record the image provider")
+        rows = con.execute("SELECT status, SUM(credits) FROM ledger GROUP BY status").fetchall()
+        print("[ledger]", rows, "(only offline-blocked image attempts, zeroed)")
+        ok(all(st == "failed" and cr == 0 for st, cr in rows), "ledger holds no billed or reserved paid calls")
         con.close()
     finally:
         srv.terminate()
