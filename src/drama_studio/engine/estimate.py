@@ -4,6 +4,8 @@ Clip length per beat = spoken lines x line_s (or words / 2.4 + 0.5 s for long li
 + VO words at 2.4 words/s + ~1 s per real action line + 1.5 s per text card, min 4 s. Beats longer than
 max_take split into several takes. Model per beat: [tag] on the BEAT header wins; otherwise two or more
 speakers -> dialogue model, no speech -> insert model, one speaker in the last beat -> close model.
+Models are the member's choice: any id works. Ids outside the price table need credits_per_second={model: rate};
+without it those takes show cost unknown and the budget excludes them (cost_unknown lists them).
 """
 import math
 from . import prices
@@ -16,16 +18,27 @@ DEFAULTS = {"line_s": 2.8, "action_s": 1.0, "card_s": 1.5, "min_take": 4, "max_t
             "ref_breakdown_s": 120, "upscale": False}
 
 
+GENERIC_LIMITS = {"min_s": 2, "max_s": 30}
+
+
 def _tag_model(tags):
     for t in tags:
-        try:
-            return prices.model_key(t)
-        except ValueError:
-            continue
+        if t.lower().startswith("model:"):
+            return t.split(":", 1)[1].strip()
+        k = prices.model_key(t)
+        if k:
+            return k
     return None
 
 
+def _norm(name):
+    """Known key for known models (aliases resolved), else the member's id as given."""
+    return prices.model_key(name) or str(name).strip()
+
+
 def estimate(script_text, **opts):
+    cps = {str(k).strip(): float(v) for k, v in (opts.pop("credits_per_second", None) or {}).items() if v}
+    cps.update({_norm(k): v for k, v in list(cps.items())})
     o = {**DEFAULTS, **{k: v for k, v in opts.items() if v is not None}}
     meta, beats = parse_script(script_text)
     if not beats:
@@ -46,25 +59,27 @@ def estimate(script_text, **opts):
         model = _tag_model(b["tags"])
         if not model:
             if not say and not vo_words:
-                model = prices.model_key(o["insert_model"])
+                model = _norm(o["insert_model"])
             elif bi == len(beats) - 1 and len(speakers) <= 1:
-                model = prices.model_key(o["close_model"])
+                model = _norm(o["close_model"])
             elif len(speakers) >= 2:
-                model = prices.model_key(o["dialogue_model"])
+                model = _norm(o["dialogue_model"])
             else:
-                model = prices.model_key(o["dialogue_model"] if say else o["close_model"])
-        lim = prices.KIE_VIDEO[model]
+                model = _norm(o["dialogue_model"] if say else o["close_model"])
+        lim = prices.KIE_VIDEO.get(model, GENERIC_LIMITS)
         total = forced or max(o["min_take"], secs)
         n = 1 if forced else max(1, math.ceil(total / o["max_take"]))
         story_s += total
         for k in range(n):
             dur = min(lim["max_s"], max(lim["min_s"], math.ceil(total / n)))
-            cr, note = prices.clip_credits(model, res, dur, pad_ref_video=o["pad_ref_video"])
+            cr, note = prices.clip_credits(model, res, dur, pad_ref_video=o["pad_ref_video"],
+                                           credits_per_second=cps.get(model))
             is_pilot = ("pilot" in b["tags"]) if pilot_marked else (bi == best_pilot)
             takes.append({"take": f"T{len(takes) + 1}", "beat": b["name"], "title": b["title"][:28], "model": model,
                           "resolution": res, "seconds": dur, "credits": cr, "billing": note,
                           "lines": len(say) * (k + 1) // n - len(say) * k // n, "pilot": bool(is_pilot and k == 0)})
-    clips = sum(t["credits"] for t in takes)
+    unknown = sorted({t["model"] for t in takes if t["credits"] is None})
+    clips = sum(t["credits"] or 0 for t in takes)
     reroll = math.ceil(clips * o["reroll_pct"] / 100)
     upscale = math.ceil(story_s * prices.KIE_VIDEO_UPSCALE_PER_S) if o["upscale"] else 0
     g_usd = prices.gemini_usd(story_s, o["review_passes"]) + prices.gemini_usd(o["ref_breakdown_s"], 1)
@@ -77,7 +92,11 @@ def estimate(script_text, **opts):
             "gemini_usd": round(g_usd, 3), "gemini_credits_equiv": g_cr, "kie_credits": kie_total,
             "kie_usd": round(kie_total * prices.CREDIT_USD, 2), "budget_credits": budget,
             "budget_usd": round(budget * prices.CREDIT_USD, 2), "credit_usd": prices.CREDIT_USD,
-            "options": o, "price_source": "drama_studio/engine/prices.py (verify at https://kie.ai/pricing)"}
+            "cost_unknown": unknown,
+            "warnings": ([f"cost unknown for {', '.join(unknown)}: not in the price table, so the budget EXCLUDES those "
+                          f"takes. Pass credits_per_second={{\"{unknown[0]}\": <credits per second from your provider's "
+                          f"pricing>}} and re-run estimate before Stop 1."] if unknown else []),
+            "options": {**o, "credits_per_second": cps}, "price_source": "drama_studio/engine/prices.py (verify at https://kie.ai/pricing)"}
 
 
 def render_text(e):
@@ -86,10 +105,13 @@ def render_text(e):
             f"{'take':5} {'beat':8} {'model':15} {'res':5} {'secs':>4} {'credits':>7}  note"]
     for t in e["takes"]:
         rows.append(f"{t['take']:5} {t['beat'].replace('BEAT ', 'B'):8} {t['model']:15} {t['resolution']:5} "
-                    f"{t['seconds']:>4} {t['credits']:>7}  {'PILOT ' if t['pilot'] else ''}{t['billing']}")
+                    f"{t['seconds']:>4} {t['credits'] if t['credits'] is not None else '?':>7}  "
+                    f"{'PILOT ' if t['pilot'] else ''}{t['billing']}")
     rows.append(f"Clips: {e['clip_credits']} cr | re-roll room +{e['reroll_pct']}%: {e['reroll_credits']} cr"
                 + (f" | upscale: {e['upscale_credits']} cr" if e["upscale_credits"] else " | no AI upscale"))
     rows.append(f"Kie total: {e['kie_credits']} cr (~${e['kie_usd']:.2f}) | Gemini review: ~${e['gemini_usd']:.2f} "
                 f"(~{e['gemini_credits_equiv']} cr equiv)")
+    if e.get("cost_unknown"):
+        rows.append(f"COST UNKNOWN for {', '.join(e['cost_unknown'])}: pass credits_per_second, budget excludes them")
     rows.append(f"BUDGET TO APPROVE: {e['budget_credits']} credits (~${e['budget_usd']:.2f} at ${e['credit_usd']}/credit)")
     return "\n".join(rows)

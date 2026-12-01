@@ -1,4 +1,5 @@
-"""SQLite store at $DATA_DIR/studio.db: member keys (sha256 only), usage log, per-member per-ad budgets + ledger.
+"""SQLite store at <data dir>/studio.db (hosted: $DATA_DIR, default ./data; local stdio mode: $DRAMA_STUDIO_HOME,
+default ~/.drama-studio, single member "local"): member keys (sha256 only), usage log, per-member per-ad budgets + ledger.
 
 Never stores Kie/Gemini/OpenAI keys. Ledger status: reserved (task submitted, not settled) and billed count as spent;
 failed counts 0 (Kie doesn't bill failed tasks). Gemini calls are recorded in credit-equivalents so one number
@@ -41,8 +42,20 @@ def slugify(s):
     return s[:60] or "ad"
 
 
+_HOME = [None]   # set by use_local_home() in local stdio mode
+
+
+def local_home():
+    return pathlib.Path(os.environ.get("DRAMA_STUDIO_HOME", "").strip() or "~/.drama-studio").expanduser()
+
+
+def use_local_home():
+    _HOME[0] = local_home()
+    return data_dir()
+
+
 def data_dir():
-    d = pathlib.Path(os.environ.get("DATA_DIR", "./data")).expanduser()
+    d = _HOME[0] or pathlib.Path(os.environ.get("DATA_DIR", "./data")).expanduser()
     d.mkdir(parents=True, exist_ok=True)
     return d
 

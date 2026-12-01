@@ -11,23 +11,29 @@ Three stops for the member. Everything between stops runs without asking, inside
 ## Hard rules
 - Ask the member one decision per question (button choices if your client has them).
 - Brand, product, offer and proof come only from the member's FACTS (template: `drama://templates/facts`). Claim nothing else.
-- Keys: your Kie and Gemini keys (and optionally an OpenAI key for images) travel as `X-Kie-Key` / `X-Gemini-Key` /
-  `X-OpenAI-Key` headers in your MCP client config. Never paste them in chat. The server never stores, logs or echoes
-  them.
+- Keys: your Kie and Gemini keys (and optionally an OpenAI key for images) live in your MCP client config: the env
+  block (`KIE_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY`) when drama-studio runs locally, or the `X-Kie-Key` /
+  `X-Gemini-Key` / `X-OpenAI-Key` headers on a hosted server. Never paste them in chat. The server never stores, logs
+  or echoes them.
+- Models are your choice. The recommended ones (`list_models`) are simply what works well today; pass any model id
+  your provider supports. A model that isn't in the price table needs your price (`credits_per_second`, `credits` or
+  `usd_per_image`) before a live run, so the budget check stays honest.
 - One budget per ad, approved at Stop 1 (`budget action=approve member_confirmed=true`). Paid tools
   (`render_clip`, `make_image` with a paid provider, `gemini_review`) default to `dry_run=true`, refuse without an approved budget and
   refuse to go over it. Over budget = stop and go back to the member with what and why.
 - After every paid step say what it cost and what's left (`budget action=status`).
-- Media is URL-in / URL-out: the server never sees your disk. Refs must be public URLs (the local kit's `upload`
-  command turns a local file into a temporary Kie URL with your own key). Editing runs on your machine with the
-  local kit (`local_kit` tool / `drama://kit/*` resources).
+- Media: running locally, refs can be local file paths (uploaded to Kie's file host automatically when a render needs
+  a URL) and the edit tools (`cut`, `sync_check`, `captions`, `review_pack`, `download`) work on your files directly.
+  On a hosted server media is URL-in / URL-out: refs must be public URLs (`python -m drama_kit upload <file>`) and
+  editing runs on your machine with the kit (`local_kit` tool / `drama://kit/*` resources).
 
 ## 0. Setup (free)
 1. Make a project folder on your machine: `FACTS.md` at the root, one folder per ad in `ads/<slug>/`
    (`SCRIPT.md`, `refs/`, `voices/`, `clips/`, `edit/`, `qc/`, `out/`).
 2. Fill `FACTS.md` from `drama://templates/facts` (brand, product words, offer phrases, where to buy, buyer's own
    words, true proof). Keep real product photos in a folder; always attach them to renders.
-3. Install the local kit once: call `local_kit` and save the files it returns (needs ffmpeg).
+3. Install ffmpeg (`brew install ffmpeg` on macOS, `winget install ffmpeg` on Windows). Running locally, the edit tools
+   are built in; on a hosted server call `local_kit` once and save the files it returns.
 
 ## 1. Research + concept
 Remake the skeleton of a proven ad (your own or a competitor's drama ad that is clearly scaling), never a 1:1 copy:
@@ -56,11 +62,13 @@ buyer. No target length. Never ship the first draft:
 headless body panels so the face stays sharp. `build_room_prompt` -> one empty master still per room, 3/4 view with
 two walls, no sunbeams or stray people; other angles derived from it. Render with `make_image` (dry_run first) and
 the generator you prefer:
-- `provider=kie` (nano-banana, your Kie key) returns a `task_id`; poll `task_status` for the URL.
-- `provider=gemini` (your Gemini key) or `provider=openai` (your OpenAI key, `quality=low|medium|high`) returns a
-  public URL at once (valid 48 h; download it, and use it as a reference for the next step or a render).
+- `provider=kie` (your Kie key) returns a `task_id`; poll `task_status` for the URL.
+- `provider=gemini` (your Gemini key) or `provider=openai` (your OpenAI key, `quality=low|medium|high`) returns the
+  image at once: locally a saved file (`ads/<slug>/refs/` with `project_dir`) plus a Kie file-host URL when your Kie
+  key is set; hosted, a public URL valid 48 h. Use it as a reference for the next step or a render.
 - `provider=manual` (free) returns the prompt, what to attach and short steps for ChatGPT, Midjourney or any image
-  app; then `python -m drama_kit upload <file>` (or any public image host) gives you the URL to pass on.
+  app; then pass the downloaded file's path (locally) or a public URL (hosted, `python -m drama_kit upload <file>`).
+- `model=` takes any image model id; the defaults are suggestions.
 Real product photos always attached. Every character gets an intention.
 Rules: `drama://rules/video-prompting`.
 
@@ -68,7 +76,8 @@ Rules: `drama://rules/video-prompting`.
 `build_video_prompt beat_text=<the payoff beat> characters=[...] room=...` -> edit -> `render_clip slug=<slug>
 clip_id=T6 model=seedance-2.5 duration=15 resolution=480p prompt=... image_urls=[...] dry_run=true` -> check the
 cost -> same call with `dry_run=false`. It returns a `task_id` at once; poll `task_status task_id=...` until it
-returns the video URL (polling never re-bills). Download it with the kit (`python -m drama_kit download URL clips/T6.mp4`).
+returns the video URL (polling never re-bills). Download it (`download` tool locally, or
+`python -m drama_kit download URL clips/T6.mp4`).
 Then cut each character's voice from the pilot (5-15 s, one speaker, a calm line) into `voices/NAME.wav` (recipe in
 `drama://kit/recipes`), upload it, and bind it as an audio reference in the same slot in every later take.
 Review the pilot (step 8).
@@ -80,11 +89,12 @@ Fixes that need a re-roll use `reroll=true` and must fit the budget.
 ## 7. Render the rest
 Submit all remaining takes (`render_clip dry_run=false`), then poll each `task_status`. Inside the budget, re-roll
 takes the review flags as BLOCKER and say what and why. A refusal for over budget goes back to the member.
-Model per take: Seedance for people talking to each other; Wan for object/product/hand inserts and the to-camera
-close with the speaker's voice ref (max ~4 shots per 15 s).
+Model per take is your call. What works well today: Seedance for people talking to each other; Wan for
+object/product/hand inserts and the to-camera close with the speaker's voice ref (max ~4 shots per 15 s). Any other
+Kie video model id works too (`credits_per_second` for its price, `extra_input` for fields it needs).
 
 ## 8. Review, frame by frame (every raw clip, then the cut)
-Locally: `python -m drama_kit pack <clip-or-cut> --script ads/<slug>/SCRIPT.md` -> frame sheets + `REVIEWER.md`
+`review_pack video=<clip-or-cut> script_path=ads/<slug>/SCRIPT.md` (or `python -m drama_kit pack ...`) -> frame sheets + `REVIEWER.md`
 checklist -> split the windows across reviewer subagents if your agent has them (<= 8 sheets each), one continuity
 reviewer on `shots.jpg` -> merge into `qc/REVIEW.md` -> fix every BLOCKER/MAJOR (trim, cut around, insert, re-roll).
 Do not flag or re-roll for eyelines near the lens. Check the hook's first 3 s for people fading into furniture.
@@ -92,9 +102,11 @@ Do not flag or re-roll for eyelines near the lens. Check the hook's first 3 s fo
 ## 9. Edit (local)
 1. Write `ads/<slug>/edit/edl.json` (`drama://templates/edl`): whole takes at natural pace, cut 0.2-0.4 s after the
    last word, 0.3-0.6 s holds between scenes, nothing slow after the payoff.
-2. `python -m drama_kit cut ads/<slug>/edit/edl.json` -> `edit/clean.mp4` (one ffmpeg graph, -14 LUFS, no captions).
-3. `python -m drama_kit sync ads/<slug>/edit/clean.mp4`: every clip must read 0.00 before anything else.
-4. Upload `clean.mp4` somewhere public (or `python -m drama_kit upload`), then `gemini_review mode=review
+2. `cut edl_path=ads/<slug>/edit/edl.json` (or `python -m drama_kit cut ...`) -> `edit/clean.mp4` (one ffmpeg
+   graph, -14 LUFS, no captions).
+3. `sync_check video=ads/<slug>/edit/clean.mp4` (or `python -m drama_kit sync ...`): every clip must read 0.00 before
+   anything else.
+4. Locally pass the `clean.mp4` path; hosted, upload it somewhere public first. Then `gemini_review mode=review
    video_url=... script_text=...`; fix every BLOCKER/MAJOR and re-review until none. Gemini samples ~1 fps: trust its
    story, pacing, glitch and close notes; verify sub-second sync claims with the kit's `sync` before re-cutting.
 
@@ -102,8 +114,8 @@ Do not flag or re-roll for eyelines near the lens. Check the hook's first 3 s fo
 1. Word times: `python -m drama_kit words edit/clean.mp4` (faster-whisper; time each segment separately on cuts with
    silent inserts), or any transcriber that gives word times.
 2. Cues: `caption_cues words=[...] script_text=...` (server, free) or `python -m drama_kit cues`.
-3. Burn: `python -m drama_kit burn edit/clean.mp4 cues.json out/final.mp4` (1080 by 1920, plain lanczos resize, no
-   AI upscale by default).
+3. Burn: `captions video=edit/clean.mp4 out=out/final.mp4 cues=[...]` (or `python -m drama_kit burn edit/clean.mp4
+   cues.json out/final.mp4`): 1080 by 1920, plain lanczos resize, no AI upscale by default.
 4. Final check: spot-check captions vs heard words at 5+ timestamps; one caption lane (move a caption only off the
    product or a screen being read); review pack on the final; `budget action=status`.
 

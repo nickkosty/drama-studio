@@ -53,7 +53,10 @@ def main(argv=None):
         r = review_pack.build(a.video, outdir, a.fps, a.window, rd(a.script), a.words, rd(a.facts))
     elif a.cmd == "upload":
         from . import upload
-        r = {"url": upload.upload(a.file)}
+        try:
+            r = {"url": upload.upload(a.file)}
+        except upload.UploadError as e:
+            raise SystemExit(str(e))
     else:
         from . import upload
         r = {"out": str(upload.download(a.url, a.out))}

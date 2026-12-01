@@ -1,4 +1,4 @@
-# Video prompting rules (Seedance / Wan via Kie)
+# Video prompting rules (any video model; examples use Seedance / Wan via Kie)
 
 `build_video_prompt`, `build_character_prompt` and `build_room_prompt` apply these rules; read them anyway.
 
@@ -13,6 +13,8 @@
 - Keep seating/positions consistent across takes of one scene; say who sits where in every prompt.
 
 ## Model choice
+Models are your choice; these are just what works well today (`list_models`). Any model id your provider supports
+works: pass its price (`credits_per_second`) and, for request fields a new model needs, `extra_input`.
 - Seedance (2.5): several people talking to each other.
 - Wan (3.0): objects, product and hand inserts (cut product close-ups at ~3 s before details start to clump),
   and the to-camera close with the speaker's voice ref.

@@ -52,12 +52,16 @@ def _download(url, out):
             f.write(b)
 
 
-def run_live(client, video_url, prompt):
-    """PAID (member's Gemini key). Download -> 640p proxy -> Files API -> generateContent."""
+def run_live(client, video_url, prompt, model_list=None):
+    """PAID (member's Gemini key). Download (or a local file in local mode) -> 640p proxy -> Files API ->
+    generateContent. model_list: the member's model id(s); default list otherwise."""
     work = pathlib.Path(tempfile.mkdtemp(prefix="gem-"))
     try:
         src, px = work / "src.mp4", work / "proxy.mp4"
-        _download(video_url, src)
+        if video_url.startswith(("http://", "https://")):
+            _download(video_url, src)
+        else:
+            src = pathlib.Path(video_url).expanduser()
         use = src
         if shutil.which("ffmpeg"):
             r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-vf", "scale=-2:640", "-r", "24",
@@ -66,6 +70,6 @@ def run_live(client, video_url, prompt):
             if r.returncode == 0:
                 use = px
         f = client.upload(use)
-        return client.analyze(f, prompt)
+        return client.analyze(f, prompt, model_list)
     finally:
         shutil.rmtree(work, ignore_errors=True)

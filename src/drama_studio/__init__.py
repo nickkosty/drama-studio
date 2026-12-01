@@ -1,2 +1,2 @@
-"""drama-studio: hosted MCP server that teaches the drama-ad method and gives members production tools."""
-__version__ = "0.1.0"
+"""drama-studio: MCP server (local stdio or hosted HTTP) that teaches the drama-ad method and gives production tools."""
+__version__ = "0.2.0"

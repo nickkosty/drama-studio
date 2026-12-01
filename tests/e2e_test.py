@@ -82,7 +82,7 @@ async def main():
     stale = files / ("0" * 32 + ".png")
     stale.write_bytes(PNG)
     os.utime(stale, (time.time() - 3 * 86400, time.time() - 3 * 86400))  # 3 days old: removed at startup
-    srv = subprocess.Popen([PY, "-m", "drama_studio"], env=env, cwd=ROOT)
+    srv = subprocess.Popen([PY, "-m", "drama_studio", "serve"], env=env, cwd=ROOT)
     try:
         for _ in range(100):
             try:

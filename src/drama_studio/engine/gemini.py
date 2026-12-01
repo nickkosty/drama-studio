@@ -20,7 +20,7 @@ def models():
 class Client:
     def __init__(self, key):
         if not key or not key.strip():
-            raise GeminiError("missing X-Gemini-Key header: add your own Gemini key to your MCP client config")
+            raise GeminiError("missing Gemini key: add your own Gemini key to your MCP client config")
         self.key = key.strip()
 
     def _scrub(self, s):

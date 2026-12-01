@@ -1,186 +1,192 @@
 # drama-studio
 
-A hosted MCP server that **teaches the drama-ad method** and gives members **production tools** so each member
-builds their OWN AI drama-style video ads: the method, production rules, templates, a fictional worked example, and
-tools for every step from script lint and Stop 1 budget to reference stills, renders, review and captions.
+An MCP server that **teaches the drama-ad method** and gives you **production tools** to build your own AI
+drama-style video ads: method, production rules, templates, a fictional worked example, and tools for every step
+from script lint and the Stop 1 budget to reference stills, renders, review, editing and captions. It runs on your
+machine with your own provider keys.
 
-- Remote MCP over **streamable HTTP** at `/mcp` (official `mcp` Python SDK 2.x, `MCPServer`).
-- **Member keys**: every request needs `Authorization: Bearer <member key>`. Keys are stored only as sha256 in
-  SQLite (`$DATA_DIR/studio.db`). Unknown or revoked key = HTTP 401.
-- **Bring your own provider keys**: members send their own Kie and Gemini keys per request as `X-Kie-Key` /
-  `X-Gemini-Key` headers (plus an optional `X-OpenAI-Key` for OpenAI images). The server never stores, logs or echoes
-  them and has no provider keys of its own.
-- **Choose your image generator**: `make_image provider=kie | gemini | openai | manual`. Manual returns the prompt +
-  steps for ChatGPT, Midjourney or any image app (free, no network).
-- **Budget safety**: one budget per ad, approved at Stop 1 (`budget action=approve member_confirmed=true`). Paid tools
-  default to `dry_run=true`, refuse without an approved budget, over budget, or for a clip already rendered (unless
-  `reroll=true`). Ledger per member + ad in SQLite.
-- **URL-in / URL-out**: the server never touches member files. Kie returns video URLs; tools that need media take
-  public URLs. Editing (cut, lip-sync check, captions, review pack) runs on the member's machine with the **local
-  kit** (`local_kit` tool / `drama://kit/*` resources), which their own agent installs and runs.
-- **Usage log**: every tool call is logged (member, tool, provider for image calls, time, ok/err, est credits, spent
-  credits, dry run). No secrets.
+## Install (one command)
 
-## Tools (14)
-
-| Tool | What it does | Cost |
-|---|---|---|
-| `start_here` | Workflow + rules + which tool to call next (`stage=` for one stage) | free |
-| `script_check` | Lint a script (talk runs, non-events, long lines, narration, ad-sounding hook, close, hard words) | free |
-| `estimate` | Stop 1: takes, models, seconds, credits, re-roll room, Gemini, total + `stop1_md` | free |
-| `budget` | `status` / `approve` (needs `member_confirmed=true`) / `mark_failed` / `kie_credits` | free |
-| `build_character_prompt` | Face lock -> full body -> 3-panel sheet prompts | free |
-| `build_room_prompt` | Empty room master + derived angles | free |
-| `build_video_prompt` | Take prompt from one script beat + character/room notes, model + duration + warnings | free |
-| `make_image` | Reference still: `provider=kie` (nano-banana, task_id), `gemini` / `openai` (public URL, 48 h), `manual` (prompt + steps for any image app); `dry_run` default | paid (member) / manual free |
-| `kie_image` | Alias of `make_image provider=kie` | paid (member) |
-| `render_clip` | Video take via Kie Seedance / Wan (member key), `dry_run` default, returns `task_id` | paid (member) |
-| `task_status` | Poll a Kie task, settle the ledger, return the result URL | free |
-| `gemini_review` | Gemini watches a video URL: `breakdown` (shot map) or `review` (fix list) | paid (member) |
-| `caption_cues` | Script text + word timings -> 2-4 word caption cues | free |
-| `local_kit` | The member-side `drama_kit` package + exact ffmpeg recipes | free |
-
-**Prompts:** `start_here`, `write_script`, `stop1_approval`, `video_prompt_rules`.
-**Resources:** `drama://method`, `drama://playbook`, `drama://rules/{concept-and-script,video-prompting,production}`,
-`drama://templates/{script,facts,edl}`, `drama://examples/{script,facts}`, `drama://kit/recipes`,
-`drama://kit/files`, `drama://kit/file/{name}`.
-
-## How a member connects
-
-You get a member key from the admin. Your Kie key (https://kie.ai) and Gemini key (https://aistudio.google.com) are
-your own; they go in your client config, never in chat. `X-OpenAI-Key` (https://platform.openai.com) is optional and
-only used by `make_image provider=openai`. Free tools and `make_image provider=manual` work without any of them.
-
-**Claude Code**
 ```bash
-claude mcp add --transport http drama-studio https://<host>/mcp \
-  --header 'Authorization: Bearer <MEMBER_KEY>' \
-  --header 'X-Kie-Key: <YOUR_KIE_KEY>' \
-  --header 'X-Gemini-Key: <YOUR_GEMINI_KEY>' \
-  --header 'X-OpenAI-Key: <YOUR_OPENAI_KEY>'      # optional
+uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 
-**Cursor** (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
+That's the command your MCP client runs (stdio). You need [uv](https://docs.astral.sh/uv/getting-started/installation/)
+(`curl -LsSf https://astral.sh/uv/install.sh | sh` on macOS/Linux, `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
+on Windows) and, for the editing tools, **ffmpeg** on your PATH:
+
+- macOS: `brew install ffmpeg`
+- Windows: `winget install ffmpeg` (or `choco install ffmpeg`), then open a new terminal
+- Linux: `sudo apt install ffmpeg` (or your package manager)
+
+Your keys go in the client config's env block, never in chat:
+
+| Env var | Used for | Get one |
+|---|---|---|
+| `KIE_API_KEY` | video renders, Kie images, uploading local refs to Kie's file host | https://kie.ai |
+| `GEMINI_API_KEY` | video review, Gemini images | https://aistudio.google.com |
+| `OPENAI_API_KEY` | OpenAI images (optional) | https://platform.openai.com |
+
+Free tools work with no keys at all. Budgets, the ledger and generated images live in `~/.drama-studio`
+(override with `DRAMA_STUDIO_HOME`).
+
+### Claude Code
+```bash
+claude mcp add drama-studio -e KIE_API_KEY=your-kie-key -e GEMINI_API_KEY=your-gemini-key \
+  -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
+```
+Add `-e OPENAI_API_KEY=your-openai-key` for OpenAI images. Add `--scope user` to have it in every project.
+
+### Claude Desktop
+`claude_desktop_config.json` (Settings -> Developer -> Edit Config):
 ```json
 {
   "mcpServers": {
     "drama-studio": {
-      "url": "https://<host>/mcp",
-      "headers": {
-        "Authorization": "Bearer <MEMBER_KEY>",
-        "X-Kie-Key": "<YOUR_KIE_KEY>",
-        "X-Gemini-Key": "<YOUR_GEMINI_KEY>",
-        "X-OpenAI-Key": "<YOUR_OPENAI_KEY (optional)>"
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
+      "env": {
+        "KIE_API_KEY": "your-kie-key",
+        "GEMINI_API_KEY": "your-gemini-key",
+        "OPENAI_API_KEY": "your-openai-key (optional)"
+      }
+    }
+  }
+}
+```
+If Claude Desktop can't find `uvx`, put its full path in `command` (`which uvx` on macOS, `where uvx` on Windows).
+
+### Cursor
+`~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
+```json
+{
+  "mcpServers": {
+    "drama-studio": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
+      "env": {
+        "KIE_API_KEY": "your-kie-key",
+        "GEMINI_API_KEY": "your-gemini-key",
+        "OPENAI_API_KEY": "your-openai-key (optional)"
       }
     }
   }
 }
 ```
 
-**Claude Desktop** (`claude_desktop_config.json`; uses the `mcp-remote` bridge because custom headers are needed)
-```json
-{
-  "mcpServers": {
-    "drama-studio": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "https://<host>/mcp",
-               "--header", "Authorization:${DS_AUTH}",
-               "--header", "X-Kie-Key:${KIE_KEY}",
-               "--header", "X-Gemini-Key:${GEMINI_KEY}",
-               "--header", "X-OpenAI-Key:${OPENAI_KEY}"],
-      "env": {"DS_AUTH": "Bearer <MEMBER_KEY>", "KIE_KEY": "<YOUR_KIE_KEY>", "GEMINI_KEY": "<YOUR_GEMINI_KEY>",
-              "OPENAI_KEY": "<YOUR_OPENAI_KEY (optional)>"}
-    }
-  }
-}
-```
-
-**Hermes** (`~/.hermes/config.yaml`)
+### Hermes
+`~/.hermes/config.yaml`:
 ```yaml
 mcp_servers:
   drama-studio:
-    url: "https://<host>/mcp"
-    headers:
-      Authorization: "Bearer <MEMBER_KEY>"
-      X-Kie-Key: "<YOUR_KIE_KEY>"
-      X-Gemini-Key: "<YOUR_GEMINI_KEY>"
-      X-OpenAI-Key: "<YOUR_OPENAI_KEY>"   # optional, for make_image provider=openai
+    command: "uvx"
+    args: ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
+    env:
+      KIE_API_KEY: "your-kie-key"
+      GEMINI_API_KEY: "your-gemini-key"
+      OPENAI_API_KEY: "your-openai-key"   # optional, for make_image provider=openai
 ```
 
 Then ask your agent: "Call drama-studio start_here and walk me through making my first ad."
 
-### Reference stills: pick your generator
-`make_image` takes `provider`:
-- `kie`: Kie nano-banana (text to image) / nano-banana-edit (with `image_urls`), your Kie key. Returns a `task_id`;
-  poll `task_status`.
-- `gemini`: Google's image model (`prices.GEMINI_IMAGE_MODEL`, env `GEMINI_IMAGE_MODEL` overrides), your Gemini key.
-- `openai`: OpenAI's image model (`prices.OPENAI_IMAGE_MODEL`, env `OPENAI_IMAGE_MODEL` overrides), your OpenAI key;
-  `quality=low|medium|high` (default medium), 1024x1536 for 9:16. References go through `/v1/images/edits`.
-- `manual`: free, no network, no budget. Returns the prompt, the reference images to attach and short steps for
-  ChatGPT, Midjourney or any image app; turn the download into a URL with `python -m drama_kit upload <file>` (or any
-  public image host) and pass it on.
+To pick up a newer version, run `uvx --refresh --from git+https://github.com/nickkosty/drama-studio drama-studio --version`
+once, then restart your client.
 
-Gemini/OpenAI images are saved under `$DATA_DIR/files/<random-uuid>.png` and served at
-`${PUBLIC_BASE_URL}/files/<uuid>.png` (no auth, unguessable names, deleted after 48 h), so the URL works as a
-reference for Kie renders. Paid providers count against the ad budget (USD converted to credit equivalents) and
-default to `dry_run=true`.
+## What you get
 
-### The local kit (member side)
-Call `local_kit`, write the returned files under `<project>/drama_kit/`, install ffmpeg (optional: `pip install
-pillow faster-whisper`), then `python -m drama_kit --help`. Commands: `upload` (local file -> temporary Kie URL with
-your `KIE_API_KEY` env), `download`, `cut` (sync-safe, one ffmpeg graph, -14 LUFS), `sync` (every clip must read
-0.00), `words`, `cues`, `burn` (1080 by 1920 captions), `pack` (frame-by-frame review sheets + reviewer checklist).
+| Tool | What it does | Cost |
+|---|---|---|
+| `start_here` | Workflow + rules + which tool to call next (`stage=` for one stage) | free |
+| `list_models` | Recommended models + prices, and how to use any other model id | free |
+| `script_check` | Lint a script (talk runs, non-events, long lines, narration, ad-sounding hook, close, hard words) | free |
+| `estimate` | Stop 1: takes, models, seconds, credits, re-roll room, review, total + `stop1_md` | free |
+| `budget` | `status` / `approve` (needs `member_confirmed=true`) / `mark_failed` / `kie_credits` | free |
+| `build_character_prompt` | Face lock -> full body -> 3-panel sheet prompts | free |
+| `build_room_prompt` | Empty room master + derived angles | free |
+| `build_video_prompt` | Take prompt from one script beat + character/room notes, model + duration + warnings | free |
+| `make_image` | Reference still: `provider=kie` / `gemini` / `openai` / `manual` (prompt + steps for any image app) | paid (your key) / manual free |
+| `kie_image` | Alias of `make_image provider=kie` | paid (your key) |
+| `render_clip` | One video take on Kie, any model id, returns `task_id` | paid (your key) |
+| `task_status` | Poll a Kie task, settle the ledger, return the result URL | free |
+| `gemini_review` | Gemini watches your video (local path or URL): `breakdown` (shot map) or `review` (fix list) | paid (your key) |
+| `caption_cues` | Script text + word timings -> 2-4 word caption cues | free |
+| `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS) | free |
+| `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |
+| `captions` | Burn caption cues at 1080 by 1920 | free |
+| `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
+| `download` | Save a result URL to a local file before it expires | free |
+| `local_kit` | The same edit kit as a standalone Python package for your shell | free |
 
-## Admin
+**Prompts:** `start_here`, `write_script`, `stop1_approval`, `video_prompt_rules`.
+**Resources:** `drama://method`, `drama://playbook`, `drama://rules/{concept-and-script,video-prompting,production}`,
+`drama://templates/{script,facts,edl}`, `drama://examples/{script,facts}`, `drama://kit/recipes`,
+`drama://kit/files`, `drama://kit/file/{name}`.
 
-Run where the database lives (locally, or on Railway via `railway ssh` / `railway run`):
-```bash
-python -m drama_studio.admin add <name>      # prints the new key ONCE; only its sha256 is stored
-python -m drama_studio.admin list
-python -m drama_studio.admin revoke <name>   # their next request gets 401
-python -m drama_studio.admin usage [name]    # calls, errors, est/spent credits, recent calls
-```
-Locally with uv: `uv run python -m drama_studio.admin add alice`.
+### Budget safety
+One budget per ad, approved at Stop 1 (`budget action=approve member_confirmed=true`, only after you said yes to
+the lines and the number). Paid tools default to `dry_run=true` and refuse without the key, without an approved
+budget, over budget, or for a clip already rendered (unless `reroll=true`). Failed provider calls cost 0 in the ledger.
 
-## Run locally
+### Models are your choice
+Every model parameter takes any model id your provider supports. The built-in price table covers the models that
+work well today (`list_models`): `seedance-2.5` for people talking to each other, `wan-3.0` for inserts and the
+to-camera close, `seedance-2-fast` for drafts, `nano-banana` / `nano-banana-edit` on Kie, the default Gemini and
+OpenAI image models, and the Gemini review models. For anything else:
+
+- `render_clip model=<any Kie video id> credits_per_second=<your price>`. Ids outside the table go to Kie as-is with
+  a generic input (`prompt`, `duration`, `resolution`, `aspect_ratio`, `image_urls`, ...); add or override fields
+  with `extra_input={...}` from the model's page on kie.ai.
+- `estimate dialogue_model=<id> credits_per_second={"<id>": <price>}` (or tag a beat `[model:<id>]`).
+- `make_image provider=kie model=<id> credits=<price>`, or `provider=gemini|openai model=<id> usd_per_image=<price>`.
+- `gemini_review model=<id> credits=<credit equivalent>`.
+
+Without a price an unknown model still dry-runs (with a "cost unknown" warning); live runs refuse until you pass one.
+
+### Local files
+Refs (`image_urls`, `audio_urls`, `video_urls`, `first_frame_url`) can be local file paths. At a live Kie call they
+are uploaded to Kie's file host with your key (free, kept ~24 h). Gemini/OpenAI images are saved to
+`<project_dir>/ads/<slug>/refs/<ref_id>.png` (pass `project_dir`) or `~/.drama-studio/files/<slug>/`, and also
+uploaded to Kie's file host when `KIE_API_KEY` is set, so the result works straight away as a render reference.
+
+## Run from a checkout
 ```bash
 uv sync
-uv run python -m drama_studio            # PORT=8000, DATA_DIR=./data by default
-uv run python tests/e2e_test.py          # full local test, zero paid calls
+uv run drama-studio --help
+uv run python tests/stdio_test.py        # local stdio mode, zero paid calls
+uv run python tests/e2e_test.py          # hosted mode, zero paid calls
 ```
-`DRAMA_STUDIO_OFFLINE=1` makes the Kie/Gemini/OpenAI clients refuse every network call (the test uses it).
+`DRAMA_STUDIO_OFFLINE=1` makes every Kie/Gemini/OpenAI call and upload refuse (the tests use it).
 
-## Deploy to Railway
-1. Push this folder to a private GitHub repo (or use `railway up` from the folder).
-2. Railway -> New Project -> Deploy from GitHub repo (or `railway init && railway up`). It builds the `Dockerfile`
-   (python slim + ffmpeg); `railway.json` sets the start command and the `/health` healthcheck.
-3. Add a **Volume** to the service mounted at `/data`.
-4. Variables: `DATA_DIR=/data`. Recommended: `PUBLIC_BASE_URL=https://<your-domain>`: the public address used in
-   the pad clip URL (`/assets/pad-2s.mp4`) and in hosted image URLs (`/files/<uuid>.png`) that Kie fetches; without
-   it the server guesses from the request's Host / X-Forwarded-* headers. Optional: `ALLOWED_HOSTS=<your-domain>`,
-   `MAX_BUDGET_CREDITS`, `MAX_VIDEO_MB`, `GEMINI_MODEL`, `GEMINI_IMAGE_MODEL`, `OPENAI_IMAGE_MODEL` (see
-   `.env.example`). Railway sets `PORT`. Members bring their own Kie/Gemini/OpenAI keys, so the service needs none.
-5. Settings -> Networking -> Generate Domain. Check `https://<domain>/health`.
-6. Create members: `railway ssh` then `python -m drama_studio.admin add <name>`; send each key privately.
-7. Keep one replica (SQLite on a volume). Back up `/data/studio.db` occasionally.
+## Optional: host it
+`drama-studio serve` runs the same tools as a hosted server over streamable HTTP at `/mcp` for a group:
+per-member bearer keys (stored as sha256 in `$DATA_DIR/studio.db`), provider keys per request in `X-Kie-Key` /
+`X-Gemini-Key` / `X-OpenAI-Key` headers, media URL-in/URL-out (editing stays on members' machines via `local_kit`),
+Gemini/OpenAI images served from `/files/<uuid>.png` for 48 h, and a usage log.
+
+- Run: `PORT=8000 DATA_DIR=./data uv run drama-studio serve` (settings in `.env.example`).
+- Members: `uv run drama-studio-admin add <name>` prints the key once; also `list`, `revoke <name>`, `usage [name]`.
+- Deploy: the `Dockerfile` (python slim + ffmpeg) and `railway.json` work on Railway or any container host; mount a
+  volume at `/data`, set `PUBLIC_BASE_URL=https://<your-domain>`, keep one replica.
+- Members connect over HTTP with headers, e.g. Claude Code:
+  `claude mcp add --transport http drama-studio https://<host>/mcp --header "Authorization: Bearer MEMBER_KEY" --header "X-Kie-Key: KIE_KEY" --header "X-Gemini-Key: GEMINI_KEY"`
+  (Cursor / Hermes: `url` + `headers`).
 
 ## Prices
-`src/drama_studio/engine/prices.py` holds the Kie video/image, Gemini (review + image) and OpenAI image rates used by
-`estimate`, `make_image` and the ledger (lines marked `verify`). Verify at https://kie.ai/pricing,
-https://ai.google.dev/gemini-api/docs/pricing and https://developers.openai.com/api/docs/pricing and update when they
-change.
+`src/drama_studio/engine/prices.py` holds the rates for the recommended models (lines marked `verify`). Verify at
+https://kie.ai/pricing, https://ai.google.dev/gemini-api/docs/pricing and https://developers.openai.com/api/docs/pricing.
 
 ## Layout
 ```
 src/drama_studio/
-  server.py        MCP tools, prompts, resources, auth middleware, /health, /assets/pad-2s.mp4, /files/<uuid>.png
-  db.py            SQLite: members (sha256 keys), usage, budgets, ledger
-  admin.py         admin CLI
+  __main__.py      entry point: `drama-studio` (stdio) / `drama-studio serve` (HTTP)
+  server.py        MCP tools, prompts, resources; local mode (env keys, local files, edit tools) + hosted auth/routes
+  db.py            SQLite: budgets, ledger, usage (+ member keys in hosted mode)
+  admin.py         hosted member admin CLI
   builders.py      character / room / video prompt builders
-  engine/          script lint, estimate, prices, caption cues, Kie + Gemini clients, images.py (Gemini/OpenAI
-                   stills + 48 h file host); member keys only
+  engine/          script lint, estimate, prices, caption cues, Kie + Gemini clients, images (Gemini/OpenAI stills)
   content/         method, playbook, rules, templates, fictional example
-  kit/             drama_kit (member-side edit kit) + ffmpeg recipes
-  assets/pad-2s.mp4  neutral 2 s gray clip for the cheaper with-video billing rate
-tests/e2e_test.py  end-to-end test over streamable HTTP
+  kit/             drama_kit edit kit (cut, sync, captions, review pack, upload/download) + ffmpeg recipes
+  assets/pad-2s.mp4  neutral 2 s clip for the cheaper with-video billing rate
+tests/stdio_test.py  local mode over the mcp stdio client
+tests/e2e_test.py    hosted mode over streamable HTTP
 ```

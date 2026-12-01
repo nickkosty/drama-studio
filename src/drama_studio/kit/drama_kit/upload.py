@@ -5,18 +5,25 @@ import json, mimetypes, os, pathlib, time, urllib.error, urllib.request, uuid
 UPLOAD = "https://kieai.redpandaai.co/api/file-stream-upload"
 
 
+class UploadError(RuntimeError):
+    pass
+
+
 def _key():
     k = os.environ.get("KIE_API_KEY", "").strip()
     if not k:
-        raise SystemExit("set KIE_API_KEY in your shell first (your own Kie key; never paste it in chat)")
+        raise UploadError("set KIE_API_KEY first (your own Kie key; never paste it in chat)")
     return k
 
 
-def upload(path):
-    path = pathlib.Path(path)
+def upload(path, key=None):
+    """Local file -> temporary public URL on Kie's file host. key defaults to env KIE_API_KEY."""
+    path = pathlib.Path(path).expanduser()
     if not path.is_file():
-        raise SystemExit(f"not found: {path}")
-    key = _key()
+        raise UploadError(f"not found: {path}")
+    key = (key or "").strip() or _key()
+    if os.environ.get("DRAMA_STUDIO_OFFLINE") == "1":
+        raise UploadError("offline mode (DRAMA_STUDIO_OFFLINE=1): no upload")
     boundary = uuid.uuid4().hex
     mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     parts = []
@@ -42,7 +49,7 @@ def upload(path):
         except urllib.error.URLError as e:
             last = f"network error: {e.reason}"
         time.sleep(3 * (attempt + 1))
-    raise SystemExit(f"upload failed: {last.replace(key, '***')}")
+    raise UploadError(f"upload failed: {last.replace(key, '***')}")
 
 
 def download(url, out):

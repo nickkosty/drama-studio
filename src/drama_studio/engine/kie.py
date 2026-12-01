@@ -25,7 +25,7 @@ def _req(key, method, url, body=None, timeout=60):
     if os.environ.get("DRAMA_STUDIO_OFFLINE") == "1":
         raise KieError("offline mode (DRAMA_STUDIO_OFFLINE=1): no Kie network calls")
     if not key or not key.strip():
-        raise KieError("missing X-Kie-Key header: add your own Kie key to your MCP client config")
+        raise KieError("missing Kie key: add your own Kie key to your MCP client config")
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, method=method, data=data,
                                  headers={"Authorization": f"Bearer {key.strip()}", "Content-Type": "application/json"})
@@ -65,3 +65,15 @@ def parse_state(d):
         except ValueError:
             urls = []
     return st, urls, (d.get("failMsg") or d.get("failCode")) if st == "fail" else None
+
+
+def upload_file(key, path):
+    """Local file -> temporary public URL on Kie's file host (free, ~24 h), same code as the kit's `upload`.
+    Used in local stdio mode so local paths work as render refs."""
+    from ..kit.drama_kit import upload as kit_upload
+    if not key or not key.strip():
+        raise KieError("KIE_API_KEY is not set: needed to upload local files to Kie's file host")
+    try:
+        return kit_upload.upload(path, key)
+    except kit_upload.UploadError as e:
+        raise KieError(_scrub(str(e), key)) from None

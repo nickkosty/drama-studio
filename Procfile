@@ -1,1 +1,1 @@
-web: python -m drama_studio
+web: python -m drama_studio serve

@@ -1,6 +1,8 @@
 # Local kit: install + exact ffmpeg recipes
 
-Everything here runs on YOUR machine with YOUR files. The server never sees your disk.
+Everything here runs on YOUR machine with YOUR files. Running drama-studio locally (the default install), the MCP
+tools `cut`, `sync_check`, `captions`, `review_pack` and `download` run this same code for you; the kit below is for
+a hosted server or for the shell.
 
 ## Install the kit (once)
 1. Install ffmpeg (macOS: `brew install ffmpeg`; Windows: `winget install ffmpeg`; Linux: your package manager).

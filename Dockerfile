@@ -14,4 +14,4 @@ RUN uv sync --frozen --no-dev
 ENV PATH="/app/.venv/bin:$PATH"
 
 EXPOSE 8000
-CMD ["python", "-m", "drama_studio"]
+CMD ["python", "-m", "drama_studio", "serve"]

@@ -4,7 +4,7 @@ Hook type: <how it opens>
 Reference: <the proven ad this remakes, as a principle, not a copy>
 
 <!-- Format the engine reads:
-  BEAT n: place, time [optional tags]   tags: [seedance] [wan] [pilot] [12s] [720p]
+  BEAT n: place, time [optional tags]   tags: [seedance] [wan] [model:<any id>] [pilot] [12s] [720p]
   NAME: spoken line                     short, plain lines
   Plain sentences are action            keep something happening
   On screen: TEXT                       text card

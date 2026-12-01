@@ -1,9 +1,15 @@
-"""drama-studio: hosted MCP server (streamable HTTP at /mcp) that teaches the drama-ad method and gives members
-production tools. Members bring their own provider keys per request (headers X-Kie-Key / X-Gemini-Key /
-X-OpenAI-Key);
-those keys are never stored, logged or echoed. Every request needs `Authorization: Bearer <member key>`.
+"""drama-studio: MCP server that teaches the drama-ad method and gives production tools.
+
+Two modes, same tools:
+  local (default, `drama-studio`): stdio, one local user, no member keys. Provider keys come from env vars
+    KIE_API_KEY / GEMINI_API_KEY / OPENAI_API_KEY (the MCP client's env block). Ledger in ~/.drama-studio/studio.db
+    ($DRAMA_STUDIO_HOME). Local file paths work as refs; the edit kit runs as MCP tools (cut, sync_check, captions,
+    review_pack, download).
+  hosted (`drama-studio serve`): streamable HTTP at /mcp, `Authorization: Bearer <member key>` on every request,
+    provider keys per request in headers X-Kie-Key / X-Gemini-Key / X-OpenAI-Key, media URL-in/URL-out.
+Provider keys are never stored, logged or echoed.
 """
-import json, os, pathlib, re
+import json, os, pathlib, re, tempfile, time
 from typing import Any
 
 import anyio
@@ -18,12 +24,21 @@ from .engine.scriptfmt import parse_script
 
 PKG = pathlib.Path(__file__).resolve().parent
 CONTENT, KIT, ASSETS = PKG / "content", PKG / "kit", PKG / "assets"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 RES = ("480p", "720p", "1080p")
 
 
 def _read(p):
     return pathlib.Path(p).read_text(encoding="utf-8")
+
+
+_MODE = {"local": False}
+LOCAL_MEMBER = "local"
+ENV_KEY = {"kie": "KIE_API_KEY", "gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}
+
+
+def is_local():
+    return _MODE["local"]
 
 
 INSTRUCTIONS = """drama-studio teaches the drama-ad method and gives production tools so the member builds their OWN ad.
@@ -32,7 +47,19 @@ estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|gemini|openai (X-Kie-Key /
 X-Gemini-Key / X-OpenAI-Key), render_clip (X-Kie-Key), gemini_review (X-Gemini-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
-or over it. Media is URL-in/URL-out; editing runs on the member's machine with the local kit."""
+or over it. Models are the member's choice (list_models shows recommended ones; any model id works, unknown ids need
+the member's price before a live run). Media is URL-in/URL-out; editing runs on the member's machine with the local kit."""
+
+LOCAL_INSTRUCTIONS = """drama-studio (local) teaches the drama-ad method and gives production tools so the member builds their
+OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). Free tools:
+start_here, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
+caption_cues, task_status, make_image provider=manual, and the edit tools cut, sync_check, captions, review_pack,
+download (local paths, need ffmpeg). Paid tools use the member's own keys from env vars KIE_API_KEY / GEMINI_API_KEY /
+OPENAI_API_KEY: make_image provider=kie|gemini|openai, render_clip, gemini_review. They default to dry_run=true and
+refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said
+yes) or over it. Models are the member's choice: list_models shows recommended ones; any model id works, unknown ids
+need the member's price before a live run. Local file paths work as references (uploaded to Kie's file host when a
+URL is needed)."""
 
 mcp = MCPServer("drama-studio", title="Drama Studio", version=VERSION, instructions=INSTRUCTIONS,
                 description="Learn and produce AI drama-style video ads with your own keys.")
@@ -79,8 +106,11 @@ def _base_url(h):
 
 async def _call(ctx, tool, fn):
     """Resolve the member, run fn(member, headers) in a worker thread, never raise, log usage (no secrets)."""
-    h = _headers(ctx)
-    member = await anyio.to_thread.run_sync(db.member_for_key, _bearer(h))
+    if is_local():
+        h, member = _local_headers(), LOCAL_MEMBER
+    else:
+        h = _headers(ctx)
+        member = await anyio.to_thread.run_sync(db.member_for_key, _bearer(h))
     if not member:
         return {"error": "unauthorized: send Authorization: Bearer <your member key>"}
     try:
@@ -97,12 +127,67 @@ async def _call(ctx, tool, fn):
     return out
 
 
+def _local_headers():
+    """Local mode: provider keys from the env (the MCP client's env block), shaped like the hosted headers."""
+    return {"x-kie-key": os.environ.get("KIE_API_KEY", "").strip(),
+            "x-gemini-key": os.environ.get("GEMINI_API_KEY", "").strip(),
+            "x-openai-key": os.environ.get("OPENAI_API_KEY", "").strip()}
+
+
+def _missing(prov):
+    """Refusal reason when a provider key is absent, worded for the current mode."""
+    if is_local():
+        return (f"missing {ENV_KEY[prov]}: add your own {prov} key to the env block of your MCP client config "
+                f"(then restart the client)")
+    return f"missing {KEY_HEADER[prov]} header: add your own {prov} key to your MCP client config"
+
+
 def _urls(name, xs):
+    """Media refs. Hosted: public http(s) URLs only. Local: URLs or paths of existing files on this machine."""
     xs = [str(x).strip() for x in (xs or []) if str(x).strip()]
+    if is_local():
+        out = []
+        for x in xs:
+            if re.match(r"^https?://", x):
+                out.append(x)
+                continue
+            p = pathlib.Path(x).expanduser()
+            if not p.is_file():
+                raise ValueError(f"{name}: not a URL and no such file: {x}")
+            out.append(str(p.resolve()))
+        return out
     bad = [x for x in xs if not re.match(r"^https?://", x)]
     if bad:
         raise ValueError(f"{name} must be public http(s) URLs (local files: `python -m drama_kit upload <file>`): {bad[:2]}")
     return xs
+
+
+def _is_path(x):
+    return bool(x) and not re.match(r"^https?://", str(x))
+
+
+def _public(key, xs):
+    """Live calls that need URLs (Kie): upload local paths to Kie's file host (free, ~24 h). URLs pass through."""
+    return [kie.upload_file(key, x) if _is_path(x) else x for x in xs]
+
+
+def _pad_url(key):
+    """Local mode: the 2 s pad clip as a Kie file-host URL, cached ~12 h."""
+    cache = db.data_dir() / "pad_url.json"
+    try:
+        c = json.loads(cache.read_text())
+        if time.time() - c["at"] < 12 * 3600:
+            return c["url"]
+    except (OSError, ValueError, KeyError):
+        pass
+    url = kie.upload_file(key, ASSETS / "pad-2s.mp4")
+    cache.write_text(json.dumps({"url": url, "at": time.time()}))
+    return url
+
+
+def _unknown(param):
+    return (f"cost unknown: this model is not in the price table. Pass {param} (from your provider's pricing page) "
+            f"so the budget check works; dry_run works without it, live runs refuse until you pass it")
 
 
 def _dry(v):
@@ -142,23 +227,68 @@ STAGES = [
 ]
 
 
+LOCAL_EDIT_TOOLS = ["cut", "sync_check", "captions", "review_pack", "download"]
+
+
+def _stages():
+    """Hosted: the kit runs on the member's machine (local_kit). Local: the edit kit runs as MCP tools."""
+    if not is_local():
+        return STAGES
+    out = []
+    for st in STAGES:
+        st = dict(st)
+        if "local_kit" in st["tools"]:
+            st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
+                "setup": ["list_models"], "edit": ["cut", "sync_check"], "captions": ["captions"]}.get(st["stage"], [])
+        if st["stage"] == "setup":
+            st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts, "
+                        "check ffmpeg is installed (ffmpeg -version).")
+        elif st["stage"] == "review":
+            st["tools"] = ["review_pack", "gemini_review"]
+            st["do"] = ("review_pack (frame sheets) + gemini_review mode=review on the cut (local path is fine); fix "
+                        "every BLOCKER/MAJOR.")
+        elif st["stage"] == "edit":
+            st["do"] = "Write edl.json; cut -> clean.mp4; sync_check (every clip 0.00)."
+        elif st["stage"] == "captions":
+            st["do"] = "Word times (kit words) -> caption_cues -> save cues.json -> captions (burn at 1080 by 1920)."
+        out.append(st)
+    return out
+
+
+@mcp.tool(description="Models you can use and their prices: the recommended ones (what works well today) for video "
+          "renders, reference images per provider and Gemini review. Models are your choice: pass any model id your "
+          "provider supports; unknown ids need your price before a live run (credits_per_second / credits / "
+          "usd_per_image). Free.")
+async def list_models(ctx: Context) -> dict[str, Any]:
+    return await _call(ctx, "list_models", lambda m, h: prices.catalog())
+
+
 @mcp.tool(description="START HERE. Returns the drama-ad workflow (research -> concept -> script -> Stop 1 budget -> refs "
           "-> pilot -> Stop 2 -> render -> edit -> review -> captions -> final), the rules that matter, and which tool to "
           "call next. Pass `stage` (e.g. 'script', 'stop1', 'pilot') to get that stage plus the next one. Free.")
 async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
     def fn(member, h):
-        names = [s["stage"] for s in STAGES]
-        out = {"member": member, "workflow": " -> ".join(names),
+        stages = _stages()
+        names = [s["stage"] for s in stages]
+        out = {"member": member, "mode": "local" if is_local() else "hosted", "workflow": " -> ".join(names),
                "keys": {"kie": bool((h.get("x-kie-key") or "").strip()), "gemini": bool((h.get("x-gemini-key") or "").strip()),
                         "openai": bool((h.get("x-openai-key") or "").strip())},
                "hard_rules": [
                    "You build your OWN ad from your own FACTS; claim nothing that is not in FACTS.",
                    "One budget per ad approved at Stop 1; paid tools default to dry_run=true and refuse without/over it.",
-                   "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, X-Gemini-Key, "
-                   "optional X-OpenAI-Key).",
-                   "Reference stills: make_image with provider kie, gemini, openai or manual (ChatGPT, Midjourney or "
-                   "any image app, then a public URL).",
-                   "Media is URL-in/URL-out; editing runs locally with the kit (local_kit)."],
+                   ("Never paste API keys in chat: they go in the env block of your MCP client config (KIE_API_KEY, "
+                    "GEMINI_API_KEY, optional OPENAI_API_KEY)." if is_local() else
+                    "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, X-Gemini-Key, "
+                    "optional X-OpenAI-Key)."),
+                   "Models are your choice: list_models shows the recommended ones (what works well today), or pass "
+                   "any model id your provider supports (unknown ids need your price before a live run).",
+                   ("Reference stills: make_image with provider kie, gemini, openai or manual (ChatGPT, Midjourney or "
+                    "any image app, then pass the local file path)." if is_local() else
+                    "Reference stills: make_image with provider kie, gemini, openai or manual (ChatGPT, Midjourney or "
+                    "any image app, then a public URL)."),
+                   ("Local file paths work as references (auto-uploaded to Kie's file host when a URL is needed); "
+                    "edit with the cut, sync_check, captions and review_pack tools (need ffmpeg)." if is_local() else
+                    "Media is URL-in/URL-out; editing runs locally with the kit (local_kit).")],
                "resources": ["drama://method", "drama://playbook", "drama://rules/concept-and-script",
                              "drama://rules/video-prompting", "drama://rules/production", "drama://templates/script",
                              "drama://templates/facts", "drama://templates/edl", "drama://examples/script",
@@ -168,15 +298,22 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
             if st not in names:
                 raise ValueError(f"unknown stage '{stage}' (stages: {', '.join(names)})")
             i = names.index(st)
-            out["current"] = STAGES[i]
-            out["next"] = STAGES[i + 1] if i + 1 < len(STAGES) else {"stage": "done", "do": "Log what changed and check "
+            out["current"] = stages[i]
+            out["next"] = stages[i + 1] if i + 1 < len(stages) else {"stage": "done", "do": "Log what changed and check "
                                                                      "results at 7 and 14 days."}
         else:
-            out["stages"] = STAGES
+            out["stages"] = stages
             out["method"] = _read(CONTENT / "method.md")
-            out["next"] = STAGES[0]
+            out["next"] = stages[0]
+            out["models"] = {"recommended": prices.catalog()["video_defaults"],
+                             "note": "recommended = what works well today; or pass any model id your provider "
+                                     "supports (list_models for prices and overrides)"}
         missing = [k for k, v in out["keys"].items() if not v]
-        if missing:
+        if missing and is_local():
+            out["note"] = (f"no {' / '.join(ENV_KEY[k] for k in missing)} set: free tools, the edit tools and "
+                           f"make_image provider=manual work; a paid tool needs its provider's key in the env block "
+                           f"of your MCP client config")
+        elif missing:
             hdr = {"kie": "X-Kie-Key", "gemini": "X-Gemini-Key", "openai": "X-OpenAI-Key"}
             out["note"] = (f"no {' / '.join(missing)} key header: free tools (and make_image provider=manual) work; a "
                            f"paid tool needs its provider's header ({', '.join(hdr[k] for k in missing)}) in your MCP "
@@ -203,17 +340,21 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "") -> 
 
 @mcp.tool(description="STOP 1 estimate from a script, no network: takes per beat, model + seconds + credits per take, "
           "re-roll room, Gemini review, total credits + USD, and `stop1_md` (every spoken line + the table) to show the "
-          "member. Ask the member to approve ONE budget, then call budget action=approve member_confirmed=true.")
+          "member. Ask the member to approve ONE budget, then call budget action=approve member_confirmed=true. "
+          "Models are your choice (defaults are suggestions; any id works). For ids not in the price table pass "
+          "credits_per_second={model_id: credits per second} or those takes show cost unknown.")
 async def estimate(ctx: Context, script_text: str, slug: str = "", resolution: str = "480p",
                    dialogue_model: str = "seedance-2.5", insert_model: str = "wan-3.0", close_model: str = "wan-3.0",
                    reroll_pct: float = 25, review_passes: int = 3, pad_ref_video: bool = True, upscale: bool = False,
-                   max_take: int = 15, line_s: float = 2.8) -> dict[str, Any]:
+                   max_take: int = 15, line_s: float = 2.8,
+                   credits_per_second: dict[str, float] | None = None) -> dict[str, Any]:
     def fn(member, h):
         if resolution not in RES:
             raise ValueError(f"resolution must be one of {RES}")
         e = est_mod.estimate(script_text, resolution=resolution, dialogue_model=dialogue_model, insert_model=insert_model,
                              close_model=close_model, reroll_pct=reroll_pct, review_passes=review_passes,
-                             pad_ref_video=pad_ref_video, upscale=upscale, max_take=max_take, line_s=line_s)
+                             pad_ref_video=pad_ref_video, upscale=upscale, max_take=max_take, line_s=line_s,
+                             credits_per_second=credits_per_second)
         meta, beats = parse_script(script_text)
         s = db.slugify(slug or meta.get("slug") or meta.get("title") or "")
         e["slug"] = s
@@ -224,7 +365,7 @@ async def estimate(ctx: Context, script_text: str, slug: str = "", resolution: s
             if said:
                 lines.append(f"**{b['name']}{(': ' + b['title']) if b['title'] else ''}**")
                 lines += [f"- {it['raw']}" for it in said] + [""]
-        lines += ["## Budget", "", "```", e["text"], "```", "",
+        lines += ["## Budget", "", "```", e["text"], "```", ""] + [f"WARNING: {w}" for w in e["warnings"]] + [""] * bool(e["warnings"]) + [
                   f"Ask once: \"Approve these lines and a budget of {e['budget_credits']} credits (~${e['budget_usd']:.2f})?\" "
                   "Paid steps inside it run without asking."]
         e["stop1_md"] = "\n".join(lines)
@@ -323,7 +464,8 @@ def _manual_image(prompt, imgs, aspect_ratio):
             "note": "No network call and no budget: you run it in your own image app."}
 
 
-def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll):
+def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll,
+                credits=0, usd_per_image=0, extra_input=None, project_dir=""):
     prov = str(provider or "kie").strip().lower()
     if prov not in PROVIDERS:
         raise ValueError(f"provider must be one of {', '.join(PROVIDERS)}")
@@ -336,63 +478,109 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
         raise ValueError("slug and ref_id are required (one budget per ad)")
     clip = f"img:{ref_id}"
     key = (h.get(KEY_HEADER[prov].lower()) or "").strip()
+    warn = None
     if prov == "kie":
-        mk = prices.image_key(model or ("nano-banana-edit" if imgs else "nano-banana"))
-        m = prices.KIE_IMAGE[mk]
-        if m["refs"] and not imgs:
-            raise ValueError(f"{mk} needs image_urls (reference images)")
-        cost = m["credits"]
-        plan = {"provider": "kie", "slug": db.slugify(slug), "ref_id": ref_id, "model": mk, "kie_model": m["api"],
+        name = (model or "").strip() or ("nano-banana-edit" if imgs else "nano-banana")
+        mk = prices.image_key(name)
+        if mk:
+            m = prices.KIE_IMAGE[mk]
+            if m["refs"] and not imgs:
+                raise ValueError(f"{mk} needs image_urls (reference images)")
+            api, cost = m["api"], int(credits) if credits else m["credits"]
+        else:
+            mk, api = name, name
+            cost = int(credits) if credits else None
+            if cost is None:
+                warn = _unknown("credits (Kie credits per image)")
+        plan = {"provider": "kie", "slug": db.slugify(slug), "ref_id": ref_id, "model": mk, "kie_model": api,
                 "aspect_ratio": aspect_ratio, "image_urls": imgs, "prompt_chars": len(prompt), "credits": cost,
-                "usd": round(cost * prices.CREDIT_USD, 3)}
+                "usd": None if cost is None else round(cost * prices.CREDIT_USD, 3), "extra_input": extra_input or {}}
     else:
         mk = (model or "").strip() or (images.gemini_model() if prov == "gemini" else images.openai_model())
         q = str(quality or "medium").lower()
-        usd, note = prices.image_usd(prov, mk, q, aspect_ratio, len(imgs))
+        usd, note = prices.image_usd(prov, mk, q, aspect_ratio, len(imgs), usd_per_image or None)
         cost = prices.usd_to_credits(usd)
+        if cost is None:
+            warn = _unknown("usd_per_image")
         plan = {"provider": prov, "slug": db.slugify(slug), "ref_id": ref_id, "model": mk, "aspect_ratio": aspect_ratio,
-                "image_urls": imgs, "prompt_chars": len(prompt), "credits": cost, "est_usd": round(usd, 4),
-                "billing": note}
+                "image_urls": imgs, "prompt_chars": len(prompt), "credits": cost,
+                "est_usd": None if usd is None else round(usd, 4), "billing": note}
         if prov == "openai":
             plan.update(quality=q, size=prices.openai_size(aspect_ratio),
                         endpoint="/v1/images/edits" if imgs else "/v1/images/generations")
-    ok, reason = db.check(member, slug, cost)
+    if cost is None:
+        ok, reason = None, warn
+    else:
+        ok, reason = db.check(member, slug, cost)
     prior = db.find(member, slug, clip)
     if _dry(dry_run):
-        return {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "key_present": bool(key),
-                f"{prov}_key_present": bool(key), "already_rendered": bool(prior), "_provider": prov,
-                "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
+        out = {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "key_present": bool(key),
+               f"{prov}_key_present": bool(key), "already_rendered": bool(prior), "_provider": prov,
+               "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
+        if warn:
+            out["warning"] = warn
+        if is_local() and prov == "kie" and any(_is_path(x) for x in imgs):
+            out["refs_note"] = "local reference files are uploaded to Kie's file host (free, ~24 h) at the live run"
+        return out
+    if cost is None:
+        return {"error": "refused", "reason": warn, "plan": plan, "_provider": prov}
     if not key:
-        return {"error": "refused", "reason": f"missing {KEY_HEADER[prov]} header: add your own {prov} key to your MCP "
-                "client config (or use provider=manual)", "plan": plan, "_provider": prov}
+        return {"error": "refused", "reason": _missing(prov) + " (or use provider=manual)", "plan": plan,
+                "_provider": prov}
     if not ok:
         return {"error": "refused", "reason": reason, "plan": plan, "_provider": prov}
     if prior and not reroll:
         return {"error": "refused", "reason": f"{ref_id} already has a {prior[-1]['status']} render "
                 f"({prior[-1]['task_id'] or prior[-1]['result_url'] or prior[-1]['id']}). Pass reroll=true to re-render.",
                 "plan": plan, "_provider": prov}
+    if prov == "kie":
+        try:
+            imgs = _public(key, imgs)
+        except Exception as e:  # noqa: BLE001 - nothing reserved yet
+            return {"error": "reference upload failed (not billed)", "reason": _scrub(e, h)[:400], "_provider": prov}
     entry = db.reserve(member, slug, "image", cost, clip=clip, model=f"{prov}:{mk}", extra={"provider": prov})
     if prov == "kie":
         inp = {"prompt": prompt, "output_format": "png", "aspect_ratio": aspect_ratio}
         if imgs:
             inp["image_urls"] = imgs
+        inp.update(extra_input or {})
         try:
-            task_id = kie.create_task(key, prices.KIE_IMAGE[mk]["api"], inp)
+            task_id = kie.create_task(key, api, inp)
         except Exception as e:  # noqa: BLE001 - nothing billed
             db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
             return {"error": "submit failed (not billed)", "reason": _scrub(e, h)[:400], "_provider": prov}
         db.update(member, entry, task_id=task_id)
         return {"ok": True, "provider": "kie", "submitted": task_id, "credits": cost, "_spent": cost, "_provider": prov,
                 "next": f"task_status task_id={task_id}", "budget": db.budget_status(member, slug)}
-    base = _base_url(h)
     try:
         if prov == "gemini":
-            data, mime, used = images.gemini_image(key, prompt, imgs, aspect_ratio, mk)
+            data, mime, used = images.gemini_image(key, prompt, imgs, aspect_ratio, mk, allow_local=is_local())
         else:
-            data, mime, used = images.openai_image(key, prompt, imgs, aspect_ratio, plan["quality"], mk)
+            data, mime, used = images.openai_image(key, prompt, imgs, aspect_ratio, plan["quality"], mk,
+                                                   allow_local=is_local())
     except Exception as e:  # noqa: BLE001 - treat as not billed
         db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
         return {"error": f"{prov} image failed (not billed)", "reason": _scrub(e, h)[:400], "_provider": prov}
+    if is_local():
+        path = images.save_local(data, db.slugify(slug), ref_id, project_dir)
+        url, up_err = None, None
+        kkey = (h.get("x-kie-key") or "").strip()
+        if kkey:
+            try:
+                url = kie.upload_file(kkey, path)
+            except Exception as e:  # noqa: BLE001 - the image is saved locally either way
+                up_err = _scrub(e, h)[:300]
+        db.update(member, entry, status="billed", result_url=url or path, model=f"{prov}:{used}")
+        out = {"ok": True, "provider": prov, "model": used, "path": path, "url": url, "credits_equiv": cost,
+               "_spent": cost, "_provider": prov, "budget": db.budget_status(member, slug),
+               "next": ("pass `path` (or `url`) as an image_urls reference to make_image / render_clip; local paths "
+                        "are uploaded to Kie's file host automatically when a render needs a URL")}
+        if url:
+            out["url_expires"] = "Kie's file host keeps it ~24 h; the local file stays"
+        elif up_err:
+            out["upload_error"] = up_err
+        return out
+    base = _base_url(h)
     name = images.save(data)
     url = f"{base}/files/{name}" if base else f"/files/{name}"
     db.update(member, entry, status="billed", result_url=url, model=f"{prov}:{used}")
@@ -404,39 +592,53 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
 
 
 @mcp.tool(description="Make ONE reference still (face lock, full body, sheet, room) with the generator you choose. "
-          "provider: 'kie' (nano-banana / nano-banana-edit, X-Kie-Key; returns task_id, poll task_status), 'gemini' "
-          "(Google image model, X-Gemini-Key), 'openai' (GPT image model, X-OpenAI-Key; quality low|medium|high), or "
+          "provider: 'kie' (returns task_id, poll task_status), 'gemini', 'openai' (quality low|medium|high), or "
           "'manual' (free, no network: returns the prompt + steps for ChatGPT, Midjourney or any image app). "
-          "image_urls are public reference images. Gemini/OpenAI results come back as a public URL valid 48 h that "
-          "works as a reference for later renders. Paid providers count against the ad budget, default dry_run=true "
-          "and refuse without their key, without an approved budget or over it.")
+          "model: your choice, any id the provider supports (list_models shows recommended ones; ids not in the "
+          "price table need credits= for kie or usd_per_image= for gemini/openai before a live run). extra_input "
+          "(kie): extra fields merged into the Kie request. image_urls are reference images (public URLs; local "
+          "mode also takes local file paths). Hosted: gemini/openai results come back as a public URL valid 48 h. "
+          "Local: saved to <project_dir>/ads/<slug>/refs/ (or ~/.drama-studio/files) and also uploaded to Kie's file "
+          "host when KIE_API_KEY is set. Paid providers count against the ad budget, default dry_run=true and refuse "
+          "without their key, without an approved budget or over it.")
 async def make_image(ctx: Context, prompt: str, provider: str = "kie", slug: str = "", ref_id: str = "",
                      model: str = "", image_urls: list[str] | None = None, aspect_ratio: str = "9:16",
-                     quality: str = "medium", dry_run: bool = True, reroll: bool = False) -> dict[str, Any]:
+                     quality: str = "medium", dry_run: bool = True, reroll: bool = False, credits: float = 0,
+                     usd_per_image: float = 0, extra_input: dict[str, Any] | None = None,
+                     project_dir: str = "") -> dict[str, Any]:
     return await _call(ctx, "make_image", lambda m, h: _make_image(
-        m, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll))
+        m, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll, credits,
+        usd_per_image, extra_input, project_dir))
 
 
 @mcp.tool(description="Same as make_image provider=kie (kept for older prompts): one reference still on Kie with YOUR "
-          "key (X-Kie-Key). dry_run defaults to true; live returns task_id, then poll task_status.")
+          "key. Any Kie image model id works (credits= for ids not in the price table). dry_run defaults to true; "
+          "live returns task_id, then poll task_status.")
 async def kie_image(ctx: Context, slug: str, ref_id: str, prompt: str, model: str = "nano-banana",
                     image_urls: list[str] | None = None, aspect_ratio: str = "9:16", dry_run: bool = True,
-                    reroll: bool = False) -> dict[str, Any]:
+                    reroll: bool = False, credits: float = 0,
+                    extra_input: dict[str, Any] | None = None) -> dict[str, Any]:
     return await _call(ctx, "kie_image", lambda m, h: _make_image(
-        m, h, "kie", slug, ref_id, prompt, model, image_urls, aspect_ratio, "medium", dry_run, reroll))
+        m, h, "kie", slug, ref_id, prompt, model, image_urls, aspect_ratio, "medium", dry_run, reroll, credits, 0,
+        extra_input))
 
 
-@mcp.tool(description="Render ONE video take on Kie with YOUR key (X-Kie-Key): seedance-2.5 for people talking to each "
-          "other, wan-3.0 for inserts and the to-camera close, seedance-2-fast for cheap drafts. Refs are public URLs "
-          "(image_urls, audio_urls, video_urls) or first_frame_url (exclusive). dry_run defaults to true (plan + cost, no "
-          "network). Live renders refuse without an approved budget, over budget, or for a clip already rendered unless "
+@mcp.tool(description="Render ONE video take on Kie with YOUR key. model: your choice, any Kie video model id "
+          "(recommended today: seedance-2.5 for people talking to each other, wan-3.0 for inserts and the to-camera "
+          "close, seedance-2-fast for cheap drafts; list_models). Ids not in the price table are passed to Kie as-is "
+          "with a generic input (prompt, duration, resolution, aspect_ratio, image_urls...): pass credits_per_second "
+          "(your price) before a live run, and extra_input={...} for fields that model needs. Refs: image_urls, "
+          "audio_urls, video_urls or first_frame_url (exclusive); public URLs, or local file paths in local mode "
+          "(uploaded to Kie's file host at the live run). dry_run defaults to true (plan + cost, no network). Live "
+          "renders refuse without an approved budget, over budget, or for a clip already rendered unless "
           "reroll=true. Returns task_id at once; poll task_status (pass task_id here to resume the same way).")
 async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", model: str = "seedance-2.5",
                       duration: int = 10, resolution: str = "480p", aspect_ratio: str = "9:16",
                       image_urls: list[str] | None = None, audio_urls: list[str] | None = None,
                       video_urls: list[str] | None = None, ref_video_seconds: float = 0, first_frame_url: str = "",
                       pad_ref_video: bool = True, dry_run: bool = True, reroll: bool = False,
-                      task_id: str = "") -> dict[str, Any]:
+                      task_id: str = "", credits_per_second: float = 0,
+                      extra_input: dict[str, Any] | None = None) -> dict[str, Any]:
     def fn(member, h):
         key = (h.get("x-kie-key") or "").strip()
         if task_id:
@@ -445,61 +647,101 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
             raise ValueError("slug and clip_id are required (one budget per ad)")
         if not prompt.strip():
             raise ValueError("prompt is required (build one with build_video_prompt)")
+        if not str(model or "").strip():
+            raise ValueError("model is required (list_models shows recommended ones; any Kie model id works)")
         mk = prices.model_key(model)
-        m = prices.KIE_VIDEO[mk]
+        m = prices.KIE_VIDEO[mk] if mk else None
         res = resolution.lower()
-        if res not in m["per_s"]:
-            raise ValueError(f"{mk} has no {res} (have: {', '.join(m['per_s'])})")
         dur = int(duration)
-        if not m["min_s"] <= dur <= m["max_s"]:
-            raise ValueError(f"{mk} takes {m['min_s']}-{m['max_s']} s, got {dur}")
+        if m:
+            if res not in m["per_s"]:
+                raise ValueError(f"{mk} has no {res} (have: {', '.join(m['per_s'])})")
+            if not m["min_s"] <= dur <= m["max_s"]:
+                raise ValueError(f"{mk} takes {m['min_s']}-{m['max_s']} s, got {dur}")
+        elif dur < 1:
+            raise ValueError("duration must be at least 1 s")
+        api = prices.video_api_id(model)
         imgs, auds, vids = _urls("image_urls", image_urls), _urls("audio_urls", audio_urls), _urls("video_urls", video_urls)
         first = _urls("first_frame_url", [first_frame_url])[0] if first_frame_url else None
         if first and (imgs or auds or vids):
             raise ValueError("first_frame_url can't be combined with reference images/audio/video (Kie: mutually exclusive)")
         if vids and not ref_video_seconds:
             raise ValueError("pass ref_video_seconds (total length of video_urls) so the cost is exact")
-        base = _base_url(h)
-        rate = m["per_s"][res]
-        pad = bool(pad_ref_video) and not first and not vids and rate["with_video"] < rate["no_video"] and bool(base)
-        pad_url = f"{base}/assets/pad-2s.mp4" if pad else None
-        cost, note = prices.clip_credits(mk, res, dur, pad_ref_video=pad, ref_video_s=ref_video_seconds or 0)
-        ok, reason = db.check(member, slug, cost)
+        base = None if is_local() else _base_url(h)
+        rate = m["per_s"][res] if m else None
+        pad = (bool(pad_ref_video) and bool(m) and not credits_per_second and not first and not vids
+               and rate["with_video"] < rate["no_video"] and (is_local() or bool(base)))
+        if not pad:
+            pad_url = None
+        elif is_local():
+            pad_url = "uploaded to Kie's file host at the live run"
+        else:
+            pad_url = f"{base}/assets/pad-2s.mp4"
+        cost, note = prices.clip_credits(mk or model, res, dur, pad_ref_video=pad, ref_video_s=ref_video_seconds or 0,
+                                         credits_per_second=credits_per_second or None)
+        warn = None if cost is not None else _unknown("credits_per_second")
+        if cost is None:
+            ok, reason = None, warn
+        else:
+            ok, reason = db.check(member, slug, cost)
         prior = db.find(member, slug, clip_id)
-        plan = {"slug": db.slugify(slug), "clip_id": clip_id, "model": mk, "kie_model": m["api"], "resolution": res,
+        plan = {"slug": db.slugify(slug), "clip_id": clip_id, "model": mk or api, "kie_model": api,
+                "known_model": bool(m), "resolution": res,
                 "duration": dur, "aspect_ratio": aspect_ratio, "prompt_chars": len(prompt), "image_urls": imgs,
                 "audio_urls": auds, "video_urls": vids, "first_frame_url": first, "pad_ref_video": pad,
-                "pad_url": pad_url, "credits": cost, "billing": note, "usd": round(cost * prices.CREDIT_USD, 2)}
+                "pad_url": pad_url, "credits": cost, "billing": note,
+                "usd": None if cost is None else round(cost * prices.CREDIT_USD, 2), "extra_input": extra_input or {}}
         if _dry(dry_run):
-            return {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
-                    "already_rendered": bool(prior), "budget": db.budget_status(member, slug),
-                    "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
+            out = {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
+                   "already_rendered": bool(prior), "budget": db.budget_status(member, slug),
+                   "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
+            if warn:
+                out["warning"] = warn
+            if not m:
+                out["model_note"] = ("not a built-in model: it is sent to Kie as-is with a generic input; if Kie "
+                                     "rejects a field, pass extra_input={...} with what the model's page asks for")
+            return out
+        if cost is None:
+            return {"error": "refused", "reason": warn, "plan": plan}
         if not key:
-            return {"error": "refused", "reason": "missing X-Kie-Key header: add your own Kie key to your MCP client config",
-                    "plan": plan}
+            return {"error": "refused", "reason": _missing("kie"), "plan": plan}
         if not ok:
             return {"error": "refused", "reason": reason, "plan": plan}
         if prior and not reroll:
             return {"error": "refused", "reason": f"{clip_id} already has a {prior[-1]['status']} render (task "
                     f"{prior[-1]['task_id']}). Pass reroll=true to re-render, or task_status to resume.", "plan": plan}
-        entry = db.reserve(member, slug, "video", cost, clip=clip_id, model=mk,
+        try:
+            imgs, auds, vids = _public(key, imgs), _public(key, auds), _public(key, vids)
+            first = _public(key, [first])[0] if first else None
+            if pad and is_local():
+                pad_url = _pad_url(key)
+        except Exception as e:  # noqa: BLE001 - nothing reserved yet
+            return {"error": "reference upload failed (not billed)", "reason": _scrub(e, h)[:400]}
+        entry = db.reserve(member, slug, "video", cost, clip=clip_id, model=mk or api,
                            extra={"reroll": bool(reroll), "seconds": dur, "resolution": res})
         inp = {"prompt": prompt, "duration": dur, "aspect_ratio": aspect_ratio}
-        if m["family"] == "seedance":
+        if m and m["family"] == "seedance":
             inp.update(resolution=res, generate_audio=True)
-        else:
+        elif m:
             inp.update(resolution=res.upper(), audio=True)
+        else:
+            inp["resolution"] = res
         if first:
             inp["first_frame_url"] = first
-        else:
+        elif m:
             if imgs:
                 inp["reference_image_urls"] = imgs
             if auds:
                 inp["reference_audio_urls"] = auds
             if vids or pad_url:
                 inp["reference_video_urls"] = vids + ([pad_url] if pad_url else [])
+        else:
+            for k, v in (("image_urls", imgs), ("audio_urls", auds), ("video_urls", vids)):
+                if v:
+                    inp[k] = v
+        inp.update(extra_input or {})
         try:
-            tid = kie.create_task(key, m["api"], inp)
+            tid = kie.create_task(key, api, inp)
         except Exception as e:  # noqa: BLE001 - nothing billed
             db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
             return {"error": "submit failed (not billed)", "reason": _scrub(e, h)[:400]}
@@ -520,15 +762,17 @@ def _task_status(member, h, task_id):
                 "budget": db.budget_status(member, entry["slug"])}
     key = (h.get("x-kie-key") or "").strip()
     if not key:
-        return {"error": "refused", "reason": "missing X-Kie-Key header (needed to ask Kie for the task state)"}
+        return {"error": "refused", "reason": _missing("kie") + " (needed to ask Kie for the task state)"}
     st, urls, why, e = _settle(member, key, entry)
     out = {"task_id": task_id, "state": st, "clip": entry["clip"], "ledger_status": e["status"],
            "budget": db.budget_status(member, entry["slug"])}
     if urls:
         out["url"] = urls[0]
-        out["next"] = (f"download it: python -m drama_kit download '{urls[0]}' ads/{entry['slug']}/clips/"
-                       f"{str(entry['clip']).replace('img:', '')}.{'png' if entry['kind'] == 'image' else 'mp4'} "
-                       "(Kie result URLs expire; download now)")
+        dest = (f"ads/{entry['slug']}/{'refs' if entry['kind'] == 'image' else 'clips'}/"
+                f"{str(entry['clip']).replace('img:', '')}.{'png' if entry['kind'] == 'image' else 'mp4'}")
+        out["next"] = ((f"download it now with the download tool: url='{urls[0]}' out='<project>/{dest}' "
+                        "(Kie result URLs expire)") if is_local() else
+                       f"download it: python -m drama_kit download '{urls[0]}' {dest} (Kie result URLs expire; download now)")
     elif st == "fail":
         out["reason"] = why
         out["note"] = "failed tasks are not billed; the ledger entry is zeroed"
@@ -546,32 +790,54 @@ async def task_status(ctx: Context, task_id: str) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- paid: Gemini
 
-@mcp.tool(description="Gemini watches a video WITH sound by public URL, using YOUR key (X-Gemini-Key). mode=breakdown: "
-          "shot map JSON of a reference ad (an edit template). mode=review: timestamped BLOCKER/MAJOR/MINOR fix list for "
-          "your cut (pass script_text and optionally reference_breakdown). Counts against the ad budget in credit "
-          "equivalents. dry_run defaults to true (pass duration_s, or the server reads it from the URL).")
+@mcp.tool(description="Gemini watches a video WITH sound, using YOUR Gemini key. mode=breakdown: shot map JSON of "
+          "a reference ad (an edit template). mode=review: timestamped BLOCKER/MAJOR/MINOR fix list for your cut (pass "
+          "script_text and optionally reference_breakdown). video_url: public URL (local mode: a local file path "
+          "works too). model: your choice, any Gemini model id (default: the recommended list, see list_models); ids "
+          "not in the price table need credits= (credit equivalent per call) before a live run. Counts against the "
+          "ad budget in credit equivalents. dry_run defaults to true (pass duration_s, or it is read from the video).")
 async def gemini_review(ctx: Context, slug: str, video_url: str, mode: str = "review", script_text: str = "",
-                        reference_breakdown: str = "", duration_s: float = 0, dry_run: bool = True) -> dict[str, Any]:
+                        reference_breakdown: str = "", duration_s: float = 0, dry_run: bool = True, model: str = "",
+                        credits: float = 0) -> dict[str, Any]:
     def fn(member, h):
         if not slug:
             raise ValueError("slug is required")
         url = _urls("video_url", [video_url])[0]
         prompt = review.build_prompt(mode, script_text or None, reference_breakdown or None)
+        mid = (model or "").strip()
+        known = not mid or mid in prices.GEMINI_REVIEW_MODELS or mid in gemini_models()
         dur = float(duration_s or 0) or review.probe_duration(url)
-        usd = prices.gemini_usd(dur, 1)
-        cost = prices.usd_to_credits(usd)
-        ok, reason = db.check(member, slug, cost)
+        if credits:
+            cost = int(credits)
+            usd = cost * prices.CREDIT_USD
+        elif known:
+            usd = prices.gemini_usd(dur, 1)
+            cost = prices.usd_to_credits(usd)
+        else:
+            usd, cost = None, None
+        warn = None if cost is not None else _unknown("credits (credit equivalent for one review call)")
+        if cost is None:
+            ok, reason = None, warn
+        else:
+            ok, reason = db.check(member, slug, cost)
         key = (h.get("x-gemini-key") or "").strip()
+        models_used = [mid] if mid else gemini_models()
         if _dry(dry_run):
-            return {"dry_run": True, "mode": mode, "video_s": round(dur, 1), "est_usd": round(usd, 4), "credits_equiv": cost,
-                    "budget_ok": ok, "budget_reason": reason, "gemini_key_present": bool(key), "models": gemini_models()}
+            out = {"dry_run": True, "mode": mode, "video_s": round(dur, 1),
+                   "est_usd": None if usd is None else round(usd, 4), "credits_equiv": cost, "budget_ok": ok,
+                   "budget_reason": reason, "gemini_key_present": bool(key), "models": models_used}
+            if warn:
+                out["warning"] = warn
+            return out
+        if cost is None:
+            return {"error": "refused", "reason": warn}
         if not key:
-            return {"error": "refused", "reason": "missing X-Gemini-Key header: add your own Gemini key to your MCP client config"}
+            return {"error": "refused", "reason": _missing("gemini")}
         if not ok:
             return {"error": "refused", "reason": reason}
-        entry = db.reserve(member, slug, "gemini", cost, clip=f"gemini-{mode}", model=gemini_models()[0])
+        entry = db.reserve(member, slug, "gemini", cost, clip=f"gemini-{mode}", model=models_used[0])
         try:
-            res = review.run_live(GeminiClient(key), url, prompt)
+            res = review.run_live(GeminiClient(key), url, prompt, models_used)
         except Exception as e:  # noqa: BLE001
             db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
             return {"error": "gemini failed (not billed)", "reason": _scrub(e, h)[:400]}
@@ -606,7 +872,8 @@ async def caption_cues(ctx: Context, words: list[dict[str, Any]], script_text: s
             raise ValueError("words is empty: pass [{w, s, e}, ...]")
         c = cues_mod.cues(ws, script_text or None)
         c["count"] = len(c["cues"])
-        c["next"] = "save as cues.json, then: python -m drama_kit burn edit/clean.mp4 cues.json out/final.mp4"
+        c["next"] = ("captions video=<edit/clean.mp4> out=<out/final.mp4> cues=<these cues>" if is_local() else
+                     "save as cues.json, then: python -m drama_kit burn edit/clean.mp4 cues.json out/final.mp4")
         return c
     return await _call(ctx, "caption_cues", fn)
 
@@ -633,6 +900,112 @@ async def local_kit(ctx: Context, include_files: bool = True) -> dict[str, Any]:
             out["file_names"] = sorted(kit_files())
         return out
     return await _call(ctx, "local_kit", fn)
+
+
+# ---------------------------------------------------------------- local mode: the edit kit as MCP tools
+# Registered only in local stdio mode (files are on the member's own machine). Hosted mode never touches files.
+
+def _kit():
+    from .kit.drama_kit import captions as k_captions, cut as k_cut, review_pack as k_pack, sync_check as k_sync
+    from .kit.drama_kit import upload as k_upload
+    return k_cut, k_sync, k_captions, k_pack, k_upload
+
+
+def _file(p, what):
+    q = pathlib.Path(str(p or "")).expanduser()
+    if not str(p or "").strip() or not q.is_file():
+        raise ValueError(f"{what} not found: {p}")
+    return q.resolve()
+
+
+async def cut(ctx: Context, edl_path: str, out: str = "") -> dict[str, Any]:
+    def fn(member, h):
+        edl = _file(edl_path, "edl_path")
+        r = _kit()[0].cut(edl, pathlib.Path(out).expanduser() if out else edl.parent / "clean.mp4")
+        r["next"] = f"sync_check video={r['out']} (every clip must read 0.00)"
+        return r
+    return await _call(ctx, "cut", fn)
+
+
+async def sync_check(ctx: Context, video: str) -> dict[str, Any]:
+    def fn(member, h):
+        r = _kit()[1].check(_file(video, "video"))
+        r["next"] = ("review_pack + gemini_review on the cut" if r["in_sync"] else
+                     "re-cut the clips listed in `off` with cut (never re-encode segments separately)")
+        return r
+    return await _call(ctx, "sync_check", fn)
+
+
+async def captions(ctx: Context, video: str, out: str, cues: list[dict[str, Any]] | None = None, cues_path: str = "",
+                   y: float = 0.72, font_path: str = "", font_name: str = "TikTok Sans") -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(video, "video")
+        if cues:
+            tmp = pathlib.Path(tempfile.mkdtemp(prefix="ds-cues-")) / "cues.json"
+            tmp.write_text(json.dumps({"cues": cues}))
+            cj = tmp
+        else:
+            cj = _file(cues_path, "cues_path")
+        dest = pathlib.Path(out).expanduser()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        r = _kit()[2].burn(str(src), str(cj), str(dest), y,
+                           str(_file(font_path, "font_path")) if font_path else None, font_name)
+        r["next"] = "spot-check captions at 5+ timestamps, then review_pack on the final"
+        return r
+    return await _call(ctx, "captions", fn)
+
+
+async def review_pack(ctx: Context, video: str, outdir: str = "", script_path: str = "", facts_path: str = "",
+                      words_path: str = "", fps: float = 4.0, window: float = 5.0) -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(video, "video")
+        rd = lambda q, w: _read(_file(q, w)) if q else None  # noqa: E731
+        od = str(pathlib.Path(outdir).expanduser()) if outdir else str(src.parent / f"pack-{src.stem}")
+        return _kit()[3].build(str(src), od, fps, window, rd(script_path, "script_path"),
+                               str(_file(words_path, "words_path")) if words_path else None,
+                               rd(facts_path, "facts_path"))
+    return await _call(ctx, "review_pack", fn)
+
+
+async def download(ctx: Context, url: str, out: str) -> dict[str, Any]:
+    def fn(member, h):
+        if not re.match(r"^https?://", url or ""):
+            raise ValueError("url must be http(s)")
+        if os.environ.get("DRAMA_STUDIO_OFFLINE") == "1":
+            raise RuntimeError("offline mode (DRAMA_STUDIO_OFFLINE=1): no downloads")
+        return {"out": str(_kit()[4].download(url, pathlib.Path(out).expanduser()).resolve())}
+    return await _call(ctx, "download", fn)
+
+
+LOCAL_TOOLS = [
+    (cut, "Sync-safe cut of your clips from an edl.json (local paths; src paths relative to the EDL): one ffmpeg graph, "
+          "video and audio trimmed together, -14 LUFS. Writes clean.mp4 (or out) + a timeline log for sync_check. "
+          "Template: drama://templates/edl. Needs ffmpeg. Free."),
+    (sync_check, "Lip-sync check of a cut made by `cut` (reads <video>.log.json): every clip must read 0.00. Needs "
+                 "ffmpeg. Free."),
+    (captions, "Burn caption cues into a video at 1080 by 1920 (local paths). cues: [{at, end, text}] from "
+               "caption_cues, or cues_path to a saved cues.json. Needs ffmpeg. Free."),
+    (review_pack, "Frame-by-frame review pack of a video (local path): contact sheets per window + a reviewer "
+                  "checklist; pass script_path / facts_path / words_path to include them. Needs ffmpeg. Free."),
+    (download, "Save a rendered result URL (task_status / make_image) to a local file before it expires. Free."),
+]
+
+
+def enable_local_mode():
+    """Switch to local stdio mode: single local user, keys from env, ledger in ~/.drama-studio, edit tools on."""
+    if _MODE["local"]:
+        return
+    _MODE["local"] = True
+    db.use_local_home()
+    db.connect().close()
+    mcp._lowlevel_server.instructions = LOCAL_INSTRUCTIONS
+    for f, desc in LOCAL_TOOLS:
+        mcp.tool(name=f.__name__, description=desc)(f)
+
+
+def run_stdio():
+    enable_local_mode()
+    mcp.run("stdio")
 
 
 # ---------------------------------------------------------------- resources

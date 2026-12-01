@@ -6,7 +6,8 @@ from .engine.script_check import is_event
 from .engine.scriptfmt import parse_script
 
 NEG_STILL = "no text, no watermark, no logo, no extra people, no beauty filter, no plastic skin"
-WORKS_WITH = ("Each prompt works in any image generator: make_image provider=kie (nano-banana; 'model' below), "
+WORKS_WITH = ("Each prompt works in any image generator: make_image provider=kie ('model' below is a suggestion; any "
+              "model id works), "
               "provider=gemini, provider=openai, or provider=manual to paste it into ChatGPT, Midjourney or any image "
               "app. Steps that list image_urls need those reference images attached.")
 
@@ -107,12 +108,16 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
     say = [it for it in items if it["kind"] == "say"]
     vo = [it for it in items if it["kind"] == "vo"]
     acts = [it for it in items if it["kind"] == "act"]
-    tag_model = next((t for t in b["tags"] if t in prices.ALIASES or t in prices.KIE_VIDEO), None)
-    mkey, why = (prices.model_key(model), "chosen by you") if model else \
-        ((prices.model_key(tag_model), "from the beat tag") if tag_model else _model_for(items, is_close))
+    tag_model = next((t.split(":", 1)[1].strip() if t.lower().startswith("model:") else t for t in b["tags"]
+                      if t.lower().startswith("model:") or prices.model_key(t)), None)
+    mkey, why = ((prices.model_key(model) or model.strip(), "chosen by you") if model else
+                 ((prices.model_key(tag_model) or tag_model, "from the beat tag") if tag_model
+                  else _model_for(items, is_close)))
+    if not model and not tag_model:
+        why += " (recommended today; pass model= with any id your provider supports)"
     secs = sum(max(2.8, len(it["text"].split()) / 2.4 + 0.5) for it in say) + sum(len(it["text"].split()) for it in vo) / 2.4 \
         + sum(1.0 for it in acts if is_event(it["text"]))
-    lim = prices.KIE_VIDEO[mkey]
+    lim = prices.KIE_VIDEO.get(mkey, {"min_s": 2, "max_s": 30})
     dur = int(duration) if duration else min(lim["max_s"], max(lim["min_s"], math.ceil(max(4, secs))))
     warns = []
     if secs > 15:
@@ -160,6 +165,9 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
     refs = ["character sheet URL for each person on screen (images)", "room master or angle URL (images)"]
     if any(c.get("voice_ref") for c in chars):
         refs.append("each character's voice clip URL in the same audio slot as every other take (audio_urls)")
+    if not prices.model_key(mkey):
+        warns.append(f"'{mkey}' is not in the price table: pass credits_per_second to render_clip (dry_run works "
+                     "without it); check the model's duration limits on your provider")
     if mkey.startswith("wan") and not say:
         refs.append("real product photo URLs (images): AI can't render small product text")
         warns.append("product close-ups: cut at ~3 s before details start to clump")
