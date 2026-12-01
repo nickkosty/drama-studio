@@ -15,7 +15,7 @@ EPILOG = """local mode (default):
   The edit tools (cut, sync_check, captions, review_pack) need ffmpeg on PATH.
 
 install:
-  uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
+  uvx --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
 """
 
 

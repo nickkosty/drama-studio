@@ -17,14 +17,14 @@ from mcp.server.mcpserver import Context, MCPServer
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
-from . import builders, db
+from . import __version__, builders, db, updates
 from .engine import cues as cues_mod, estimate as est_mod, images, kie, prices, script_check as sc_mod
 from .engine import originality as orig_mod, product as prod_mod, stories as stories_mod, style as style_mod
 from .engine.scriptfmt import parse_script
 
 PKG = pathlib.Path(__file__).resolve().parent
 CONTENT, KIT, ASSETS, MUSIC = PKG / "content", PKG / "kit", PKG / "assets", PKG / "music"
-VERSION = "0.4.0"
+VERSION = __version__
 RES = ("480p", "720p", "1080p")
 
 
@@ -51,7 +51,9 @@ X-OpenAI-Key) and render_clip (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
 or over it. Models are the member's choice (list_models shows recommended ones; any model id works, unknown ids need
 the member's price before a live run). Media is URL-in/URL-out; editing runs on the member's machine with the local kit. You review the cut yourself
-like a human editor (drama://guide/review, prompt review_video) and fix it."""
+like a human editor (drama://guide/review, prompt review_video) and fix it.
+If start_here returns `update` (a newer drama-studio is out), mention it to the member once (installed -> latest
+and its `how`), then carry on; don't repeat it in the same chat."""
 
 LOCAL_INSTRUCTIONS = """drama-studio (local) teaches the drama-ad method and gives production tools so the member builds their
 OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). The tools
@@ -69,7 +71,9 @@ OPENAI_API_KEY: make_image provider=kie|openai and render_clip. They default to 
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said
 yes) or over it. Models are the member's choice: list_models shows recommended ones; any model id works, unknown ids
 need the member's price before a live run. Local file paths work as references (uploaded to Kie's file host when a
-URL is needed)."""
+URL is needed).
+If start_here returns `update` (a newer drama-studio is out), mention it to the member once (installed -> latest
+and its `how`), then carry on; don't repeat it in the same chat."""
 
 mcp = MCPServer("drama-studio", title="Drama Studio", version=VERSION, instructions=INSTRUCTIONS,
                 description="Learn and produce AI drama-style video ads with your own keys.")
@@ -402,6 +406,13 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "") -> di
         else:
             out["style"] = {"exists": False, "next": "setup stage: fill STYLE.md with the member (my_style "
                                                      "action=questions, then action=set)"}
+        out["version"] = VERSION
+        wn = updates.whats_new()
+        if wn:
+            out["whats_new"] = wn
+        upd = updates.check(db.data_dir(), VERSION, local=is_local())
+        if upd:
+            out["update"] = upd
         missing = [k for k, v in out["keys"].items() if not v]
         if missing and is_local():
             out["note"] = (f"no {' / '.join(ENV_KEY[k] for k in missing)} set: free tools, the edit tools and "

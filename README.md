@@ -18,7 +18,7 @@ No `brew`? Install it first from [brew.sh](https://brew.sh). Windows: `winget in
 
 **2. Add drama-studio to Hermes:**
 ```bash
-hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --from git+https://github.com/nickkosty/drama-studio drama-studio
+hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 The first time takes up to a minute. When it lists the tools and asks to enable them, press **Enter**.
 
@@ -76,20 +76,22 @@ Ask your AI: "Do the research stage for my product." Guide: `drama://guide/resea
 - **"command not found: hermes":** install Hermes first, then reopen Terminal.
 - **Check your key is saved:** `~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio keys`
 - **Change your key:** run step 3 again.
-- **Update to the newest version:** `~/.hermes/bin/uvx --refresh --from git+https://github.com/nickkosty/drama-studio drama-studio --version`, then restart Hermes.
+- **Update to the newest version:** restart Hermes (or your app) and it updates itself. Installed before
+  auto-updates? Run `~/.hermes/bin/uvx --refresh --from git+https://github.com/nickkosty/drama-studio drama-studio --version` once, then restart, or
+  re-run the step 2 command. What changed: [CHANGELOG.md](CHANGELOG.md).
 - **Can it spend money by itself?** No. Every paid step needs the budget you approved at Stop 1, and it stops if
   something would go over.
 - **Which video models?** Any you want. It suggests ones that work well today, but you can use any model on Kie.
 
 ## Other apps
 
-Any MCP client: command `uvx`, args `--from git+https://github.com/nickkosty/drama-studio drama-studio` (stdio). If the client can't find `uvx`, put its full
+Any MCP client: command `uvx`, args `--refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio` (stdio). If the client can't find `uvx`, put its full
 path in `command` (`which uvx` on macOS/Linux, `where uvx` on Windows). The first launch downloads the package, so give
 the client a generous startup timeout where it has one.
 
 ### Claude Code
 ```bash
-claude mcp add drama-studio --scope user -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
+claude mcp add drama-studio --scope user -- uvx --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 docs: https://code.claude.com/docs/en/mcp
 
@@ -101,7 +103,7 @@ Same JSON in each app's MCP config (`claude_desktop_config.json` via Settings ->
   "mcpServers": {
     "drama-studio": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
+      "args": ["--refresh-package", "drama-studio", "--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
     }
   }
 }
@@ -112,7 +114,7 @@ https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md
 
 ### OpenAI Codex (CLI and IDE extension)
 ```bash
-codex mcp add drama-studio -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
+codex mcp add drama-studio -- uvx --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 Then in `~/.codex/config.toml` under `[mcp_servers.drama-studio]` add `startup_timeout_sec = 120` (default is 10 s;
 the first launch downloads the package). Check with `/mcp`.
@@ -120,7 +122,7 @@ docs: https://developers.openai.com/codex/mcp
 
 ### Grok Build (terminal)
 ```bash
-grok mcp add drama-studio -- uvx --from git+https://github.com/nickkosty/drama-studio drama-studio
+grok mcp add drama-studio -- uvx --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 `grok mcp doctor drama-studio` checks it. Grok Build also reads `~/.claude.json`, `.cursor/mcp.json` and `.mcp.json`,
 so a Claude Code or Cursor setup is picked up as is.
@@ -142,7 +144,7 @@ docs: https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md
   "$schema": "https://opencode.ai/config.json",
   "mcp": { "servers": { "drama-studio": {
     "type": "local",
-    "command": ["uvx", "--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
+    "command": ["uvx", "--refresh-package", "drama-studio", "--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"]
   } } }
 }
 ```
@@ -156,7 +158,7 @@ docs: https://opencode.ai/docs/mcp-servers (older versions put the server direct
     "drama-studio": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
+      "args": ["--refresh-package", "drama-studio", "--from", "git+https://github.com/nickkosty/drama-studio", "drama-studio"],
       "tools": ["*"]
     }
   }
@@ -166,8 +168,9 @@ docs: https://code.visualstudio.com/docs/agents/reference/mcp-configuration
 
 Then ask your agent: "Call drama-studio start_here and walk me through making my first ad."
 
-To pick up a newer version, run `uvx --refresh --from git+https://github.com/nickkosty/drama-studio drama-studio --version`
-once, then restart your client.
+Updates: `--refresh-package drama-studio` makes each client restart pull the newest version (about half a second
+when nothing changed). Older setups without it: run `uvx --refresh --from git+https://github.com/nickkosty/drama-studio drama-studio --version` once,
+then restart your client, or re-add it with the command above.
 
 ## Details (for the curious)
 

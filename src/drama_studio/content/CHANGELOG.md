@@ -1,0 +1,19 @@
+# Changelog
+
+Newest first. The top entry is shown as "What's new" in start_here.
+
+## 0.4.1
+- Updates reach you automatically: restart your app and it pulls the newest version.
+- start_here tells you when a newer version is out and shows what's new.
+
+## 0.4.0
+- Structured video prompts with scoped references and timed shots.
+- Six bundled music presets (list_music) with a payoff moment.
+- STYLE.md: your own taste profile that the tools follow and that learns from your results.
+
+## 0.3.0
+- Free research tools: research_product, find_stories, breakdown_ad, remix_plan, originality_check.
+
+## 0.2.0
+- Keys saved once with `drama-studio setup` (hidden prompt, stays on your computer); `drama-studio keys` checks them.
+- Simple quick start for Hermes and other apps.

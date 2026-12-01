@@ -77,9 +77,83 @@ def keys_cli_checks(tmp):
        and OLD_KEY not in saved, "setup keeps kie, adds openai, drops the unused old line")
 
 
+def update_checks(tmp):
+    """Update check: newer version on main -> {installed, latest, how}; same/older -> nothing; offline -> skipped
+    (no fetch at all); fetch errors never raise and are cached 6 h; versions and CHANGELOG copies stay in sync."""
+    from drama_studio import __version__, updates
+    import re, time
+    pyver = re.search(r'(?m)^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text()).group(1)
+    ok(pyver == __version__, "version matches in pyproject.toml and __init__.py", pyver)
+    ok((ROOT / "CHANGELOG.md").read_text() == (CONTENT / "CHANGELOG.md").read_text(),
+       "CHANGELOG.md copied into the package (cp CHANGELOG.md src/drama_studio/content/CHANGELOG.md)")
+    ok(updates.whats_new().startswith(f"v{__version__}: "), "top CHANGELOG entry is the current version",
+       updates.whats_new()[:50])
+    ok(updates.newer("0.10.0", "0.9.9") and updates.newer("1.0", "0.9") and not updates.newer("0.4.1", "0.4.1")
+       and not updates.newer("0.4.0", "0.4.1") and not updates.newer("junk", "0.4.1"), "version compare")
+    from drama_studio import server as srv
+    ok(all("`update`" in t and "once" in t for t in (srv.INSTRUCTIONS, srv.LOCAL_INSTRUCTIONS)),
+       "server instructions: mention an update to the member once")
+    calls = []
+
+    def fetch_newer():
+        calls.append(1)
+        return '[project]\nname = "drama-studio"\nversion = "9.9.9"\n'
+
+    old = os.environ.pop("DRAMA_STUDIO_OFFLINE", None)
+    try:
+        d = tmp / "upd-newer"
+        u = updates.check(d, "0.4.1", fetch=fetch_newer)
+        ok(u and u["installed"] == "0.4.1" and u["latest"] == "9.9.9" and "Restart" in u["how"],
+           "mock newer version -> update {installed, latest, how}", str(u)[:70])
+        ok(set(u) == {"installed", "latest", "how"}, "update has exactly installed/latest/how")
+        updates.check(d, "0.4.1", fetch=fetch_newer)
+        ok(len(calls) == 1 and (d / updates.CACHE_FILE).is_file(), "result cached in the data dir (one fetch)")
+        updates.check(d, "0.4.1", fetch=fetch_newer, now=time.time() + updates.CACHE_TTL_S + 5)
+        ok(len(calls) == 2, "cache expires after 6 h")
+        ok(updates.check(tmp / "upd-same", "9.9.9", fetch=fetch_newer) is None, "same version -> no update")
+        ok("redeploy" in updates.check(tmp / "upd-host", "0.4.1", local=False, fetch=fetch_newer)["how"],
+           "hosted mode: how = redeploy")
+
+        def boom():
+            raise OSError("network down")
+        ok(updates.check(tmp / "upd-err", "0.4.1", fetch=boom) is None, "fetch error never raises")
+        ok(updates.check(tmp / "upd-err", "0.4.1", fetch=fetch_newer) is None, "failed fetch cached (no 3 s retry)")
+        os.environ["DRAMA_STUDIO_OFFLINE"] = "1"
+        n = len(calls)
+        ok(updates.check(tmp / "upd-off", "0.4.1", fetch=fetch_newer) is None and len(calls) == n
+           and not (tmp / "upd-off").exists(), "DRAMA_STUDIO_OFFLINE=1 skips the check (no fetch, no cache)")
+    finally:
+        os.environ.pop("DRAMA_STUDIO_OFFLINE", None)
+        if old is not None:
+            os.environ["DRAMA_STUDIO_OFFLINE"] = old
+
+
+async def update_server_checks(tmp):
+    """Through the real stdio server: offline -> no update; a fresh cache saying 9.9.9 -> start_here shows it."""
+    from drama_studio import __version__
+    import time
+    async with server(tmp / "upd-home-off") as c:
+        d = data(await c.call_tool("start_here", {}))
+        ok("update" not in d and d["version"] == __version__ and d["whats_new"].startswith(f"v{__version__}"),
+           "start_here offline: version + whats_new, no update", d["whats_new"][:50])
+    home = tmp / "upd-home"
+    home.mkdir()
+    (home / "update_check.json").write_text(json.dumps({"checked": time.time(), "latest": "9.9.9"}))
+    async with server(home, {"DRAMA_STUDIO_OFFLINE": "0"}) as c:
+        d = data(await c.call_tool("start_here", {"stage": "script"}))
+        ok(d.get("update", {}).get("latest") == "9.9.9" and d["update"]["installed"] == __version__,
+           "start_here shows update when a newer version exists", str(d.get("update"))[:70])
+    (home / "update_check.json").write_text(json.dumps({"checked": time.time(), "latest": __version__}))
+    async with server(home, {"DRAMA_STUDIO_OFFLINE": "0"}) as c:
+        d = data(await c.call_tool("start_here", {"stage": "script"}))
+        ok("update" not in d, "start_here: no update key when up to date")
+
+
 async def main():
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="drama-studio-stdio-"))
     keys_cli_checks(tmp)
+    update_checks(tmp)
+    await update_server_checks(tmp)
     home = tmp / "home"
     proj = tmp / "project"
     script = (CONTENT / "example-script.md").read_text()
