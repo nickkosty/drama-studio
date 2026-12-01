@@ -140,13 +140,29 @@ async def main():
             ok("script_check" in gp.messages[0].content.text, "get_prompt write_script")
 
             d = data(await c.call_tool("start_here", {}))
-            ok(d["next"]["stage"] == "setup" and "method" in d, "start_here", f"workflow: {d['workflow']}")
+            ok(d["next"]["stage"] == "research" and "method" in d, "start_here", f"workflow: {d['workflow']}")
             ok(d["keys"] == {"kie": False, "openai": False}, "start_here sees no provider keys",
                d.get("note", ""))
             ok(any("make_image" in x for x in d["hard_rules"]), "start_here mentions make_image providers")
             rv = data(await c.call_tool("start_here", {"stage": "review"}))["current"]
             ok(rv["agent_led"] is True and rv["needs_key"] is False and "drama://guide/review" in rv["read"]
                and "No API key needed" in rv["do"], "start_here review stage is agent-led, no key", str(rv["tools"]))
+            ok({"find_stories", "research_product", "breakdown_ad", "remix_plan", "originality_check"} <= set(tools)
+               and "drama://guide/research" in res and "drama://story-engines" in res and "research" in prompts,
+               "hosted: research tools, guide, engines, prompt")
+            d = data(await c.call_tool("breakdown_ad", {"source": "https://www.youtube.com/shorts/abcdefghijk"}))
+            ok(d.get("local_only") and d["plan"], "hosted breakdown_ad returns a run-locally plan")
+            d = data(await c.call_tool("find_stories", {"keywords": "inheritance", "engines": ["inheritance_fight"]}))
+            ok(d.get("blocked") and d["fallback"]["json_urls"] and d["stories"] == [], "hosted find_stories offline -> fallback")
+            d = data(await c.call_tool("research_product", {"product": "dog bed", "text": "5 stars. My puppy loves it "
+                                                            "and sleeps all night now. Great christmas gift."}))
+            ok(d["facts_md"].startswith("# Facts") and "facts_path" not in d, "hosted research_product returns facts_md")
+            d = data(await c.call_tool("originality_check", {"script_text": "BEAT 1: X\nA: one two three four five six",
+                                                             "reference_path": "/etc/hosts"}))
+            ok("local" in d.get("error", ""), "hosted originality_check refuses local paths")
+            d = data(await c.call_tool("remix_plan", {"breakdown_json": {"slug": "x", "pacing": {"total_s": 30, "shots": 10},
+                                                                         "shots": []}}))
+            ok(len(d["skeleton"]) == 6 and len(d["directions"]) == 3 and "warning" in d, "hosted remix_plan from JSON")
             d = data(await c.call_tool("start_here", {"stage": "script"}))
             ok(d["next"]["stage"] == "stop1", "start_here stage=script -> next stop1", str(d["next"]["tools"]))
 

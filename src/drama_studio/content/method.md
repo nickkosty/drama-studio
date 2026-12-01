@@ -1,6 +1,6 @@
 # Drama ads: the method (start here)
 
-research -> concept -> script -> STOP 1 budget -> refs (faces, rooms) -> pilot -> STOP 2 -> render -> edit -> review
+research (stories + ad breakdowns) -> setup -> concept -> script -> STOP 1 budget -> refs (faces, rooms) -> pilot -> STOP 2 -> render -> edit -> review
 -> captions -> final check -> STOP 3
 
 You build your OWN ad: this server teaches the method and gives you the tools to go from research to a finished,
@@ -36,21 +36,28 @@ Three stops for the member. Everything between stops runs without asking, inside
 3. Install ffmpeg (`brew install ffmpeg` on macOS, `winget install ffmpeg` on Windows). Running locally, the edit tools
    are built in; on a hosted server call `local_kit` once and save the files it returns.
 
-## 1. Research + concept
-Remake the skeleton of a proven ad (your own or a competitor's drama ad that is clearly scaling), never a 1:1 copy:
-keep the engine, change the story, setting and evidence object. Read what your live ads earn and where viewers drop,
-plus buyer reviews/comments for real words. Shortlist 3 concepts and let the member pick.
-Optional: map the reference ad shot by shot yourself: `review_pack video=<reference.mp4>` and `words` on it, then
-note each shot's length, who speaks, why it cuts there (free).
-Rules: `drama://rules/concept-and-script`, `drama://playbook`.
+## 1. Research + concept (free, no keys)
+Every member ends up with their OWN story. Step-by-step guide: `drama://guide/research` (prompt `research`). In short:
+1. `research_product` (product name/URL; then again with pasted reviews, Q&A, comments): verbatim buyer words, pain
+   points, objections, gift occasions, angles, and a FACTS draft.
+2. `find_stories keywords=...`: 10 real stories from Reddit, ranked by drama score, tagged with engines. Inspiration
+   only: keep the emotional engine, invent the rest.
+3. Pick an engine (`drama://story-engines`) where the product does a real job in the story.
+4. Find 3 reference ads from 3 different advertisers (Meta Ad Library / TikTok search links in the guide) and
+   `breakdown_ad` each: shots, pacing, frames, transcript, and a BREAKDOWN.md you fill by looking at the frames.
+5. `remix_plan`: a beat skeleton with timing + 3 directions on 3 different engines fitted to your FACTS. Keep only the
+   structure and pacing; change the engine details, characters, setting, evidence object and every line.
+Shortlist 3 concepts and let the member pick. Rules: `drama://rules/concept-and-script`, `drama://playbook`.
 
 ## 2. Script
 Write `ads/<slug>/SCRIPT.md` in the engine format (`drama://templates/script`, worked example in
 `drama://examples/script` with its facts in `drama://examples/facts`). Mostly dialogue, lines of 2-8 words, one
 buyer. No target length. Never ship the first draft:
-1. `script_check script_text=... facts_text=...` until no FAIL.
-2. One script-doctor pass (rules in `drama://rules/concept-and-script`): quote each weak line, smallest fix.
-3. Read it aloud in your head: anything that sounds like AI gets rewritten. Re-run the check.
+1. `originality_check script_text=... reference_path=<reference words.json>` for each reference ad: must read
+   `original` (no shared run of 10+ words, under 8% shared 5-word sequences, no shared names).
+2. `script_check script_text=... facts_text=... reference_path=...` until no FAIL.
+3. One script-doctor pass (rules in `drama://rules/concept-and-script`): quote each weak line, smallest fix.
+4. Read it aloud in your head: anything that sounds like AI gets rewritten. Re-run the check.
 
 ## 3. STOP 1 (member): every spoken line + one budget
 1. `estimate script_text=... slug=<slug>` (no network). It returns `stop1_md` (every spoken line + the table).
@@ -137,7 +144,7 @@ Send `out/final.mp4`, runtime, total spend vs budget, and one line for the learn
 reference, results at 7 and 14 days).
 
 ## Reference resources
-- `drama://method` (this guide), `drama://guide/editing`, `drama://guide/review`, `drama://playbook`
+- `drama://method` (this guide), `drama://guide/research`, `drama://story-engines`, `drama://guide/editing`, `drama://guide/review`, `drama://playbook`
 - `drama://rules/concept-and-script`, `drama://rules/video-prompting`, `drama://rules/production`
 - `drama://templates/script`, `drama://templates/facts`, `drama://templates/edl`
 - `drama://examples/script`, `drama://examples/facts`

@@ -95,9 +95,10 @@ async def main():
         tools = sorted(t.name for t in (await c.list_tools()).tools)
         print("tools:", tools)
         ok({"cut", "sync_check", "captions", "review_pack", "download", "words", "frames", "list_models", "render_clip", "make_image",
-            "start_here", "estimate", "budget"} <= set(tools), f"stdio list_tools ({len(tools)}) incl. local edit tools")
+            "start_here", "estimate", "budget", "find_stories", "research_product", "breakdown_ad", "remix_plan",
+            "originality_check"} <= set(tools), f"stdio list_tools ({len(tools)}) incl. local edit + research tools")
         d = data(await c.call_tool("start_here", {}))
-        ok(d["mode"] == "local" and d["member"] == "local" and d["next"]["stage"] == "setup", "start_here (local mode)",
+        ok(d["mode"] == "local" and d["member"] == "local" and d["next"]["stage"] == "research", "start_here (local mode)",
            d["workflow"])
         ok(d["keys"] == {"kie": False, "openai": False} and "KIE_API_KEY" in d["note"],
            "start_here sees no keys, points at the env block", d["note"][:80])
@@ -126,6 +127,77 @@ async def main():
            "get_prompt edit_video carries the editing guide")
         g = (await c.read_resource("drama://guide/editing")).contents[0].text
         ok("# Editing guide" in g and "-nostdin" in g and "1080x1920" in g, "resource drama://guide/editing")
+        # ---------------- research tools (free, no keys; network blocked by DRAMA_STUDIO_OFFLINE)
+        rs = data(await c.call_tool("start_here", {"stage": "research"}))
+        ok(rs["current"]["tools"] == ["research_product", "find_stories", "breakdown_ad", "remix_plan"]
+           and rs["next"]["stage"] == "setup" and rs["workflow"].startswith("research -> setup"),
+           "start_here: research is the first stage", rs["workflow"][:40])
+        ok("research" in prompts and "remix_plan" in prompts, "research + remix_plan prompts listed")
+        rr = (await c.read_resource("drama://guide/research")).contents[0].text
+        ok("# Research guide" in rr and "originality_check" in rr and "facebook.com/ads/library" in rr,
+           "resource drama://guide/research")
+        se = (await c.read_resource("drama://story-engines")).contents[0].text
+        ok(se.count("\n## ") == 12 and "How the product can drive the plot" in se, "resource drama://story-engines (12)")
+        pr = (await c.get_prompt("research", {"product": "engraved necklace"})).messages[0].content.text
+        ok("engraved necklace" in pr and "find_stories" in pr and "Story engines" in pr, "get_prompt research")
+        fs = data(await c.call_tool("find_stories", {"keywords": "gift, grandma"}))
+        ok(fs.get("blocked") and fs["stories"] == [] and "offline" in fs["reason"] and fs["fallback"]["json_urls"],
+           "find_stories offline: blocked -> URLs for the agent, nothing invented", fs["fallback"]["json_urls"][0][:70])
+        lst = {"kind": "Listing", "data": {"children": [{"kind": "t3", "data": {
+            "id": "a1", "title": "My MIL screamed at my wedding and my husband finally cut her off",
+            "selftext": "Turns out she planned it with my sister in law.", "score": 900, "num_comments": 400,
+            "subreddit": "JUSTNOMIL", "permalink": "/r/JUSTNOMIL/comments/a1/x/"}}]}}
+        fs = data(await c.call_tool("find_stories", {"keywords": "wedding", "reddit_json": json.dumps(lst)}))
+        ok(fs["count"] == 1 and "in_law" in fs["stories"][0]["engines"] and fs["stories"][0]["drama_score"] > 30,
+           "find_stories ranks pasted reddit_json", f"drama {fs['stories'][0]['drama_score']}")
+        d = data(await c.call_tool("research_product", {"product": "engraved necklace",
+                                                        "url": "https://www.amazon.com/dp/B0ABCDEFGH"}))
+        ok(d.get("needs_text") and any("filterByStar=critical" in u["url"] for u in d["urls"]),
+           "research_product without text: plan with exact URLs")
+        rev = ("5 stars. Bought it for my mom's birthday and she cried. She never takes it off.\n\n"
+               "1 star. Looked cheap and broke after two weeks. Not worth the price.\n\n"
+               "5 stars. In memory of my grandmother who passed away. I keep her close every day.")
+        d = data(await c.call_tool("research_product", {"product": "engraved necklace", "text": rev,
+                                                        "project_dir": str(proj)}))
+        ok(d.get("facts_path", "").endswith("FACTS.md") and pathlib.Path(d["facts_path"]).is_file()
+           and d["gift_occasions"] and d["objections"] and not d["proof_claims"],
+           "research_product with text: FACTS draft written, no invented proof", d.get("facts_path", d.get("error")))
+        d2 = data(await c.call_tool("research_product", {"product": "engraved necklace", "text": rev,
+                                                         "project_dir": str(proj)}))
+        ok(d2["facts_path"].endswith("FACTS.draft.md"), "existing FACTS.md is never overwritten")
+        ref_vid = proj / "refs-src" / "ref.mp4"
+        ref_vid.parent.mkdir(parents=True)
+        parts = []
+        for i, (src, du) in enumerate((("testsrc=s=360x640:r=24", 2), ("color=c=blue:s=360x640:r=24", 2),
+                                       ("testsrc2=s=360x640:r=24", 2))):
+            pp = ref_vid.parent / f"p{i}.mp4"
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", f"{src}:d={du}", "-f",
+                            "lavfi", "-i", f"sine=f=300:d={du}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a",
+                            "aac", "-ar", "44100", "-shortest", str(pp)], check=True)
+            parts.append(pp)
+        (ref_vid.parent / "l.txt").write_text("".join(f"file '{x}'\n" for x in parts))
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i",
+                        str(ref_vid.parent / "l.txt"), "-c", "copy", str(ref_vid)], check=True)
+        b = data(await c.call_tool("breakdown_ad", {"source": str(ref_vid), "project_dir": str(proj)}))
+        print("[breakdown_ad]", b.get("stats"), b.get("error", ""))
+        ok(b.get("shots") == 3 and pathlib.Path(b["breakdown_md"]).is_file() and pathlib.Path(b["shots_sheet"]).is_file()
+           and b["dir"].endswith("research/ref"), "breakdown_ad on a local video: 3 shots, files in research/<slug>/")
+        d = data(await c.call_tool("breakdown_ad", {"source": "https://www.tiktok.com/@x/video/7300000000000000002",
+                                                    "project_dir": str(proj)}))
+        ok("offline" in d.get("error", ""), "breakdown_ad URL: download blocked offline with a clear error")
+        rp = data(await c.call_tool("remix_plan", {"breakdown_path": b["breakdown_json"],
+                                                   "facts_path": d2["facts_path"], "target_s": 40}))
+        ok(len(rp.get("skeleton", [])) == 6 and len({x["engine"] for x in rp["directions"]}) == 3 and rp["rules"],
+           "remix_plan: skeleton + 3 directions on different engines", str([x["engine"] for x in rp["directions"]]))
+        ref_txt = proj / "refs-src" / "ref.txt"
+        ref_txt.write_text("You came to my wedding in white and smiled like you had already won the whole day.")
+        oc = data(await c.call_tool("originality_check", {
+            "script_text": "BEAT 1: Hall\nMAGGIE: You came to my wedding in white and smiled like you had already won.",
+            "reference_path": str(ref_txt)}))
+        ok(oc["verdict"] == "too_close" and oc["results"][0]["lines_to_rewrite"], "originality_check: too_close")
+        sc = data(await c.call_tool("script_check", {"script_text": script, "facts_text": facts,
+                                                     "reference_path": str(ref_txt)}))
+        ok(not sc["fails"] and sc["originality"]["verdict"] == "original", "script_check + reference: example is original")
         d = data(await c.call_tool("list_models", {}))
         ok("any model id" in d["note"] and "seedance-2.5" in d["video"], "list_models: recommended + any id", d["note"][:60])
         ok(set(d["image"]) == {"kie", "openai"} and GONE not in json.dumps(d).lower(),

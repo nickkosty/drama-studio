@@ -19,11 +19,12 @@ from starlette.responses import FileResponse, JSONResponse, Response
 
 from . import builders, db
 from .engine import cues as cues_mod, estimate as est_mod, images, kie, prices, script_check as sc_mod
+from .engine import originality as orig_mod, product as prod_mod, stories as stories_mod
 from .engine.scriptfmt import parse_script
 
 PKG = pathlib.Path(__file__).resolve().parent
 CONTENT, KIT, ASSETS = PKG / "content", PKG / "kit", PKG / "assets"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 RES = ("480p", "720p", "1080p")
 
 
@@ -41,8 +42,9 @@ def is_local():
 
 
 INSTRUCTIONS = """drama-studio teaches the drama-ad method and gives production tools so the member builds their OWN ad.
-Call `start_here` first (it returns the workflow and which tool to call next). Free tools: start_here, script_check,
-estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
+Call `start_here` first (it returns the workflow and which tool to call next). Research first (free): research_product,
+find_stories, breakdown_ad (runs locally), remix_plan, originality_check; every member ends up with their own story.
+Free tools: start_here, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
 X-OpenAI-Key) and render_clip (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
@@ -51,8 +53,9 @@ the member's price before a live run). Media is URL-in/URL-out; editing runs on 
 like a human editor (drama://guide/review, prompt review_video) and fix it."""
 
 LOCAL_INSTRUCTIONS = """drama-studio (local) teaches the drama-ad method and gives production tools so the member builds their
-OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). Free tools:
-start_here, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
+OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). Research
+first (free, no keys; drama://guide/research): research_product, find_stories, breakdown_ad, remix_plan,
+originality_check, so every member ends up with their own story, not a copy of one ad. Free tools: start_here, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
 caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, captions,
 review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
 prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
@@ -201,13 +204,21 @@ def _dry(v):
 # ---------------------------------------------------------------- method / start here
 
 STAGES = [
-    {"stage": "setup", "do": "Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts, "
-     "install the local kit once.", "tools": ["local_kit"], "member_stop": False},
-    {"stage": "concept", "do": "Research a proven drama ad + buyer reviews; shortlist 3 concepts (keep the engine, change "
-     "story/setting/evidence object); member picks one.", "tools": [],
-     "member_stop": False, "read": ["drama://playbook", "drama://rules/concept-and-script"]},
-    {"stage": "script", "do": "Write SCRIPT.md in the engine format; script_check until no FAIL; one script-doctor pass; "
-     "read it aloud.", "tools": ["script_check"], "member_stop": False,
+    {"stage": "research", "do": "Find YOUR story before anything else (free, no keys; drama://guide/research): "
+     "research_product (buyer words -> FACTS draft) -> find_stories (10 real stories, different engines) -> pick an "
+     "engine (drama://story-engines) -> find 3 reference ads (Meta Ad Library / TikTok search URLs in the guide) -> "
+     "breakdown_ad each and fill BREAKDOWN.md by looking at the frames -> remix_plan (skeleton + 3 directions on 3 "
+     "engines). Keep structure and pacing only; every member's story, people, setting and lines are their own.",
+     "tools": ["research_product", "find_stories", "breakdown_ad", "remix_plan"], "member_stop": False,
+     "read": ["drama://guide/research", "drama://story-engines"]},
+    {"stage": "setup", "do": "Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
+     "(start from the research_product draft), install the local kit once.", "tools": ["local_kit"], "member_stop": False},
+    {"stage": "concept", "do": "From remix_plan's 3 directions (3 different engines) and your stories, shortlist 3 "
+     "concepts with your own people, setting and evidence object; member picks one.", "tools": ["remix_plan"],
+     "member_stop": False, "read": ["drama://playbook", "drama://rules/concept-and-script", "drama://story-engines"]},
+    {"stage": "script", "do": "Write SCRIPT.md in the engine format on the remix skeleton; originality_check against "
+     "each reference transcript (must be original); script_check (with reference_path) until no FAIL; one "
+     "script-doctor pass; read it aloud.", "tools": ["originality_check", "script_check"], "member_stop": False,
      "read": ["drama://templates/script", "drama://examples/script"]},
     {"stage": "stop1", "do": "estimate -> show every spoken line + the budget -> member says yes -> budget approve "
      "member_confirmed=true.", "tools": ["estimate", "budget"], "member_stop": True},
@@ -255,8 +266,8 @@ def _stages():
                 "review": ["review_pack", "frames", "words", "sync_check", "cut"],
                 "captions": ["words", "captions"]}.get(st["stage"], [])
         if st["stage"] == "setup":
-            st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts, "
-                        "check ffmpeg is installed (ffmpeg -version).")
+            st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
+                        "(start from the research_product draft), check ffmpeg is installed (ffmpeg -version).")
         elif st["stage"] == "review":
             st["do"] = ("Your AI reviews the cut like a human editor (drama://guide/review, prompt review_video): "
                         "review_pack and OPEN every sheet; frames cuts=true and look at every cut; words on the cut vs "
@@ -311,7 +322,7 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
                     "you edit the video yourself (drama://guide/editing): words, frames, review_pack, cut, sync_check "
                     "and captions do the precise parts (need ffmpeg)." if is_local() else
                     "Media is URL-in/URL-out; editing runs locally with the kit (local_kit).")],
-               "resources": ["drama://method", "drama://guide/editing", "drama://guide/review", "drama://playbook", "drama://rules/concept-and-script",
+               "resources": ["drama://method", "drama://guide/research", "drama://story-engines", "drama://guide/editing", "drama://guide/review", "drama://playbook", "drama://rules/concept-and-script",
                              "drama://rules/video-prompting", "drama://rules/production", "drama://templates/script",
                              "drama://templates/facts", "drama://templates/edl", "drama://examples/script",
                              "drama://examples/facts", "drama://kit/recipes", "drama://kit/files"]}
@@ -350,10 +361,21 @@ async def start_here(ctx: Context, stage: str = "") -> dict[str, Any]:
 @mcp.tool(description="Free lint of a drama ad script (engine format: `BEAT n: place [tags]`, `NAME: line`, plain action "
           "sentences, `VO:`, `On screen:`). Checks talk runs, non-events, long lines, narration, beat length, ad-sounding "
           "hook, close (brand + offer + where to buy), hard words. Pass your FACTS text so brand/offer checks work. "
-          "Fix every FAIL before Stop 1.")
-async def script_check(ctx: Context, script_text: str, facts_text: str = "") -> dict[str, Any]:
+          "Optional reference_text / reference_path (a reference ad's transcript): also runs originality_check and "
+          "FAILs when the script is too close. Fix every FAIL before Stop 1.")
+async def script_check(ctx: Context, script_text: str, facts_text: str = "", reference_text: str = "",
+                       reference_path: str = "") -> dict[str, Any]:
     def fn(member, h):
         r = sc_mod.check(script_text, facts_text)
+        refs = _refs(reference_text, reference_path)
+        if refs:
+            oc = orig_mod.check_many(script_text, refs, _facts_ignore(facts_text))
+            r["originality"] = oc
+            if oc["verdict"] == "too_close":
+                r["fails"] = list(r["fails"]) + [f"too close to {oc['worst']}: " + "; ".join(
+                    next(x for x in oc["results"] if x["label"] == oc["worst"])["reasons"]) +
+                    " (rewrite originality.results[].lines_to_rewrite)"]
+                r["ok"] = False
         r["text"] = sc_mod.render_text("SCRIPT", r)
         r["next"] = ("fix every FAIL, then one script-doctor pass (drama://rules/concept-and-script), then estimate"
                      if r["fails"] else "script-doctor pass on the WARN lines, then estimate for Stop 1")
@@ -807,6 +829,156 @@ async def task_status(ctx: Context, task_id: str) -> dict[str, Any]:
     return await _call(ctx, "task_status", lambda m, h: _task_status(m, h, task_id))
 
 
+# ---------------------------------------------------------------- research: stories, product, ad breakdowns (free)
+
+def _local_path(p, what):
+    """Paths only in local mode (files live on the member's machine); hosted mode takes text/URLs only."""
+    if not is_local():
+        raise ValueError(f"{what}: local file paths only work when drama-studio runs locally (stdio); paste the text "
+                         f"instead")
+    return _file(p, what)
+
+
+def _refs(reference_text="", reference_path="", other_paths=None):
+    refs = []
+    if (reference_text or "").strip():
+        refs.append(("reference", reference_text))
+    for i, p in enumerate([reference_path] + list(other_paths or [])):
+        if p:
+            f = _local_path(p, "reference_path" if i == 0 else "other_paths")
+            refs.append((f.name, _read(f)))
+    return refs
+
+
+def _facts_ignore(facts_text):
+    from .engine.scriptfmt import parse_facts, split_list
+    f = parse_facts(facts_text or "")
+    return [f.get("brand", ""), f.get("product", "")] + split_list(f.get("product words", ""))
+
+
+@mcp.tool(description="Find real STORIES to build your ad on (free, no keys): searches Reddit's public JSON across "
+          "drama-rich subs (AITA, TrueOffMyChest, relationship_advice, BestofRedditorUpdates, JUSTNOMIL, "
+          "entitledparents, MaliciousCompliance, pettyrevenge...) or the subs you pass, and ranks what it fetched by a "
+          "drama score (conflict, family/relationship roles, a reveal, a heated thread) + fit to your keywords and "
+          "engines (drama://story-engines). keywords: product/theme words (e.g. 'gift, grandma, wedding'). engines: "
+          "filter by engine ids. Returns title, sub, score, comments, url, a 300-char excerpt, engine tags and why it "
+          "fits. If Reddit blocks the request it searches the free PullPush Reddit archive instead (labelled); if both "
+          "fail it returns the exact URLs for your own browser/web tool: pass the raw JSON back as reddit_json to rank "
+          "it. Cached 24 h. Only fetched posts are returned. Stories are inspiration: change "
+          "names, details and setting; never copy text.")
+async def find_stories(ctx: Context, keywords: str = "", engines: list[str] | None = None,
+                       subs: list[str] | None = None, min_score: int = 50, limit: int = 10, timeframe: str = "year",
+                       use_cache: bool = True, reddit_json: str = "", allow_nsfw: bool = False) -> dict[str, Any]:
+    def fn(member, h):
+        return stories_mod.find(keywords, engines, subs, min_score, limit, timeframe, db.data_dir(), use_cache,
+                                reddit_json or None, allow_nsfw)
+    return await _call(ctx, "find_stories", fn)
+
+
+@mcp.tool(description="Build your FACTS draft from real buyer text (free, local text processing, no AI calls). "
+          "With text (pasted reviews, Q&A, comments): verbatim buyer phrases, pain points, objections (from negative "
+          "reviews), desires/outcomes, gift occasions, proof claims ONLY if present in the text, words buyers repeat, "
+          "and story angles mapped to engines; plus a FACTS.md draft (local mode with project_dir: written to "
+          "<project_dir>/FACTS.md, or FACTS.draft.md when FACTS.md exists). Without text: a research plan with exact "
+          "URLs (Amazon critical/recent reviews, Reddit, TikTok, YouTube) for your own browser/web tool; then call "
+          "again with the text.")
+async def research_product(ctx: Context, product: str = "", url: str = "", text: str = "",
+                           project_dir: str = "") -> dict[str, Any]:
+    def fn(member, h):
+        if not (text or "").strip():
+            out = prod_mod.plan(product, url)
+            out["next"] = "collect the text from these urls, then research_product again with text=..."
+            return out
+        a = prod_mod.analyze(text, product)
+        md = prod_mod.facts_md(a, product, url)
+        out = {**a, "facts_md": md}
+        if project_dir:
+            if not is_local():
+                raise ValueError("project_dir only works locally (stdio); hosted: save facts_md yourself")
+            d = pathlib.Path(project_dir).expanduser()
+            d.mkdir(parents=True, exist_ok=True)
+            dest = d / ("FACTS.draft.md" if (d / "FACTS.md").exists() else "FACTS.md")
+            dest.write_text(md, encoding="utf-8")
+            rd = d / "research"
+            rd.mkdir(exist_ok=True)
+            (rd / "product.json").write_text(json.dumps(a, indent=1))
+            out["facts_path"], out["research_json"] = str(dest.resolve()), str((rd / "product.json").resolve())
+        out["next"] = ("check the draft with the member, fill every <...> line (brand, offer, where to buy), then "
+                       "find_stories with the occasions/angles as keywords")
+        return out
+    return await _call(ctx, "research_product", fn)
+
+
+@mcp.tool(description="Break down ANY reference ad to learn its structure (free). source: a video URL (TikTok, "
+          "YouTube, Instagram, Facebook, direct mp4; downloaded with yt-dlp) or a local video path. Writes "
+          "<project_dir>/research/<slug>/: the video, ffprobe info, shot list (scene detection), one frame per shot + "
+          "shots sheet + hook strip (first 3 s), contact sheets, transcript (faster-whisper word times when installed, "
+          "else speech spans), breakdown.json and BREAKDOWN.md for YOU to fill by looking at the frames: hook, setup, "
+          "turn, product entry, payoff, close, who/where, engine. Returns paths + pacing stats (shots/min, avg shot, "
+          "length). Local mode only (runs on your machine, needs ffmpeg); hosted returns a plan.")
+async def breakdown_ad(ctx: Context, source: str, project_dir: str = "", slug: str = "", scene_threshold: float = 0.3,
+                       transcribe: str = "auto") -> dict[str, Any]:
+    def fn(member, h):
+        if not is_local():
+            return {"local_only": True, "source": source,
+                    "plan": ["breakdown_ad downloads and cuts video on your machine, so it runs in local mode: add "
+                             "drama-studio as a local (stdio) MCP server and call breakdown_ad there with the same "
+                             "source and your project_dir.",
+                             "No local server? Save the video yourself (yt-dlp '<url>' -o reference.mp4), run the kit's "
+                             "`python -m drama_kit pack reference.mp4` and `words`, and fill drama://guide/research "
+                             "step 6 by looking at the sheets.",
+                             "Then remix_plan with breakdown_json (the shots + pacing) and your FACTS."]}
+        from .engine import breakdown as bd_mod
+        if str(transcribe).lower() not in ("auto", "whisper", "silence", "none"):
+            raise ValueError("transcribe must be auto | whisper | silence | none")
+        thr = float(scene_threshold or 0.3)
+        if not 0.05 <= thr <= 0.9:
+            raise ValueError("scene_threshold must be between 0.05 and 0.9")
+        return bd_mod.run(source, project_dir, slug, thr, str(transcribe).lower())
+    return await _call(ctx, "breakdown_ad", fn)
+
+
+@mcp.tool(description="Turn a breakdown into a plan for a NEW story (free): a beat skeleton with timing proportions "
+          "(hook, setup, turn, product entry, payoff, close; scaled to target_s), pacing targets, the rules for "
+          "what to keep (structure, pacing) and what to change (engine details, characters, setting, evidence object, "
+          "dialogue), and 3 distinct directions on 3 different engines chosen from your FACTS. Pass breakdown_path "
+          "(local) or breakdown_json, and facts_text or facts_path. engines: force engine ids for the directions.")
+async def remix_plan(ctx: Context, breakdown_path: str = "", breakdown_json: dict[str, Any] | None = None,
+                     facts_text: str = "", facts_path: str = "", engines: list[str] | None = None,
+                     target_s: float = 0) -> dict[str, Any]:
+    def fn(member, h):
+        from .engine import breakdown as bd_mod
+        if breakdown_path:
+            bd = json.loads(_read(_local_path(breakdown_path, "breakdown_path")))
+        elif breakdown_json:
+            bd = breakdown_json
+        else:
+            raise ValueError("pass breakdown_path (from breakdown_ad) or breakdown_json")
+        ft = _read(_local_path(facts_path, "facts_path")) if facts_path else facts_text
+        bad = [e for e in (engines or []) if e not in stories_mod.ENGINES]
+        if bad:
+            raise ValueError(f"unknown engine(s) {bad}: pick from {', '.join(stories_mod.ENGINES)}")
+        out = bd_mod.remix(bd, ft, engines, target_s, bd_mod.reference_names(bd))
+        if not ft.strip():
+            out["warning"] = "no FACTS passed: directions are generic; pass facts_text for directions fitted to you"
+        return out
+    return await _call(ctx, "remix_plan", fn)
+
+
+@mcp.tool(description="Is your script your OWN story? (free) Compares script_text against a reference ad's transcript "
+          "(reference_text, or reference_path / other_paths locally: text, or words.json from words/breakdown_ad): "
+          "word 5-gram overlap %, longest shared phrase, shared character names, shared distinctive words. Verdict "
+          "original / too_close (over 8% overlap or any shared run of 10+ words) with the lines to rewrite.")
+async def originality_check(ctx: Context, script_text: str, reference_text: str = "", reference_path: str = "",
+                            other_paths: list[str] | None = None, facts_text: str = "") -> dict[str, Any]:
+    def fn(member, h):
+        refs = _refs(reference_text, reference_path, other_paths)
+        if not refs:
+            raise ValueError("pass reference_text or reference_path (the reference ad's transcript)")
+        return orig_mod.check_many(script_text, refs, _facts_ignore(facts_text))
+    return await _call(ctx, "originality_check", fn)
+
+
 # ---------------------------------------------------------------- captions + local kit
 
 @mcp.tool(description="Caption cues from word timings: words=[{w, s, e}] (seconds, from faster-whisper or any "
@@ -1030,6 +1202,8 @@ def run_stdio():
 
 RESOURCES = {
     "drama://method": ("method.md", "The method: start-here guide, research to final, 3 member stops"),
+    "drama://guide/research": ("research.md", "Research guide: product research -> buyer words -> 10 stories -> pick an "
+                               "engine -> 3 reference ads -> breakdown_ad -> remix_plan -> script -> originality_check"),
     "drama://guide/editing": ("editing.md", "Editing guide for the AI: watch the takes, decide every cut, write the "
                               "EDL, check sync and every cut frame, music, captions, final check, iterate"),
     "drama://guide/review": ("review.md", "Review guide for the AI: review the cut like a human editor (frame sheets, "
@@ -1060,6 +1234,12 @@ for _u, (_f, _d) in RESOURCES.items():
     _register_resource(_u, _f, _d)
 
 
+@mcp.resource("drama://story-engines", name="story-engines", description="12 generic drama engines: core conflict, "
+              "who wants what, typical turn, how a product can drive the plot, hook idea types", mime_type="text/markdown")
+def res_story_engines() -> str:
+    return stories_mod.engines_md()
+
+
 @mcp.resource("drama://kit/recipes", name="kit/recipes", description="Local kit install + exact ffmpeg recipes",
               mime_type="text/markdown")
 def res_kit_recipes() -> str:
@@ -1087,6 +1267,28 @@ def res_kit_file(name: str) -> str:
 def prompt_start_here() -> str:
     return ("Follow this method to help me make my OWN drama-style ad with the drama-studio tools. Start by calling "
             "start_here, then go stage by stage and stop at each member stop.\n\n" + _read(CONTENT / "method.md"))
+
+
+@mcp.prompt(name="research", description="Research first: buyer words -> real stories -> pick an engine -> break down "
+            "3 reference ads -> remix plan, so the ad is your own story")
+def prompt_research(product: str = "", project_dir: str = "") -> str:
+    return (f"Run the research stage for {product or 'my product'} with the drama-studio tools"
+            f"{(' in ' + project_dir) if project_dir else ''}. Follow this guide step by step, ask me one decision at a "
+            "time (which story, which engine, which direction), and never copy a story or an ad: keep only the "
+            "structure and pacing, everything else is mine.\n\n" + _read(CONTENT / "research.md")
+            + "\n\n" + stories_mod.engines_md())
+
+
+@mcp.prompt(name="remix_plan", description="Write a NEW story on a reference ad's structure: skeleton + 3 directions "
+            "on 3 engines, then originality_check")
+def prompt_remix_plan(breakdown_path: str = "", facts: str = "") -> str:
+    return ("Call remix_plan with " + (f"breakdown_path={breakdown_path}" if breakdown_path else "the breakdown")
+            + " and my FACTS. Show me the 3 directions as one-paragraph pitches (each a different engine, its own "
+            "people, setting and evidence object) and ask me to pick one. Then write SCRIPT.md on the skeleton "
+            "(drama://templates/script), run originality_check against the reference transcript until the verdict is "
+            "original, then script_check with reference_path. Keep only the structure and pacing of the reference."
+            "\n\nRules:\n- " + "\n- ".join(__import__("drama_studio.engine.breakdown", fromlist=["x"]).REMIX_RULES)
+            + f"\n\n## FACTS\n{facts or '(read FACTS.md)'}")
 
 
 @mcp.prompt(name="write_script", description="Write a drama ad script from your concept + FACTS, then lint it")

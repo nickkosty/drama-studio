@@ -36,7 +36,8 @@ Call drama-studio start_here and walk me through making my first ad.
 
 ## How it works
 
-1. **Idea:** your AI helps you research the product and pick a story.
+1. **Research and idea:** your AI reads real reviews of your product, finds real stories, breaks down ads that work,
+   and helps you pick a story that is yours.
 2. **Script:** it writes the script with you and checks it.
 3. **Stop 1, budget:** it shows every line and what the ad will cost. **Nothing is spent until you say yes.**
 4. **Characters and rooms:** it makes the reference images (on Kie, OpenAI, or paste prompts into ChatGPT yourself).
@@ -46,6 +47,23 @@ Call drama-studio start_here and walk me through making my first ad.
 8. **Captions:** burned in, ready to post.
 
 A full ad usually costs **$8 to $13** in Kie credits, billed to your own Kie account.
+
+## Research and ad breakdowns
+
+Free, no keys. The point: every ad ends up with its own story, not a copy of someone else's.
+
+- **Your buyers' words:** `research_product` gives your AI the links to collect real reviews and comments, then pulls
+  out the words buyers use, their complaints, the occasions they buy for, and drafts your FACTS.
+- **Real stories:** `find_stories` searches Reddit (or a free Reddit archive when Reddit blocks it) for real drama
+  stories that fit your product and scores them.
+  Use them as inspiration only: new names, new details, new setting.
+- **Ads that work:** paste any ad link (TikTok, YouTube, Instagram, Facebook) into `breakdown_ad`. It downloads it,
+  splits it into shots, saves frames and a transcript, and measures the pacing. Your AI looks at it and writes down
+  the hook, the turn, where the product comes in, and the close.
+- **Your own version:** `remix_plan` keeps only the structure and pacing and gives you 3 different story directions.
+  `originality_check` tells you if your script is too close to the ad you studied.
+
+Ask your AI: "Do the research stage for my product." Guide: `drama://guide/research`.
 
 ## Common questions
 
@@ -153,8 +171,13 @@ once, then restart your client.
 | Tool | What it does | Cost |
 |---|---|---|
 | `start_here` | Workflow + rules + which tool to call next (`stage=` for one stage) | free |
+| `research_product` | Links to collect reviews, then buyer words, complaints, occasions, angles + a FACTS draft | free |
+| `find_stories` | Real Reddit drama stories ranked by drama score and fit to your product | free |
+| `breakdown_ad` | Any ad link or file -> shots, frames, transcript, pacing + a breakdown to fill (runs locally) | free |
+| `remix_plan` | Structure + timing from a breakdown, and 3 new story directions on different engines | free |
+| `originality_check` | Is your script too close to a reference ad? Overlap, copied phrases, shared names | free |
 | `list_models` | Recommended models + prices, and how to use any other model id | free |
-| `script_check` | Lint a script (talk runs, non-events, long lines, narration, ad-sounding hook, close, hard words) | free |
+| `script_check` | Lint a script (talk runs, non-events, long lines, narration, ad-sounding hook, close, hard words; optional originality vs a reference) | free |
 | `estimate` | Stop 1: takes, models, seconds, credits, re-roll room, total + `stop1_md` | free |
 | `budget` | `status` / `approve` (needs `member_confirmed=true`) / `mark_failed` / `kie_credits` | free |
 | `build_character_prompt` | Face lock -> full body -> 3-panel sheet prompts | free |
@@ -174,8 +197,8 @@ once, then restart your client.
 | `download` | Save a result URL to a local file before it expires | free |
 | `local_kit` | The same edit kit as a standalone Python package for your shell | free |
 
-**Prompts:** `start_here`, `write_script`, `stop1_approval`, `edit_video`, `review_video`, `video_prompt_rules`.
-**Resources:** `drama://method`, `drama://guide/editing`, `drama://guide/review`, `drama://playbook`, `drama://rules/{concept-and-script,video-prompting,production}`,
+**Prompts:** `start_here`, `research`, `remix_plan`, `write_script`, `stop1_approval`, `edit_video`, `review_video`, `video_prompt_rules`.
+**Resources:** `drama://method`, `drama://guide/research`, `drama://story-engines`, `drama://guide/editing`, `drama://guide/review`, `drama://playbook`, `drama://rules/{concept-and-script,video-prompting,production}`,
 `drama://templates/{script,facts,edl}`, `drama://examples/{script,facts}`, `drama://kit/recipes`,
 `drama://kit/files`, `drama://kit/file/{name}`.
 
@@ -223,6 +246,8 @@ uv sync
 uv run drama-studio --help
 uv run python tests/stdio_test.py        # local stdio mode, zero paid calls
 uv run python tests/e2e_test.py          # hosted mode, zero paid calls
+uv run python tests/research_test.py     # research tools offline (fixtures + synthetic video)
+uv run python tests/live_reddit_smoke.py # optional, live Reddit (not part of CI)
 ```
 `DRAMA_STUDIO_OFFLINE=1` makes every Kie/OpenAI call and upload refuse (the tests use it).
 
@@ -252,7 +277,8 @@ src/drama_studio/
   db.py            SQLite: budgets, ledger, usage (+ member keys in hosted mode)
   admin.py         hosted member admin CLI
   builders.py      character / room / video prompt builders
-  engine/          script lint, estimate, prices, caption cues, Kie client, images (OpenAI stills)
+  engine/          script lint, estimate, prices, caption cues, Kie client, images (OpenAI stills),
+                   research: stories (engines + Reddit), product, breakdown (+ remix), originality
   content/         method, editing + review guides, playbook, rules, templates, fictional example
   kit/             drama_kit edit kit (cut, sync, words/speech, frames, captions, review pack, upload/download) + ffmpeg recipes
   assets/pad-2s.mp4  neutral 2 s clip for the cheaper with-video billing rate

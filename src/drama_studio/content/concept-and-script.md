@@ -1,8 +1,9 @@
 # Concept and script rules
 
 ## Concept
-- Start from a proven ad (your top spender, or a drama ad a competitor is clearly scaling) and keep its structure.
-  Change the story, setting and characters; never copy it 1:1.
+- Start from the structure of proven ads (break down 3 with `breakdown_ad`, then `remix_plan`): keep the structure
+  and pacing only. The story, engine details, people, setting, evidence object and every line are your own; check
+  with `originality_check` (drama://guide/research).
 - Break the reference down first: who wants what, what's at stake, what turns the scene, where the payoff lands.
 - Give the product a job in the story so it's more than a product shot.
 - One variable per test (see `drama://playbook`).
