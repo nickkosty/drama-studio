@@ -15,7 +15,7 @@ machine with your own provider keys.
 ```bash
 hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
-Other apps are below.
+It connects, lists the 22 tools and asks to enable them: press Enter (yes). Other apps are below.
 
 **3. Save your keys once** in your own terminal (hidden prompt, never pasted in chat):
 ```bash
