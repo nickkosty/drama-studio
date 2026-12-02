@@ -1,13 +1,16 @@
 """Local provider keys: saved once with `drama-studio setup` (hidden prompt) to ~/.drama-studio/keys.env (chmod 600).
 
-Env vars (KIE_API_KEY, OPENAI_API_KEY) still work and win over the file.
+Env vars (KIE_API_KEY, OPENAI_API_KEY, SCRAPECREATORS_API_KEY) still work and win over the file.
 Keys are read fresh on every call, so a key added later works without restarting the MCP client.
 """
 import getpass, os, pathlib
 
-NAMES = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY"}
+NAMES = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY", "scrapecreators": "SCRAPECREATORS_API_KEY"}
 LABELS = {"kie": "Kie.ai (renders, Kie images)  https://kie.ai/api-key",
-          "openai": "OpenAI (optional, OpenAI images)  https://platform.openai.com/api-keys"}
+          "openai": "OpenAI (optional, OpenAI images)  https://platform.openai.com/api-keys",
+          "scrapecreators": ("ScrapeCreators (optional, cheap: competitor ads from the Meta Ad Library, ~1 credit per "
+                             "30 ads; free path = paste Ad Library links)  https://scrapecreators.com")}
+ALIASES = {"scrapecreators": ("SCRAPE_CREATORS_API_KEY",)}   # other spellings people already have in their env
 SETUP_CMD = "uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup"
 
 
@@ -29,7 +32,10 @@ def _file() -> dict:
 
 def get(prov: str) -> str:
     name = NAMES[prov]
-    return (os.environ.get(name, "").strip() or _file().get(name, "")).strip()
+    v = os.environ.get(name, "").strip()
+    for alt in ALIASES.get(prov, ()):
+        v = v or os.environ.get(alt, "").strip()
+    return (v or _file().get(name, "")).strip()
 
 
 def save(values: dict) -> pathlib.Path:
@@ -54,7 +60,10 @@ def setup() -> int:
     vals = {}
     for prov, name in NAMES.items():
         have = "saved" if get(prov) else "not set"
-        v = getpass.getpass(f"{LABELS[prov]}\n  {name} [{have}]: ").strip()
+        try:
+            v = getpass.getpass(f"{LABELS[prov]}\n  {name} [{have}]: ").strip()
+        except EOFError:   # no more input (piped setup): keep the rest as they are
+            break
         if v:
             vals[name] = v
     p = save(vals)

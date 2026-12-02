@@ -235,16 +235,23 @@ def keys_cli_checks(tmp):
     (kh / "keys.env").write_text(f"KIE_API_KEY=test-file-kie-3333\n{GONE.upper()}_API_KEY={OLD_KEY}\n")
     r = cli(kh, "keys")
     line = r.stdout.strip()
-    ok(r.returncode == 0 and line.startswith("Keys: kie set, openai missing") and line.count(",") == 1,
-       "keys: only kie and openai, old extra key line ignored", line[:60])
-    r = cli(kh, "setup", stdin="\ntest-file-openai-4444\n")
+    ok(r.returncode == 0 and line.startswith("Keys: kie set, openai missing, scrapecreators missing")
+       and line.count(",") == 2, "keys: kie, openai, scrapecreators (optional); old extra key line ignored", line[:70])
+    r = cli(kh, "setup", stdin="\ntest-file-openai-4444\ntest-file-sc-5555\n")
     out = r.stdout + r.stderr
-    ok(r.returncode == 0 and "KIE_API_KEY" in out and "OPENAI_API_KEY" in out and out.count("[saved]") +
-       out.count("[not set]") == 2 and GONE not in out.lower(), "setup prompts for kie and openai only",
+    ok(r.returncode == 0 and "KIE_API_KEY" in out and "OPENAI_API_KEY" in out and "SCRAPECREATORS_API_KEY" in out
+       and "optional" in out and out.count("[saved]") + out.count("[not set]") == 3 and GONE not in out.lower()
+       and "test-file-sc-5555" not in out, "setup prompts for kie, openai and the optional scrapecreators key (hidden)",
        out.strip().splitlines()[-1][:70])
     saved = (kh / "keys.env").read_text()
     ok("KIE_API_KEY=test-file-kie-3333" in saved and "OPENAI_API_KEY=test-file-openai-4444" in saved
-       and OLD_KEY not in saved, "setup keeps kie, adds openai, drops the unused old line")
+       and "SCRAPECREATORS_API_KEY=test-file-sc-5555" in saved and OLD_KEY not in saved,
+       "setup keeps kie, adds openai + scrapecreators, drops the unused old line")
+    r = cli(kh, "setup", stdin="\n")
+    ok(r.returncode == 0 and "SCRAPECREATORS_API_KEY=test-file-sc-5555" in (kh / "keys.env").read_text(),
+       "setup with short input keeps every saved key (no crash at end of input)")
+    r = cli(kh, "keys")
+    ok("scrapecreators set" in r.stdout and "test-file-sc-5555" not in r.stdout, "keys: scrapecreators set, never printed")
 
 
 def update_checks(tmp):
@@ -319,11 +326,123 @@ async def update_server_checks(tmp):
         ok("update" not in d, "start_here: no update key when up to date")
 
 
+async def research_v2_checks(tmp):
+    """Research v2 over stdio: scrape_ads dry run + refusal without key + fallback URLs, manual paste, a 'live' run
+    with a fake key that the offline guard stops (no network), competitors, find_stories saving, digest citations,
+    import_results, the ideas loop, review decisions, and start_here stage=script showing the approved idea."""
+    import research_v2_fixtures as fx
+    home = tmp / "v2-home"
+    proj = tmp / "v2-project"
+    async with server(home) as c:
+        tools = {t.name for t in (await c.list_tools()).tools}
+        ok({"scrape_ads", "competitors", "research_digest", "import_results", "generate_ideas", "save_ideas",
+            "review_ideas"} <= tools, "stdio list_tools has the research v2 tools")
+        d = data(await c.call_tool("scrape_ads", {"query": "memorial gift", "project_dir": str(proj), "pages": 3,
+                                                  "max_pages": 2}))
+        ok(d["dry_run"] and d["plan"]["est_credits"] == 2 and not d["key_present"] and "fallback" in d
+           and "facebook.com/ads/library" in d["fallback"]["urls"][0]["url"] and "credits" in d["note"],
+           "scrape_ads meta: dry run by default, credit estimate, no key -> free Ad Library URLs",
+           d["fallback"]["urls"][0]["url"][:80])
+        d = data(await c.call_tool("scrape_ads", {"query": "memorial gift", "project_dir": str(proj), "dry_run": False}))
+        ok(d.get("error") == "refused" and "drama-studio setup" in d["reason"] and d["fallback"]["urls"],
+           "scrape_ads live without key: refused, points at setup + the free path")
+        d = data(await c.call_tool("scrape_ads", {"source": "tiktok", "query": "gift", "project_dir": str(proj)}))
+        ok(any("creativecenter" in u["url"] for u in d["urls"]) and d["credits"] == 0, "scrape_ads tiktok: URLs only")
+        d = data(await c.call_tool("scrape_ads", {"source": "manual", "pasted": fx.PASTED_CARDS, "name": "pasted",
+                                                  "project_dir": str(proj)}))
+        board = proj / "research" / "ads" / "manual" / "pasted" / "board.md"
+        ok(d["count"] == 3 and board.is_file() and d["top"][0]["why"] and any(
+            "new_and_scaling" in t["flags"] for t in d["top"]), "scrape_ads manual: pasted cards ranked + board.md saved")
+        d = data(await c.call_tool("scrape_ads", {"source": "manual", "pasted": json.dumps(fx.SEARCH_PAGE),
+                                                  "name": "gift search", "project_dir": str(proj)}))
+        ok(d["count"] == 3 and d["top"][0]["id"] == "2001", "scrape_ads manual: pasted ScrapeCreators JSON")
+        d = data(await c.call_tool("competitors", {"product": "engraved necklace", "project_dir": str(proj)}))
+        ok("engraved necklace gift" in d["keywords"] and any(p["page"] == "Other Gift Shop" for p in d["advertisers_seen"])
+           and d["free_urls"], "competitors suggest: keywords + advertisers seen in saved boards")
+        d = data(await c.call_tool("competitors", {"action": "save", "brands": ["Other Gift Shop",
+                                                   {"name": "Third Store", "page_id": "333"}],
+                                                   "keywords": ["engraved necklace"], "project_dir": str(proj)}))
+        st = (proj / "STYLE.md").read_text()
+        ok(d["ok"] and (proj / "research" / "competitors.json").is_file() and "Competitors to watch: Other Gift Shop, "
+           "Third Store" in st and "mode=page_id query='333'" in " ".join(d["next"]),
+           "competitors save: research/competitors.json + STYLE.md line")
+        lst = {"kind": "Listing", "data": {"children": [{"kind": "t3", "data": {
+            "id": "s1", "title": "My sister called my gift cheap at the family dinner and then read the note",
+            "selftext": "Turns out she had been jealous for years.", "score": 900, "num_comments": 400,
+            "subreddit": "TrueOffMyChest", "permalink": "/r/TrueOffMyChest/comments/s1/x/"}}]}}
+        d = data(await c.call_tool("find_stories", {"keywords": "gift", "reddit_json": json.dumps(lst),
+                                                    "project_dir": str(proj)}))
+        ok(d["count"] == 1 and (proj / "research" / "stories" / "stories.json").is_file(),
+           "find_stories with project_dir saves research/stories/stories.json")
+        await c.call_tool("research_product", {"product": "engraved necklace", "project_dir": str(proj), "text":
+                          "5 stars. She never takes it off.\n\n1 star. Too pricey for what it is.\n\n"
+                          "5 stars. I cried when I read the message."})
+        (proj / "ads" / "the-toast").mkdir(parents=True)
+        (proj / "ads" / "the-toast" / "SCRIPT.md").write_text("TITLE: The Toast\n\nBEAT 1: Kitchen\nA: Hi.\n")
+        r = data(await c.call_tool("import_results", {"pasted": fx.ADS_MANAGER_CSV, "source": "ads manager",
+                                                      "project_dir": str(proj)}))
+        ok(r["rank_by"] == "roas" and r["ads"][0]["linked"]["slug"] == "the-toast" and r["log_offer"]
+           and (proj / "research" / "results" / "results.json").is_file() and "logged" not in r,
+           "import_results: mapped, ranked, linked to ads/the-toast, offers to log (does not log yet)")
+        r = data(await c.call_tool("import_results", {"pasted": fx.ADS_MANAGER_CSV, "log_to_style": ["the-toast hook A"],
+                                                      "project_dir": str(proj)}))
+        st = (proj / "STYLE.md").read_text()
+        ok(len(r["logged"]) == 1 and "[the-toast hook A]" in st and "ROAS 2.67" in st,
+           "import_results log_to_style: logged to STYLE.md 'Hooks that worked FOR ME'")
+        dg = data(await c.call_tool("research_digest", {"project_dir": str(proj)}))
+        ok({"ad", "story", "buyer_quote", "result"} <= set(dg["counts"]) and "**A1**" in dg["digest_md"]
+           and (proj / "research" / "DIGEST.md").is_file() and "source:" in dg["digest_md"],
+           "research_digest: cited brief written to research/DIGEST.md", str(dg["counts"]))
+        g = data(await c.call_tool("generate_ideas", {"n": 5, "project_dir": str(proj)}))
+        ok(g["n"] == 5 and len(g["rules"]) >= 5 and "hooks" in g["schema"]["fields"] and g["evidence"]
+           and "save_ideas" in " ".join(g["instructions"]), "generate_ideas: evidence + schema + strict rules")
+        eids = [e["id"] for e in g["evidence"]]
+        base = {"product_role": "the proof", "cast": "two cousins, 40s", "setting": "a moving day", "length_s": 70,
+                "risk": "none"}
+        cards = [{**base, "title": f"Card {i}", "engine": e, "logline": f"Fresh plot {i} about a borrowed coat and a "
+                  f"missing photo album {i}", "hooks": [f"h1 {i} coat", f"h2 {i} album", f"h3 {i} question"],
+                  "why": [{"point": "proof", "cite": [eids[i % len(eids)]]}]}
+                 for i, e in enumerate(["betrayal", "betrayal", "rivalry", "grief_loss", "class_clash"])]
+        bad = [dict(x) for x in cards]
+        bad[2] = {**bad[2], "engine": "betrayal"}
+        d = data(await c.call_tool("save_ideas", {"cards": bad, "project_dir": str(proj)}))
+        ok(d.get("error") == "cards rejected" and "engine diversity" in json.dumps(d["problems"])
+           and not (proj / "research" / "IDEAS.md").exists(), "save_ideas: 3x one engine rejected, nothing saved")
+        d = data(await c.call_tool("save_ideas", {"cards": cards, "project_dir": str(proj)}))
+        ok(d.get("ok") and [x["id"] for x in d["saved"]] == ["I1", "I2", "I3", "I4", "I5"], "save_ideas: valid cards saved",
+           str(d)[:120])
+        rv = data(await c.call_tool("review_ideas", {"project_dir": str(proj)}))
+        ok(len(rv["ask"]) == 5 and rv["ask"][0]["choices"][0] == "approve" and rv["shortcut"]["max"] == 3
+           and "clarify" in rv["how"], "review_ideas show: cards + buttons per card + top-3 shortcut")
+        rv = data(await c.call_tool("review_ideas", {"action": "decide", "project_dir": str(proj), "decisions": [
+            {"id": "I3", "decision": "approve", "note": "yes, this one"}, {"id": "I1", "decision": "reject"}]}))
+        ok([x["id"] for x in rv["approved"]] == ["I3"] and "Decision: **approve**: yes, this one" in
+           (proj / "research" / "IDEAS.md").read_text(), "review_ideas decide: persisted to IDEAS.md")
+        sh = data(await c.call_tool("start_here", {"stage": "script", "project_dir": str(proj)}))
+        ok([x["id"] for x in sh["approved_ideas"]] == ["I3"] and "approved idea" in sh["current"]["do"],
+           "start_here stage=script reads the approved ideas")
+        rr = (await c.read_resource("drama://guide/ideation")).contents[0].text
+        pi = (await c.get_prompt("ideas", {"n": "8"})).messages[0].content.text
+        ok("# Ideation guide" in rr and "generate_ideas n=8" in pi and "review_ideas" in pi,
+           "resource drama://guide/ideation + prompt ideas")
+    async with server(home, {"SCRAPECREATORS_API_KEY": "test-fake-sc-key-7777"}) as c:
+        d = data(await c.call_tool("scrape_ads", {"query": "memorial gift", "project_dir": str(proj)}))
+        ok(d["key_present"] and "fallback" not in d, "scrape_ads dry run sees the saved key (not echoed)")
+        d = data(await c.call_tool("scrape_ads", {"query": "memorial gift", "project_dir": str(proj), "dry_run": False}))
+        ok(d.get("calls") == 0 and d["count"] == 0 and any("offline" in e for e in d["errors"]),
+           "scrape_ads live with a key: offline guard stops the call (no network in tests)", str(d.get("errors"))[:80])
+        sh = data(await c.call_tool("start_here", {}))
+        ok(sh["optional_keys"]["scrapecreators"] is True and sh["keys"] == {"kie": False, "openai": False},
+           "start_here: optional ScrapeCreators key shown separately")
+        ok("test-fake-sc-key-7777" not in json.dumps([d, sh]), "ScrapeCreators key never echoed")
+
+
 async def main():
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="drama-studio-stdio-"))
     keys_cli_checks(tmp)
     update_checks(tmp)
     await update_server_checks(tmp)
+    await research_v2_checks(tmp)
     home = tmp / "home"
     proj = tmp / "project"
     script = (CONTENT / "example-script.md").read_text()
@@ -374,9 +493,14 @@ async def main():
         ok("# Editing guide" in g and "-nostdin" in g and "1080x1920" in g, "resource drama://guide/editing")
         # ---------------- research tools (free, no keys; network blocked by DRAMA_STUDIO_OFFLINE)
         rs = data(await c.call_tool("start_here", {"stage": "research"}))
-        ok(rs["current"]["tools"] == ["research_product", "find_stories", "breakdown_ad", "remix_plan"]
-           and rs["next"]["stage"] == "setup" and rs["workflow"].startswith("research -> setup"),
-           "start_here: research is the first stage", rs["workflow"][:40])
+        ok(rs["current"]["tools"][:3] == ["research_product", "competitors", "scrape_ads"]
+           and {"breakdown_ad", "find_stories", "research_digest", "generate_ideas", "save_ideas", "review_ideas",
+                "import_results"} <= set(rs["current"]["tools"])
+           and rs["next"]["stage"] == "setup" and rs["workflow"].startswith("research -> setup")
+           and "use_pack" in rs["current"]["do"] and "review_ideas" in rs["current"]["do"]
+           and "drama://guide/ideation" in rs["current"]["read"],
+           "start_here: research stage = the v2 flow (pack -> product -> ads -> breakdowns -> stories -> digest -> "
+           "ideas -> review)", rs["workflow"][:40])
         ok("research" in prompts and "remix_plan" in prompts, "research + remix_plan prompts listed")
         rr = (await c.read_resource("drama://guide/research")).contents[0].text
         ok("# Research guide" in rr and "originality_check" in rr and "facebook.com/ads/library" in rr,

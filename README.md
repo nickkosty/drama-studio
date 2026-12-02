@@ -101,8 +101,8 @@ Call drama-studio start_here and walk me through making my first ad.
 
 ## How it works
 
-1. **Research and idea:** your AI reads real reviews of your product, finds real stories, breaks down ads that work,
-   and helps you pick a story that is yours.
+1. **Research and idea:** your AI reads real reviews of your product, finds competitor ads that are working and
+   breaks them down, finds real stories, then writes idea cards with the proof behind each one. You pick.
 2. **Script:** it writes the script with you and checks it.
 3. **Stop 1, budget:** it shows every line and what the ad will cost. **Nothing is spent until you say yes.**
 4. **Characters and rooms:** it makes the reference images (on your ChatGPT plan through Hermes, on Kie, or in any image app).
@@ -126,22 +126,36 @@ photos. You still pick your own story.
 (`list_packs` shows the packs; `use_pack` loads one into your project folder: it never overwrites your files and keeps
 every STYLE.md answer you already gave.)
 
-## Research and ad breakdowns
+## Research
 
-Free, no keys. The point: every ad ends up with its own story, not a copy of someone else's.
+Free. One optional key makes one step faster and costs very little. The point: every ad gets its own story, built
+on proof, not a copy of someone else's ad. Everything is saved in your project's `research/` folder.
 
-- **Your buyers' words:** `research_product` gives your AI the links to collect real reviews and comments, then pulls
-  out the words buyers use, their complaints, the occasions they buy for, and drafts your FACTS.
-- **Real stories:** `find_stories` searches Reddit (or a free Reddit archive when Reddit blocks it) for real drama
-  stories that fit your product and scores them.
-  Use them as inspiration only: new names, new details, new setting.
-- **Ads that work:** paste any ad link (TikTok, YouTube, Instagram, Facebook) into `breakdown_ad`. It downloads it,
-  splits it into shots, saves frames and a transcript, and measures the pacing. Your AI looks at it and writes down
-  the hook, the turn, where the product comes in, and the close.
-- **Your own version:** `remix_plan` keeps only the structure and pacing and gives you 3 different story directions.
-  `originality_check` tells you if your script is too close to the ad you studied.
+1. **Your buyers' words:** `research_product` gives your AI the links to collect real reviews and comments, then pulls
+   out the words buyers use, their complaints, the occasions they buy for, and drafts your FACTS.
+2. **Competitor ads that are working:** `competitors` suggests search words and the brands to watch. `scrape_ads`
+   finds their live video ads in the Meta Ad Library and ranks them: an ad that has run for weeks, or that the brand
+   copied many times, is making money. It flags ads that are **new and scaling** (launched in the last 2 weeks and
+   already copied a lot) and explains every score.
+   - **Free:** your AI opens the Ad Library links it gets and pastes what it finds back (`source=manual`).
+   - **Faster, optional:** add a [ScrapeCreators](https://scrapecreators.com) key in `drama-studio setup` and it pulls
+     the ads for you (about 1 credit per 30 ads; it always shows the cost first).
+   - TikTok: it gives your AI the TikTok Creative Center and search links to look through.
+3. **Break the best ones down:** `scrape_ads fetch_top=3` (or `breakdown_ad` with any ad link) downloads the video,
+   splits it into shots, saves frames and a transcript, and measures the pacing. Your AI looks at it and writes down
+   the hook, the turn, where the product comes in, and the close.
+4. **Real stories:** `find_stories` searches Reddit (or a free Reddit archive when Reddit blocks it) for real drama
+   stories that fit your product. Inspiration only: new names, new details, new setting.
+5. **Your results:** paste a results table from any dashboard (your ads manager, TikTok, a creator or affiliate
+   dashboard: open it yourself and copy or export the table) into `import_results`. It ranks your ads and can save
+   what worked and what flopped to your `STYLE.md`.
+6. **Digest and ideas:** `research_digest` puts it all on one page, with a source for every item. `generate_ideas`
+   has your AI write 10 idea cards (each one cites its proof, different story engines, a few outside your usual),
+   `save_ideas` checks them, and `review_ideas` lets you approve, tweak or reject each card with buttons.
+7. **Script:** the idea you approve becomes the script. `remix_plan` keeps only the structure and pacing of the ads
+   you studied, and `originality_check` tells you if your script is too close to one of them.
 
-Ask your AI: "Do the research stage for my product." Guide: `drama://guide/research`.
+Ask your AI: "Do the research stage for my product." Guides: `drama://guide/research`, `drama://guide/ideation`.
 
 ## Common questions
 
@@ -260,7 +274,14 @@ then restart your client, or re-add it with the command above.
 | `use_pack` | Load a brand pack: FACTS.md (or FACTS.pack.md), STYLE.md seed (only empty sections), real product photos into `refs/product/`; script_check then also checks the brand's never-say list | free |
 | `research_product` | Links to collect reviews, then buyer words, complaints, occasions, angles + a FACTS draft | free |
 | `find_stories` | Real Reddit drama stories ranked by drama score and fit to your product | free |
+| `competitors` | Search keywords + the advertisers that show up most for them; saves your competitor list | free |
+| `scrape_ads` | Competitor ads: Meta Ad Library (your optional ScrapeCreators key, dry run + cost first; or free links + paste), TikTok links, or pasted links/JSON -> ranked board with reasons; `fetch_top` breaks the best down | free / ScrapeCreators credits (your key) |
 | `breakdown_ad` | Any ad link or file -> shots, frames, transcript, pacing + a breakdown to fill (runs locally) | free |
+| `research_digest` | One evidence brief from your research folder (top ads, breakdowns, stories, buyer words, your results), every item cited | free |
+| `import_results` | Paste a results table from any platform -> per-ad metrics, ranking, links to your ads, optional log to STYLE.md | free |
+| `generate_ideas` | Evidence pack + rules for your AI to write N idea cards | free |
+| `save_ideas` | Checks the cards (schema, citations, engine spread, originality) and saves IDEAS.md | free |
+| `review_ideas` | You approve / tweak / reject each card with buttons; approved ideas feed the script | free |
 | `remix_plan` | Structure + timing from a breakdown, and 3 new story directions on different engines | free |
 | `originality_check` | Is your script too close to a reference ad? Overlap, copied phrases, shared names | free |
 | `list_models` | Recommended models + prices, and how to use any other model id | free |
@@ -372,7 +393,9 @@ src/drama_studio/
   admin.py         hosted member admin CLI
   builders.py      character / room / video prompt builders
   engine/          script lint, estimate, prices, caption cues, Kie client, images (OpenAI stills), style (STYLE.md),
-                   research: stories (engines + Reddit), product, breakdown (+ remix), originality
+                   research: stories (engines + Reddit), product, breakdown (+ remix), originality,
+                   adlib (competitor ads), results (results import), ideas (digest + idea cards)
+  research_v2.py   research tools: scrape_ads, competitors, research_digest, import_results, ideas loop
   content/         method, editing + review guides, playbook, rules, templates, fictional example
   music/           preset music beds (mp3) + presets.json (mood, swells, start, level)
   packs/<id>/      brand packs: pack.json, FACTS.md, STYLE.seed.md, RULES.md, photos/ (loader: engine/packs.py)

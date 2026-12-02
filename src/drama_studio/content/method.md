@@ -1,6 +1,6 @@
 # Drama ads: the method (start here)
 
-research (stories + ad breakdowns) -> setup -> concept -> script -> STOP 1 budget -> refs (faces, rooms) -> pilot -> STOP 2 -> render -> edit -> review
+research (competitor ads, breakdowns, stories, digest, idea cards the member picks) -> setup -> concept -> script -> STOP 1 budget -> refs (faces, rooms) -> pilot -> STOP 2 -> render -> edit -> review
 -> captions -> final check -> STOP 3
 
 You build your OWN ad: this server teaches the method and gives you the tools to go from research to a finished,
@@ -45,21 +45,30 @@ result (`my_style action=log_result`): the profile grows from your own numbers, 
 4. Install ffmpeg (`brew install ffmpeg` on macOS, `winget install ffmpeg` on Windows). Running locally, the edit tools
    are built in; on a hosted server call `local_kit` once and save the files it returns.
 
-## 1. Research + concept (free, no keys)
-Every member ends up with their OWN story. Step-by-step guide: `drama://guide/research` (prompt `research`). In short:
-1. `research_product` (product name/URL; then again with pasted reviews, Q&A, comments): verbatim buyer words, pain
+## 1. Research + ideas + concept (free; one optional cheap key)
+Every member ends up with their OWN story. Guides: `drama://guide/research` (prompt `research`) and
+`drama://guide/ideation` (prompt `ideas`). Everything lands in `<project>/research/`. In short:
+1. Setup first: `use_pack` when the member has a brand pack, and the STYLE.md interview (`my_style`).
+2. `research_product` (product name/URL; then again with pasted reviews, Q&A, comments): verbatim buyer words, pain
    points, objections, gift occasions, angles, and a FACTS draft.
-2. `find_stories keywords=...`: 10 real stories from Reddit, ranked by drama score, tagged with engines. Inspiration
-   only: keep the emotional engine, invent the rest.
-3. Pick an engine (`drama://story-engines`) where the product does a real job in the story.
-4. Find 3 reference ads from 3 different advertisers (Meta Ad Library / TikTok search links in the guide) and
-   `breakdown_ad` each: shots, pacing, frames, transcript, and a BREAKDOWN.md you fill by looking at the frames.
-5. `remix_plan`: a beat skeleton with timing + 3 directions on 3 different engines fitted to your FACTS. Keep only the
-   structure and pacing; change the engine details, characters, setting, evidence object and every line.
-Shortlist 3 concepts and let the member pick. Rules: `drama://rules/concept-and-script`, `drama://playbook`.
+3. Competitor ads: `competitors` (keywords + brands to watch), then `scrape_ads source=meta` with the member's optional
+   ScrapeCreators key (dry run first: show the credit estimate, ~1 credit per 30 ads) or, free, the Meta Ad Library
+   URLs it returns -> your browser -> `scrape_ads source=manual pasted=...`. Ranked by proof: days live + copies,
+   `new_and_scaling`, long-form bonus, with `why` per ad.
+4. Fetch + break down the top 3-5 (`scrape_ads fetch_top=3` locally, or `breakdown_ad` each) and fill each BREAKDOWN.md
+   by looking at the frames.
+5. `find_stories keywords=... project_dir=...`: real stories from Reddit, ranked by drama score, tagged with engines.
+   Inspiration only: keep the emotional engine, invent the rest.
+6. `import_results` if the member has run ads before (paste the table from any dashboard), then `research_digest`:
+   one cited evidence brief (`research/DIGEST.md`).
+7. `generate_ideas` -> write the idea cards -> `save_ideas` (citations, engine spread, originality are checked) ->
+   `review_ideas`: the member approves / tweaks / rejects each card with buttons.
+8. Concept: take an approved card; `remix_plan` on the closest breakdown gives the beat skeleton with timing. Keep only
+   the structure and pacing; change the engine details, characters, setting, evidence object and every line.
+Rules: `drama://rules/concept-and-script`, `drama://playbook`.
 
 ## 2. Script
-Write `ads/<slug>/SCRIPT.md` in the engine format (`drama://templates/script`, worked example in
+Write `ads/<slug>/SCRIPT.md` from the approved idea card (`start_here stage=script` lists them) in the engine format (`drama://templates/script`, worked example in
 `drama://examples/script` with its facts in `drama://examples/facts`). Mostly dialogue, lines of 2-8 words, one
 buyer. No target length. Never ship the first draft:
 1. `originality_check script_text=... reference_path=<reference words.json>` for each reference ad: must read
@@ -153,7 +162,7 @@ Send `out/final.mp4`, runtime, total spend vs budget, and one line for the learn
 reference, results at 7 and 14 days).
 
 ## Reference resources
-- `drama://method` (this guide), `drama://guide/research`, `drama://story-engines`, `drama://guide/editing`, `drama://guide/review`, `drama://playbook`
+- `drama://method` (this guide), `drama://guide/research`, `drama://guide/ideation`, `drama://story-engines`, `drama://guide/editing`, `drama://guide/review`, `drama://playbook`
 - `drama://rules/concept-and-script`, `drama://rules/video-prompting`, `drama://rules/production`
 - `drama://templates/script`, `drama://templates/facts`, `drama://templates/edl`
 - `drama://examples/script`, `drama://examples/facts`

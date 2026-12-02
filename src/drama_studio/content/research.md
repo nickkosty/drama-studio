@@ -1,10 +1,18 @@
 # Research guide: find your own story
 
 Goal: an ad that is YOURS. Real buyer words, a real human story as inspiration, the structure of ads that work, and
-a story, people, setting and lines nobody else has. Everything here is free and needs no keys.
+a story, people, setting and lines nobody else has. Everything here is free; one optional cheap key (ScrapeCreators)
+pulls competitor ads for you instead of copying them from the browser.
 
-research_product -> buyer words -> find 10 stories -> pick an engine -> 3 reference ads -> breakdown_ad each ->
-remix_plan -> write the script -> originality_check -> script_check
+setup/pack -> research_product -> competitor ads (scrape_ads, or paste) -> fetch + break down the top 3-5 ->
+find_stories -> research_digest -> generate_ideas -> member reviews (review_ideas) -> script -> originality_check +
+script_check -> Stop 1
+
+Everything lands in `<project>/research/` (ads, breakdowns, stories, product, results, DIGEST.md, IDEAS.md). The
+ideas part is its own guide: `drama://guide/ideation`.
+
+## 0. Setup first
+Brand pack if there is one (`use_pack`), then the STYLE.md interview (`my_style`). The research reads both.
 
 Ask the member one decision at a time: which story, which engine, which direction.
 
@@ -45,16 +53,35 @@ Read `drama://story-engines` (12 generic engines: core conflict, who wants what,
 the plot, hook idea types). Pick the engine where the product can do a real job in the story: be the evidence, the
 gift that turns the room, the answer to the objection. Prefer an engine your competitors are not already using.
 
-## 5. Find 3 reference ads
-Look for drama ads that are clearly running (several weeks live, many variations, many comments):
-- Meta Ad Library: https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=US&q=<keywords>&search_type=keyword_unordered&media_type=video
-- TikTok search: https://www.tiktok.com/search/video?q=<keywords>%20storytime
-- TikTok Creative Center top ads: https://ads.tiktok.com/business/creativecenter/inspiration/topads/pc/en
-- YouTube Shorts: https://www.youtube.com/results?search_query=<keywords>+short+film
-Use keywords for the category and the engine ("gift", "mother in law", "inheritance"), not one brand. Pick 3 ads
-from 3 different advertisers, ideally with 3 different engines: you learn structure, not one ad.
+## 5. Competitor ads that are working (competitors + scrape_ads)
+1. `competitors product="<product>" category="<category>"` returns search keywords (and a brand pack's competitor
+   keywords). After a first keyword search it also lists the advertisers that show up most: check them and save the
+   real competitors with `competitors action=save brands=[...] keywords=[...]`.
+2. **With the optional ScrapeCreators key** (`drama-studio setup` locally, `X-ScrapeCreators-Key` hosted):
+   `scrape_ads source=meta query="<keyword>"` (or `mode=brand query="<page name>"`, `mode=page_id query=<id>`).
+   It is a dry run first: show the member the credit estimate (~1 credit per page of ~30 ads; `max_pages` caps it),
+   then `dry_run=false`. Active ads, video only, country US by default.
+3. **Free path, no key:** the same call returns the exact Meta Ad Library URLs. Open them with your own browser
+   tool, copy the promising video ads (the Library ID or ad link, the advertiser, "Started running on <date>",
+   "N ads use this creative and text", the ad text) and paste it back with `scrape_ads source=manual pasted=...`.
+   Exported JSON works too. The URL shape (keyword search, live video ads):
+   https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=US&media_type=video&q=<keywords>&search_type=keyword_unordered
+   Other places to look by hand: TikTok Creative Center top ads
+   (https://ads.tiktok.com/business/creativecenter/inspiration/topads/pc/en), TikTok search
+   (https://www.tiktok.com/search/video?q=<keywords>%20storytime), YouTube Shorts.
+4. TikTok: `scrape_ads source=tiktok query=...` returns Creative Center top-ads and TikTok search URLs for your
+   browser; paste what you find as `source=manual`.
+5. Every ad is ranked by a proof score with the reasons in `why`:
+   - **days live** (1 point per 3 days, max 60): an ad still running after weeks is paying for itself,
+   - **copies** (20 points per doubling, max 80): brands duplicate the ads that scale,
+   - **new_and_scaling** (+25): launched in the last 14 days with 5+ copies, a fresh winner being pushed,
+   - **long_form** (+10): 45 s+ video, the drama format, once the length is known (fetch_top measures it).
+   The board is `research/ads/<source>/<slug>/board.md`. Show the member the top of it.
+6. Prefer 3-5 ads from different advertisers, ideally with different engines: you learn structure, not one ad.
 
-## 6. Break each one down (breakdown_ad)
+## 6. Break the top 3-5 down (scrape_ads fetch_top / breakdown_ad)
+`scrape_ads ... fetch_top=3` (local) downloads the top videos of a board and breaks each one down into
+`research/breakdowns/ad-<id>/` (media URLs expire after a few days: fetch soon after scraping). For any other ad:
 `breakdown_ad source="<ad URL or local file>" project_dir=<project>` (local mode) downloads it into
 `research/<slug>/`, measures it (length, shots, shots per minute, average shot, first cut), saves one frame per shot,
 a shots sheet, a hook strip of the first 3 s, contact sheets and a transcript (word times when faster-whisper is
@@ -65,25 +92,33 @@ Then OPEN `shots.jpg`, `hook-0-3s.jpg` and the pack sheets, read the transcript 
 evidence object, engine. Optionally write the beat times into `breakdown.json` (`beats`, `engine`) so remix_plan uses
 them. Describe it in neutral, generic terms.
 
-## 7. Remix plan (remix_plan)
+## 7. Digest and ideas
+`find_stories ... project_dir=<project>` saves the stories. If the member has run ads before, paste their results
+table into `import_results` (any platform). Then `research_digest` compiles one cited evidence brief
+(`research/DIGEST.md`), and the ideas loop starts: `generate_ideas` -> write the cards -> `save_ideas` (checks the
+citations, the engine spread and originality) -> `review_ideas` (the member approves / tweaks / rejects with buttons).
+Full guide: `drama://guide/ideation`.
+
+## 8. Remix plan (remix_plan)
 `remix_plan breakdown_path=research/<slug>/breakdown.json facts_path=FACTS.md` returns:
 - a skeleton: hook, setup, turn, product entry, payoff, close with timing proportions (scaled to `target_s`),
 - pacing targets (shots per minute, average shot, hook length),
 - the rules: keep ONLY structure and pacing; change engine details, characters, setting, evidence object, dialogue,
 - 3 directions on 3 different engines, chosen from your FACTS (two members get different directions).
-Pitch the 3 directions to the member in one paragraph each and let them pick one. Compare the 3 breakdowns: what
-they share is the structure worth keeping.
+With an approved idea card, use the skeleton for its beats and timing. Without one, pitch the 3 directions to the
+member in one paragraph each and let them pick one. Compare the breakdowns: what they share is the structure worth
+keeping.
 
-## 8. Write the script
-Write `ads/<slug>/SCRIPT.md` on the skeleton in the engine format (`drama://templates/script`, rules in
+## 9. Write the script
+Write `ads/<slug>/SCRIPT.md` from the approved idea (`start_here stage=script` lists them) on the skeleton in the engine format (`drama://templates/script`, rules in
 `drama://rules/concept-and-script`). Your people, your setting, your evidence object, your lines, your buyer's words.
 
-## 9. originality_check
+## 10. originality_check
 `originality_check script_text=... reference_path=research/<slug>/words.json` (or `reference_text=` with the
 transcript; `other_paths=[...]` for the other references). Too close = over 8% of your 5-word sequences appear in the
 reference, or any shared run of 10+ words. It lists the lines to rewrite and any shared character names. Rewrite in
 your own words until every reference reads `original`.
 
-## 10. script_check
+## 11. script_check
 `script_check script_text=... facts_text=... reference_path=...` until no FAIL (a too-close script is a FAIL), one
 script-doctor pass, then Stop 1 (`estimate`).

@@ -399,7 +399,295 @@ def test_packs():
        "photo_path only returns listed photos")
 
 
+# ---------------------------------------------------------------- Research v2 (offline: fixtures, fake fetchers)
+
+def test_adlib():
+    import research_v2_fixtures as fx
+    from drama_studio.engine import adlib
+    # cost plan + caps
+    pl = adlib.plan(["gift necklace", "memorial gift"], "keyword", "us", pages=50, max_pages=3)
+    ok(pl["est_credits"] == 6 and pl["pages_per_query"] == 3 and pl["requests"][0]["params"]["media_type"] == "VIDEO"
+       and pl["requests"][0]["params"]["status"] == "ACTIVE" and pl["requests"][0]["params"]["country"] == "US"
+       and pl["requests"][0]["endpoint"].endswith("/search/ads"), "plan: pages capped by max_pages, credits = pages",
+       str(pl["est_credits"]))
+    ok(adlib.plan(["x"], pages=99, max_pages=99)["pages_per_query"] == adlib.MAX_PAGES_CAP, "plan: hard cap 20 pages")
+    pb = adlib.plan(["Some Brand"], "brand")["requests"][0]
+    pp = adlib.plan(["12345"], "page_id")["requests"][0]
+    ok(pb["params"].get("companyName") == "Some Brand" and pp["params"].get("pageId") == "12345"
+       and pb["endpoint"].endswith("/company/ads"), "plan: brand -> companyName, page_id -> pageId")
+    # no key -> refused before any call
+    calls = []
+    try:
+        adlib.pull("", pl, fetch=lambda *a: calls.append(a))
+        ok(False, "pull without key refused")
+    except adlib.NoKey:
+        ok(not calls, "pull without key refused, no call made")
+    # fake fetcher: pagination with cursor, raw pages saved
+    pages = {None: fx.COMPANY_PAGE_1, "CUR2": fx.COMPANY_PAGE_2}
+    seen = []
+
+    def fake(key, path, params):
+        seen.append((path, dict(params)))
+        assert key == "test-sc-key"
+        return pages[params.get("cursor")]
+    got = adlib.pull("test-sc-key", adlib.plan(["111"], "page_id", pages=5, max_pages=5), TMP / "raw", fetch=fake,
+                     pause=0)
+    ok(got["calls"] == 2 and got["credits_charged"] == 2 and len(got["raw"]) == 6 and seen[1][1].get("cursor") == "CUR2"
+       and len(list((TMP / "raw").glob("*.json"))) == 2, "pull: follows the cursor, stops at the end, saves raw pages")
+    rows = adlib.normalize(got["raw"])
+    r1 = next(r for r in rows if r["id"] == "1001")
+    ok(len(rows) == 5 and r1["page"] == "Generic Jewelry Co" and r1["days_live"] in (119, 120, 121)
+       and r1["copies"] == 1 and r1["platforms"] == ["facebook", "instagram"] and r1["media"] == "video"
+       and r1["video_url"].endswith("1001.mp4") and r1["thumbnail"].endswith("1001_n.jpg") and r1["cta"] == "Shop Now"
+       and r1["landing_url"].endswith("/products/1001") and r1["ad_library_url"].endswith("?id=1001")
+       and "could not speak" in r1["body"], "normalize: every field from the ScrapeCreators shape", str(r1)[:120])
+    ok(next(r for r in rows if r["id"] == "1005")["media"] == "image", "normalize: image ads typed as image")
+    # rank
+    rk = adlib.rank(rows)
+    ids = [r["id"] for r in rk]
+    new = next(r for r in rk if r["id"] == "1002")
+    ok("new_and_scaling" in new["flags"] and any("NEW AND SCALING" in w for w in new["why"]),
+       "rank: launched 8 days ago with 12 copies -> new_and_scaling + reason", str(new["why"]))
+    ok("1004" not in ids and next(r for r in rk if r["id"] == "1003")["variants_seen"] == 2,
+       "rank: copies of one creative (collation_id) collapse to the best row", str(ids))
+    old = next(r for r in rk if r["id"] == "1001")
+    ok(old["days_live"] in (119, 120, 121) and old["score"] == round(old["days_live"] / 3, 1)
+       and any(f"live {old['days_live']} days: +" in w for w in old["why"]) and "proven_long_runner" in old["flags"],
+       "rank: days live points explained (~120 days -> ~+40)", str(old["why"][:2]))
+    ok(ids[0] == "1002" and rk[0]["rank"] == 1, "rank: new + scaling beats an old single-copy ad", str(ids))
+    s_long, why_long, fl = adlib.score({"days_live": 30, "copies": 2, "media": "video", "duration_s": 80})
+    s_short, _, _ = adlib.score({"days_live": 30, "copies": 2, "media": "video", "duration_s": 20})
+    ok("long_form" in fl and s_long == s_short + 10, "rank: long-form video bonus (+10 at 45 s+)", str(why_long[-1]))
+    # search shape + save + board
+    srows = adlib.normalize(fx.SEARCH_PAGE["searchResults"], query="gift")
+    saved = adlib.save(srows, TMP / "research", "meta", "gift necklace")
+    doc = json.loads(pathlib.Path(saved["ads_json"]).read_text())
+    board = pathlib.Path(saved["board_md"]).read_text()
+    ok(saved["ads_json"].endswith("research/ads/meta/gift-necklace/ads.json") and doc["count"] == 3
+       and "![thumb](" in board and "Ad Library](https://www.facebook.com/ads/library/?id=2001)" in board
+       and "Why:" in board and "new_and_scaling" in board, "save: ads.json + board.md with thumbnails, links, reasons")
+    # free fallback URLs
+    fb = adlib.fallback(["mother in law gift"])
+    u = fb["urls"][0]["url"]
+    ok(u.startswith("https://www.facebook.com/ads/library/?") and "active_status=active" in u and "media_type=video" in u
+       and "q=mother+in+law+gift" in u and "country=US" in u and "manual" in " ".join(fb["how"]),
+       "fallback: exact Meta Ad Library URL (active, video, keyword) + paste-back steps", u[:100])
+    ok("view_all_page_id=987" in adlib.meta_urls("987", "page_id")[0]["url"], "fallback: page id URL")
+    tt = adlib.tiktok_urls("gift")
+    ok(any("creativecenter" in x["url"] for x in tt) and any("tiktok.com/search" in x["url"] for x in tt),
+       "tiktok: Creative Center + search URLs")
+    # manual paste: copied Ad Library cards + a TikTok line
+    mr = adlib.parse_manual(fx.PASTED_CARDS)
+    m1 = next(r for r in mr if r["id"] == "3001")
+    m2 = next(r for r in mr if r["id"] == "3002")
+    m3 = next(r for r in mr if r["id"].startswith("u"))
+    ok(len(mr) == 3 and m1["days_live"] == 50 and m1["copies"] == 12 and m1["page"] == "Example Necklace Brand"
+       and m1["ad_library_url"].endswith("?id=3001") and "family went silent" in m1["body"],
+       "manual: Ad Library card -> start date, days live, copies, page, link, text", str(m1)[:120])
+    ok(m2["days_live"] == 6 and m2["copies"] == 8 and m2["duration_s"] == 82, "manual: second card + length")
+    ok(m3["days_live"] == 45 and m3["copies"] == 3 and "tiktok.com" in m3["video_url"], "manual: URL line with notes")
+    mrk = adlib.rank(mr)
+    ok("new_and_scaling" in next(r for r in mrk if r["id"] == "3002")["flags"], "manual: ranked the same way")
+    js = adlib.parse_manual(json.dumps(fx.SEARCH_PAGE))
+    ok(len(js) == 3 and js[0]["source"] == "manual" and js[0]["copies"] == 30, "manual: pasted ScrapeCreators JSON")
+    flat = adlib.parse_manual(json.dumps([{"url": "https://www.facebook.com/ads/library/?id=4001", "page": "X",
+                                           "days": 33, "copies": 2}]))
+    ok(flat[0]["id"] == "4001" and flat[0]["days_live"] == 33, "manual: pasted flat JSON rows")
+    try:
+        adlib.parse_manual("")
+        ok(False, "manual: empty refused")
+    except ValueError:
+        ok(True, "manual: empty paste refused")
+    # fetch_top: fake runner + the real breakdown pipeline on a local synthetic video
+    calls = []
+
+    def runner(src, proj, slug, out_dir):
+        calls.append((src, slug, str(out_dir)))
+        if "2002" in src:
+            raise RuntimeError("HTTP 403 expired")
+        return {"breakdown_json": str(out_dir / "breakdown.json"), "stats": {"total_s": 75.0}}
+    rk2 = adlib.rank(srows)
+    f = adlib.fetch_top(rk2, 2, str(TMP), runner, research_dir=TMP / "research")
+    ok(f["asked"] == 2 and f["ok"] == 1 and calls[0][1].startswith("ad-") and "/research/breakdowns/ad-" in calls[0][2]
+       and any(not x["ok"] and "expire" in x["fix"] for x in f["fetched"]),
+       "fetch_top: runs the pipeline per ad into research/breakdowns/, reports expired URLs")
+    vid = TMP / "fetch-src.mp4"
+    make_synthetic(vid)
+    real = adlib.fetch_top([{"id": "5001", "video_url": str(vid)}], 1, str(TMP / "proj"),
+                           lambda s_, p_, sl, od: bd.run(s_, p_, sl, transcribe="none", out_dir=od),
+                           research_dir=TMP / "proj" / "research")
+    bdj = TMP / "proj" / "research" / "breakdowns" / "ad-5001" / "breakdown.json"
+    ok(real["ok"] == 1 and bdj.is_file() and (bdj.parent / "BREAKDOWN.md").is_file(),
+       "fetch_top: real breakdown_ad pipeline writes research/breakdowns/ad-<id>/", str(real["fetched"][0])[:120])
+
+
+def test_results():
+    import research_v2_fixtures as fx
+    from drama_studio.engine import results as rs
+    cands = [{"slug": "the-toast", "title": "The Toast at Dinner", "kind": "ad folder"},
+             {"slug": "grandmas-last-letter", "title": "Grandma's Last Letter", "kind": "idea"}]
+    r = rs.import_rows(fx.CREATOR_TABLE, "creator dashboard", cands)
+    c = r["columns"]
+    ok(c["ad"] == "Video" and c["views"] == "Views" and c["revenue"] == "GMV" and c["orders"] == "Orders"
+       and c["earnings"] == "Est. commission" and c["date"] == "Posted", "results: creator-dashboard columns mapped",
+       str(c))
+    top = r["ads"][0]
+    ok(r["rank_by"] == "revenue" and top["ad"] == "The Toast at Dinner" and top["revenue"] == 1640.5
+       and top["orders"] == 41 and top["rows"] == 2 and top["views"] == 150000 and r["rows_skipped"] == 1,
+       "results: rows of one ad summed, Total row skipped, ranked by GMV", str(top)[:140])
+    g = next(a for a in r["ads"] if a["ad"].startswith("Grandma"))
+    ok(g["views"] == 45500 and top["linked"]["slug"] == "the-toast" and g["linked"]["slug"] == "grandmas-last-letter",
+       "results: 45.5K parsed; rows linked to drama-studio ads by fuzzy match")
+    ok(top["verdict"] == "worked" and r["ads"][-1]["verdict"] == "failed", "results: top/bottom third verdicts")
+    m = rs.import_rows(fx.ADS_MANAGER_CSV, "ads manager", cands, target_roas=1.5)
+    mc = m["columns"]
+    ok(mc["ad"] == "Ad name" and mc["spend"] == "Amount spent (USD)" and mc["clicks"] == "Link clicks"
+       and mc["ctr"].startswith("CTR") and mc["orders"] == "Purchases" and mc["revenue"] == "Purchases conversion value"
+       and mc["roas"].startswith("Purchase ROAS") and mc["date"] == "Reporting starts",
+       "results: ads-manager columns mapped", str(mc))
+    t = m["ads"][0]
+    ok(m["rank_by"] == "roas" and t["ad"] == "the-toast hook A" and t["spend"] == 150 and t["roas"] == 2.67
+       and t["ctr_pct"] == 1.83 and t["cpa"] == 15.0 and t["linked"]["slug"] == "the-toast" and t["verdict"] == "worked",
+       "results: ROAS / CTR / CPA computed from sums, linked by slug", str(t)[:160])
+    ok(next(a for a in m["ads"] if a["ad"] == "inheritance letter")["verdict"] == "failed"
+       and any(a["ad"] == "calm, private message" for a in m["ads"]), "results: ROAS below target = failed; quoted CSV")
+    md = rs.import_rows("| Ad | Spend | Revenue |\n|---|---|---|\n| one | $10 | $30 |\n| two | 10 | 5 |", "md")
+    ok(md["ads"][0]["ad"] == "one" and md["ads"][0]["roas"] == 3.0, "results: markdown table")
+    js = rs.import_rows(json.dumps([{"creative": "a", "cost": 5, "sales": 20}]), "json")
+    ok(js["ads"][0]["roas"] == 4.0, "results: JSON rows")
+    try:
+        rs.import_rows("foo,bar\n1,2", "x")
+        ok(False, "no ad column refused")
+    except ValueError as e:
+        ok("column_map" in str(e), "results: no ad-name column -> clear error")
+    ok(rs.import_rows("foo,bar\nx,2", "x", column_map={"ad": "foo", "orders": "bar"})["ads"][0]["orders"] == 2,
+       "results: column_map override")
+
+
+def _ideas_ws():
+    """A research workspace with ads, a breakdown with a transcript, stories, product words and results."""
+    import research_v2_fixtures as fx
+    from drama_studio.engine import adlib, results as rs
+    rd = TMP / "ws" / "research"
+    rows = adlib.normalize(fx.SEARCH_PAGE["searchResults"])
+    adlib.save(rows, rd, "meta", "gift")
+    b = rd / "breakdowns" / "ad-2001"
+    b.mkdir(parents=True)
+    line = ("You bought me a cheap chain for our anniversary and laughed about it in front of my whole family at "
+            "the restaurant last night")
+    (b / "breakdown.json").write_text(json.dumps({"source": "https://video.example.com/2001.mp4", "engine": "humiliation_flipped",
+        "transcript": {"mode": "faster-whisper", "lines": [{"s": 0.0, "e": 3.0, "text": line},
+                                                           {"s": 3.0, "e": 6.0, "text": "Then she read it."}]},
+        "pacing": {"total_s": 71.0, "shots": 30, "shots_per_min": 25.4}, "beats": {}}))
+    (b / "BREAKDOWN.md").write_text("- Hook (0-3 s): a calm accusation at dinner\n- The turn: <timestamp>\n")
+    (rd / "stories").mkdir(parents=True)
+    (rd / "stories" / "stories.json").write_text(json.dumps({"stories": [
+        {"title": "My aunt called my gift cheap", "url": "https://www.reddit.com/r/x/comments/1/", "drama_score": 70,
+         "engines": ["class_clash"], "excerpt": "..."}]}))
+    (rd / "product.json").write_text(json.dumps({"buyer_phrases": ["she never takes it off", "I cried when I read it"],
+                                                 "objections": [{"objection": "price", "quotes": ["too pricey"]}],
+                                                 "pain_points": []}))
+    r = rs.import_rows(fx.ADS_MANAGER_CSV, "ads manager")
+    (rd / "results").mkdir(parents=True)
+    (rd / "results" / "results.json").write_text(json.dumps(rs.merge(None, r)))
+    return rd
+
+
+def good_cards():
+    base = {"product_role": "the proof in the turn", "cast": "two sisters, 30s", "setting": "a garage sale",
+            "length_s": 60, "risk": "keep claims to FACTS"}
+    specs = [("second_chance", "A1"), ("second_chance", "S1"), ("grief_loss", "Q1"), ("class_clash", "R1"),
+             ("protective_parent", "A2")]
+    return [{**base, "title": f"Idea {i}", "engine": e,
+             "logline": f"Unique plot number {i} where a neighbor finds a box of letters under the stairs {i}",
+             "hooks": [f"Hook a{i} about the garage", f"Hook b{i} about the stairs", f"Hook c{i} question"],
+             "why": [{"point": "proof", "cite": [c]}]} for i, (e, c) in enumerate(specs, 1)]
+
+
+def test_digest_and_ideas():
+    from drama_studio.engine import ideas
+    rd = _ideas_ws()
+    style_txt = style.update(style.template(), {"engines": {"Prefer": "second_chance, grief_loss"},
+                                                "hooks_worked": "- 2026-11-01 [the-toast] \"calm line\": ROAS 3"})
+    dg = ideas.build_digest(rd, style_txt, "- Buyer's own words: \"worth every penny\", \"my mom loved it\"",
+                            str(rd.parent / "FACTS.md"), str(rd.parent / "STYLE.md"))
+    kinds = {e["kind"] for e in dg["evidence"]}
+    ok({"ad", "story", "buyer_quote", "objection", "result"} <= kinds, "digest: ads, stories, buyer words, results",
+       str(dg["counts"]))
+    ok(all(e["cite"].get("path") or e["cite"].get("url") for e in dg["evidence"]), "digest: every item has a citation")
+    a1 = next(e for e in dg["evidence"] if e["eid"] == "A1")
+    ok(a1["id"] == "2001" and a1["breakdown"]["engine"] == "humiliation_flipped" and "cheap chain" in a1["breakdown"]
+       ["hook_line"] and a1["breakdown"]["beats_filled"].get("hook") == "a calm accusation at dinner"
+       and a1["cite"]["url"].endswith("?id=2001") and a1["cite"]["breakdown"].endswith("breakdown.json"),
+       "digest: top ad carries its breakdown hook, engine, filled beats + citations")
+    ok(any(e["kind"] == "result" and e["cite"].get("section") == "Hooks that worked FOR ME" for e in dg["evidence"])
+       and any(e["kind"] == "buyer_quote" and e["cite"]["field"] == "Buyer's own words" for e in dg["evidence"]),
+       "digest: STYLE results + FACTS buyer words cited")
+    paths = ideas.save_digest(rd, dg)
+    md = pathlib.Path(paths["digest_md"]).read_text()
+    ok("**A1**" in md and "source: path:" in md and "Your results" in md, "digest: DIGEST.md written with sources")
+    refs = ideas.reference_texts(rd)
+    usual = ["second_chance", "grief_loss"]
+    v = ideas.validate(good_cards(), dg, refs, usual)
+    ok(v["ok"], "ideas: a valid set passes", str(v["errors"]))
+    bad = good_cards()
+    bad[3]["engine"] = bad[4]["engine"] = "second_chance"
+    v = ideas.validate(bad, dg, refs, usual)
+    msgs = json.dumps(v["errors"])
+    ok(not v["ok"] and "engine diversity" in msgs and "second_chance used 4 times" in msgs and "outside your usual" in msgs,
+       "ideas: engine diversity + outside-usual failures", msgs[:160])
+    bad = good_cards()
+    bad[0]["why"] = []
+    bad[1]["why"] = [{"point": "x", "cite": ["A99"]}]
+    v = ideas.validate(bad, dg, refs, usual)
+    msgs = json.dumps(v["errors"])
+    ok(not v["ok"] and "missing citation" in msgs and "not in the digest: A99" in msgs,
+       "ideas: missing citation + unknown citation failures", msgs[:160])
+    bad = good_cards()
+    bad[2]["hooks"][0] = ("You bought me a cheap chain for our anniversary and laughed about it in front of my whole "
+                          "family at the restaurant")
+    v = ideas.validate(bad, dg, refs, usual)
+    msgs = json.dumps(v["errors"])
+    ok(not v["ok"] and "originality: too close to breakdown ad-2001" in msgs, "ideas: originality failure vs a "
+       "reference transcript", msgs[:160])
+    bad = good_cards()
+    bad[0]["hooks"] = ["only one"]
+    bad[1]["engine"] = "made_up"
+    msgs = json.dumps(ideas.validate(bad, dg, refs, usual)["errors"])
+    ok("exactly 3" in msgs and "unknown engine" in msgs, "ideas: schema failures (hooks, engine)")
+    # save + review decisions persisted
+    new = ideas.save_ideas(rd, good_cards())
+    ok([c["id"] for c in new] == ["I1", "I2", "I3", "I4", "I5"] and (rd / "IDEAS.md").is_file(), "ideas: saved with ids")
+    r = ideas.decide(rd, [{"id": "I1", "decision": "approve", "note": "love the garage"},
+                          {"id": "i2", "decision": "tweak", "note": "older cast"}, {"id": "I3", "decision": "reject"},
+                          {"id": "I9", "decision": "approve"}, {"id": "I4", "decision": "maybe"}])
+    ok(len(r["recorded"]) == 3 and len(r["problems"]) == 2 and [c["id"] for c in r["approved"]] == ["I1"],
+       "review: approve / tweak / reject recorded, bad ids and decisions reported")
+    again = ideas.load_ideas(rd)
+    md = (rd / "IDEAS.md").read_text()
+    ok(next(c for c in again["ideas"] if c["id"] == "I1")["note"] == "love the garage" and "Decision: **approve**" in md
+       and "## Approved" in md and "Decision: **tweak**: older cast" in md and ideas.approved(rd)[0]["id"] == "I1",
+       "review: decisions + notes persisted in ideas.json and IDEAS.md")
+    more = ideas.save_ideas(rd, good_cards()[:1])
+    ok(more[0]["id"] == "I6", "ideas: later batches continue the ids")
+
+
+def test_v2_generic():
+    files = [ROOT / "src" / "drama_studio" / p for p in ("engine/adlib.py", "engine/results.py", "engine/ideas.py",
+                                                         "research_v2.py", "content/ideation.md", "content/research.md",
+                                                         "content/method.md")]
+    blob = " ".join(f.read_text().lower() for f in files)
+    ok(not any(b in blob for b in BRANDS), "research v2 code + docs have no brand / creator names")
+    ok(packs.meta("tulas").get("competitor_keywords") == ["morse code necklace", "name necklace", "memorial necklace",
+                                                          "personalized necklace"],
+       "tulas pack: competitor search keywords (no brand names)")
+
+
 if __name__ == "__main__":
+    test_adlib()
+    test_results()
+    test_digest_and_ideas()
+    test_v2_generic()
     test_style_prefs()
     test_packs()
     test_presets_and_wheel()

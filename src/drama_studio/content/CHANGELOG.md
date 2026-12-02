@@ -2,6 +2,14 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.7.0
+- Research v2: find competitor ads that are working. scrape_ads pulls live video ads from the Meta Ad Library with your own optional ScrapeCreators key (cheap, ~1 credit per 30 ads, always shows the cost first), or gives your AI the free Ad Library and TikTok links to paste back. Every ad is ranked by days live and copies, with a "new and scaling" flag and the reason for each score.
+- scrape_ads fetch_top breaks the best ads down for you (shots, frames, transcript). competitors suggests search words and the brands to watch.
+- Everything lands in your project's research/ folder. research_digest puts it on one page with a source for every item.
+- import_results: paste a results table from any dashboard; it ranks your ads, links them to the ads you made and can log what worked to STYLE.md.
+- Ideas loop: generate_ideas, save_ideas and review_ideas. Your AI writes idea cards backed by proof, they are checked (sources, story variety, originality), and you approve, tweak or reject each one with buttons. The idea you approve becomes the script.
+- drama-studio setup asks for the optional ScrapeCreators key (hosted: X-ScrapeCreators-Key header).
+
 ## 0.6.0
 - Phone order insert (phone_insert, free): when a character orders, cut to a REAL product page on a phone instead of an AI screen. The name is typed in letter by letter, no invented price, on your own green-screen hand photo or a clean built-in phone. With the Tulas pack you get the Tulas page with the name and its Morse code beads.
 - Cleaner cuts automatically: cut now removes the 1-3 stray flash frames generated takes leave at cuts, and fills dead silence (muted inserts) with the room's own sound. Also as separate tools: deflash, roomtone.

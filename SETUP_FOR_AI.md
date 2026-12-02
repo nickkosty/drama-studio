@@ -14,6 +14,8 @@ by the member into a hidden prompt (step 6).
 - **ChatGPT** (any paid plan) makes the images on their plan, so there's no cost per image. Optional.
 - **Kie.ai** makes the videos, paid per render from their own Kie credits.
 - **drama-studio** is the toolset, added to Hermes.
+- **ScrapeCreators** (optional, cheap) pulls competitor ads from the Meta Ad Library for the research. Skip it if the
+  member wants: the free path is your browser + pasting Ad Library links.
 
 Ask once at the start: "Do you have Claude Pro/Max, ChatGPT, or both? Mac or Windows?"
 
@@ -64,8 +66,16 @@ containing `skill/ai-video-production`. If you find it:
    ```
    ~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
    ```
-   They paste the key (it stays hidden) and press Enter, then Enter again to skip OpenAI. To check it worked:
+   They paste the key (it stays hidden) and press Enter, then Enter again to skip OpenAI, and Enter again to skip
+   ScrapeCreators (or paste that key: see below). To check it worked:
    `~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio keys`
+
+   **Optional: ScrapeCreators key** (competitor ad research). It's optional and cheap: about 1 credit per 30 ads, and
+   drama-studio always shows the cost before it spends anything. Without it the research still works for free: your AI
+   opens the Meta Ad Library links and pastes what it finds. If the member wants it: they sign up at
+   https://scrapecreators.com, copy their API key, run the same `drama-studio setup` command and paste it at the
+   ScrapeCreators prompt (Enter skips the others and keeps them). Hosted servers take it as an `X-ScrapeCreators-Key`
+   header instead.
 
 7. **Done.** Tell them to quit Hermes, open it again, start a new chat and type:
    `Call drama-studio start_here and walk me through making my first ad.`

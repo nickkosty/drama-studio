@@ -197,7 +197,7 @@ def _md(bd):
 
 
 def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whisper_model="small.en",
-        downloader=None):
+        downloader=None, out_dir=None):
     src_s = str(source or "").strip()
     if not src_s:
         raise ValueError("source is required: a video URL or a local file path")
@@ -209,7 +209,7 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
     s = re.sub(r"[^a-z0-9-]+", "-", (slug or slug_for(src_s)).lower()).strip("-") or "ad"
     root = pathlib.Path(project_dir).expanduser() if project_dir else (
         pathlib.Path(src_s).expanduser().resolve().parent if not is_url else pathlib.Path.home() / "drama-studio")
-    out = (root / "research" / s).resolve()
+    out = (pathlib.Path(out_dir).expanduser() if out_dir else root / "research" / s).resolve()
     out.mkdir(parents=True, exist_ok=True)
     meta = {}
     if is_url:

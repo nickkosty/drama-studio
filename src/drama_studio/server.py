@@ -35,7 +35,7 @@ def _read(p):
 
 _MODE = {"local": False}
 LOCAL_MEMBER = "local"
-ENV_KEY = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY"}
+ENV_KEY = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY", "scrapecreators": "SCRAPECREATORS_API_KEY"}
 
 
 def is_local():
@@ -45,8 +45,10 @@ def is_local():
 INSTRUCTIONS = """drama-studio teaches the drama-ad method and gives production tools so the member builds their OWN ad.
 Call `start_here` first (it returns the workflow and which tool to call next). The tools are the workflow; the
 member's STYLE.md is their taste (my_style: fill it with them at setup, log their results so it grows). Research
-first (free): research_product, find_stories, breakdown_ad (runs locally), remix_plan, originality_check; every member
-ends up with their own story. Brand packs (list_packs, use_pack) load a brand's facts, offer, rules and real product
+first (free): research_product, competitors + scrape_ads (competitor ads: Meta Ad Library with the member's optional
+X-ScrapeCreators-Key, or free URLs + paste), find_stories, breakdown_ad (runs locally), research_digest, then the ideas
+loop (generate_ideas -> save_ideas -> review_ideas: the member picks with buttons), import_results for their past
+results, remix_plan, originality_check; every member ends up with their own story. Brand packs (list_packs, use_pack) load a brand's facts, offer, rules and real product
 photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
 X-OpenAI-Key) and render_clip (X-Kie-Key). They default to dry_run=true and
@@ -60,9 +62,13 @@ and its `how`), then carry on; don't repeat it in the same chat."""
 LOCAL_INSTRUCTIONS = """drama-studio (local) teaches the drama-ad method and gives production tools so the member builds their
 OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). The tools
 are the workflow; the member's STYLE.md is their taste (my_style: fill it with them at setup, log their results so it
-grows; the tools read it for pace, look, music, claims and preferred angles). Research first (free, no keys;
-drama://guide/research): research_product, find_stories, breakdown_ad, remix_plan,
-originality_check, so every member ends up with their own story, not a copy of one ad. Brand packs (list_packs, use_pack)
+grows; the tools read it for pace, look, music, claims and preferred angles). Research first (free; drama://guide/research):
+research_product, competitors + scrape_ads (competitor ads: Meta Ad Library via the member's optional ScrapeCreators key
+from `drama-studio setup`, or free Ad Library URLs + paste; fetch_top breaks the best down), find_stories,
+breakdown_ad, research_digest (one cited evidence brief in <project>/research/), then the ideas loop: generate_ideas ->
+save_ideas -> review_ideas (the member approves / tweaks / rejects with buttons; approved ideas feed the script),
+import_results for their past results, remix_plan, originality_check, so every member ends up with their own story,
+not a copy of one ad. Brand packs (list_packs, use_pack)
 load a brand's facts, offer, rules and real product photos into the project for members who make ads for that brand
 (e.g. "Set me up with the Tulas pack"); the story stays theirs. Free tools: start_here, my_style,
 list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
@@ -97,7 +103,7 @@ def _bearer(h):
     return a[7:].strip() if a.lower().startswith("bearer ") else ""
 
 
-SECRET_HEADERS = ("x-kie-key", "x-openai-key")
+SECRET_HEADERS = ("x-kie-key", "x-openai-key", "x-scrapecreators-key")
 
 
 def _secrets(h):
@@ -148,7 +154,8 @@ async def _call(ctx, tool, fn):
 def _local_headers():
     """Local mode: provider keys from the env (the MCP client's env block), shaped like the hosted headers."""
     from . import keys
-    return {"x-kie-key": keys.get("kie"), "x-openai-key": keys.get("openai")}
+    return {"x-kie-key": keys.get("kie"), "x-openai-key": keys.get("openai"),
+            "x-scrapecreators-key": keys.get("scrapecreators")}
 
 
 def _missing(prov):
@@ -257,20 +264,30 @@ def _style_save(member, project_dir, text):
 # ---------------------------------------------------------------- method / start here
 
 STAGES = [
-    {"stage": "research", "do": "Find YOUR story before anything else (free, no keys; drama://guide/research): "
-     "research_product (buyer words -> FACTS draft) -> find_stories (10 real stories, different engines) -> pick an "
-     "engine (drama://story-engines) -> find 3 reference ads (Meta Ad Library / TikTok search URLs in the guide) -> "
-     "breakdown_ad each and fill BREAKDOWN.md by looking at the frames -> remix_plan (skeleton + 3 directions on 3 "
-     "engines). Keep structure and pacing only; every member's story, people, setting and lines are their own.",
-     "tools": ["research_product", "find_stories", "breakdown_ad", "remix_plan"], "member_stop": False,
-     "read": ["drama://guide/research", "drama://story-engines"]},
+    {"stage": "research", "do": "Research flow (free; the optional ScrapeCreators key only speeds up step 3; "
+     "drama://guide/research): 1) setup first if not done: use_pack (brand pack) + the STYLE.md interview (my_style). "
+     "2) research_product: real buyer words -> FACTS draft. 3) competitors (keywords + brands to watch) -> scrape_ads "
+     "source=meta (dry_run first: show the member the credit estimate, then dry_run=false) or, without a key, the free "
+     "Meta Ad Library URLs in your browser -> scrape_ads source=manual pasted=...; TikTok: source=tiktok. 4) Fetch + "
+     "break down the top 3-5 (scrape_ads fetch_top=3 locally, or breakdown_ad each) and fill each BREAKDOWN.md by "
+     "looking at the frames. 5) find_stories (pass project_dir so they are saved). 6) research_digest (one cited "
+     "evidence brief; import_results first if the member has past results). 7) generate_ideas -> write the cards -> "
+     "save_ideas (validates citations, engine spread, originality). 8) review_ideas: the member approves / tweaks / "
+     "rejects with buttons. Approved ideas feed the script stage. Keep structure and pacing only; every story, person, "
+     "setting and line is the member's own.",
+     "tools": ["research_product", "competitors", "scrape_ads", "breakdown_ad", "find_stories", "research_digest",
+               "import_results", "generate_ideas", "save_ideas", "review_ideas"], "member_stop": False,
+     "read": ["drama://guide/research", "drama://guide/ideation", "drama://story-engines"]},
     {"stage": "setup", "do": "Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
      "(start from the research_product draft), install the local kit once. " + "{STYLE}",
      "tools": ["my_style", "list_packs", "use_pack", "local_kit"], "member_stop": False},
-    {"stage": "concept", "do": "From remix_plan's 3 directions (3 different engines) and your stories, shortlist 3 "
-     "concepts with your own people, setting and evidence object; member picks one.", "tools": ["remix_plan"],
+    {"stage": "concept", "do": "Start from the approved idea cards (start_here shows approved_ideas; review_ideas if "
+     "none yet). remix_plan on the closest breakdown gives the beat skeleton and pacing; keep your own people, setting "
+     "and evidence object. No approved idea? Shortlist 3 concepts from remix_plan's 3 directions; member picks one.",
+     "tools": ["review_ideas", "remix_plan"],
      "member_stop": False, "read": ["drama://playbook", "drama://rules/concept-and-script", "drama://story-engines"]},
-    {"stage": "script", "do": "Write SCRIPT.md in the engine format on the remix skeleton; originality_check against "
+    {"stage": "script", "do": "Write SCRIPT.md from the approved idea (engine, hooks, cited evidence) in the engine "
+     "format on the remix skeleton; originality_check against "
      "each reference transcript (must be original); script_check (with reference_path) until no FAIL; one "
      "script-doctor pass; read it aloud.", "tools": ["originality_check", "script_check"], "member_stop": False,
      "read": ["drama://templates/script", "drama://examples/script"]},
@@ -400,6 +417,9 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
                              "drama://rules/video-prompting", "drama://rules/production", "drama://templates/script",
                              "drama://templates/facts", "drama://templates/edl", "drama://examples/script",
                              "drama://examples/facts", "drama://kit/recipes", "drama://kit/files"]}
+        out["optional_keys"] = {"scrapecreators": bool((h.get("x-scrapecreators-key") or "").strip()),
+                                "note": "optional: competitor ads via scrape_ads source=meta (~1 credit per 30 ads); "
+                                        "free path = Meta Ad Library URLs + paste (source=manual)"}
         if stage:
             st = stage.strip().lower()
             if st not in names:
@@ -407,7 +427,14 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
             i = names.index(st)
             out["current"] = stages[i]
             out["next"] = stages[i + 1] if i + 1 < len(stages) else {"stage": "done", "do": "Log what changed and check "
-                                                                     "results at 7 and 14 days."}
+                                                                     "results at 7 and 14 days (import_results)."}
+            if st in ("concept", "script"):
+                from . import research_v2
+                appr = research_v2.approved_for_script(member, project_dir)
+                out["approved_ideas"] = appr
+                if not appr:
+                    out["ideas_note"] = ("no approved idea cards yet: finish the research stage (generate_ideas -> "
+                                         "save_ideas -> review_ideas) or write from remix_plan's directions")
         else:
             out["stages"] = stages
             out["method"] = _read(CONTENT / "method.md")
@@ -432,6 +459,7 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
         else:
             out["style"] = {"exists": False, "next": "setup stage: fill STYLE.md with the member (my_style "
                                                      "action=questions, then action=set)"}
+        out["resources"].append("drama://guide/ideation")
         out["version"] = VERSION
         wn = updates.whats_new()
         if wn:
@@ -780,7 +808,7 @@ def _settle(member, key, entry):
 
 
 PROVIDERS = ("kie", "openai", "manual", "hermes")
-KEY_HEADER = {"kie": "X-Kie-Key", "openai": "X-OpenAI-Key"}
+KEY_HEADER = {"kie": "X-Kie-Key", "openai": "X-OpenAI-Key", "scrapecreators": "X-ScrapeCreators-Key"}
 
 
 def _manual_image(prompt, imgs, aspect_ratio):
@@ -1198,6 +1226,11 @@ async def find_stories(ctx: Context, keywords: str = "", engines: list[str] | No
                                reddit_json or None, allow_nsfw, prefer, words)
         if d:
             out["style"] = {"preferred_engines": prefer, "angles": d["angles"]}
+        if out.get("stories"):
+            from . import research_v2
+            saved = research_v2.save_stories(member, project_dir, out, keywords)
+            if saved:
+                out["saved_to"] = saved
         return out
     return await _call(ctx, "find_stories", fn)
 
@@ -1230,6 +1263,10 @@ async def research_product(ctx: Context, product: str = "", url: str = "", text:
             rd.mkdir(exist_ok=True)
             (rd / "product.json").write_text(json.dumps(a, indent=1))
             out["facts_path"], out["research_json"] = str(dest.resolve()), str((rd / "product.json").resolve())
+        elif not is_local():
+            from . import research_v2
+            if research_v2.save_product(member, a):
+                out["research_json"] = "your member data: research/product.json (research_digest reads it)"
         out["next"] = ("check the draft with the member, fill every <...> line (brand, offer, where to buy), then "
                        "find_stories with the occasions/angles as keywords")
         return out
@@ -1747,8 +1784,9 @@ def run_stdio():
 
 RESOURCES = {
     "drama://method": ("method.md", "The method: start-here guide, research to final, 3 member stops"),
-    "drama://guide/research": ("research.md", "Research guide: product research -> buyer words -> 10 stories -> pick an "
-                               "engine -> 3 reference ads -> breakdown_ad -> remix_plan -> script -> originality_check"),
+    "drama://guide/research": ("research.md", "Research guide: product research -> competitor ads (scrape_ads or "
+                               "paste) -> break down the top 3-5 -> stories -> digest -> idea cards -> member review "
+                               "-> script -> originality_check"),
     "drama://guide/editing": ("editing.md", "Editing guide for the AI: watch the takes, decide every cut, write the "
                               "EDL, check sync and every cut frame, music, captions, final check, iterate"),
     "drama://guide/review": ("review.md", "Review guide for the AI: review the cut like a human editor (frame sheets, "
@@ -1983,3 +2021,7 @@ def build_app():
     db.connect().close()  # create the schema at boot
     images.cleanup()      # drop hosted images older than 48 h
     return AuthMiddleware(app)
+
+
+# Research v2 tools (scrape_ads, competitors, research_digest, import_results, generate_ideas, save_ideas, review_ideas)
+from . import research_v2  # noqa: E402,F401  (registers its tools on `mcp`)

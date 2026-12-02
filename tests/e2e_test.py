@@ -18,6 +18,7 @@ FAKE_KIE = "test-fake-kie-key-0000"        # never valid; proves keys are not st
 GONE = "gem" + "ini"   # the removed review/image provider (spelled out of grep's way)
 FAKE_OLD = "test-fake-old-key-0000"     # sent in the removed provider's header: must be ignored
 FAKE_OAI = "test-fake-openai-key-0000"
+FAKE_SC = "test-fake-scrapecreators-key-0000"
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cf"
                     "c0f01f0005000201a5b1d6a10000000049454e44ae426082")
 PY = sys.executable
@@ -36,7 +37,7 @@ def admin(env, *args):
     return r.returncode, r.stdout + r.stderr
 
 
-def client(url, key=None, kie=None, old=None, oai=None):
+def client(url, key=None, kie=None, old=None, oai=None, sc=None):
     h = {}
     if key:
         h["Authorization"] = f"Bearer {key}"
@@ -46,6 +47,8 @@ def client(url, key=None, kie=None, old=None, oai=None):
         h[f"X-{GONE.title()}-Key"] = old
     if oai:
         h["X-OpenAI-Key"] = oai
+    if sc:
+        h["X-ScrapeCreators-Key"] = sc
     return Client(streamable_http_client(url, http_client=httpx2.AsyncClient(headers=h, timeout=60)))
 
 
@@ -324,12 +327,62 @@ async def main():
             s = json.dumps(d)
             ok(FAKE_KIE not in s and FAKE_OLD not in s and FAKE_OAI not in s, "provider keys never echoed")
 
+        # ---------------- research v2, hosted: member data folder, header key, no network
+        sys.path.insert(0, str(ROOT / "tests"))
+        import research_v2_fixtures as fx
+        async with client(url, key) as c:
+            d = data(await c.call_tool("scrape_ads", {"query": "gift"}))
+            ok(d["dry_run"] and not d["key_present"] and "X-ScrapeCreators-Key" in d["no_key"] and d["fallback"]["urls"],
+               "hosted scrape_ads: dry run, no header -> free URLs + how to add the header")
+            d = data(await c.call_tool("scrape_ads", {"query": "gift", "dry_run": False}))
+            ok(d.get("error") == "refused" and "X-ScrapeCreators-Key" in d["reason"], "hosted scrape_ads live without "
+               "header: refused")
+            d = data(await c.call_tool("scrape_ads", {"query": "gift", "project_dir": "/tmp/x"}))
+            ok("only works locally" in d.get("error", ""), "hosted: project_dir refused")
+            d = data(await c.call_tool("scrape_ads", {"source": "manual", "pasted": json.dumps(fx.SEARCH_PAGE),
+                                                      "name": "gift", "fetch_top": 2}))
+            ok(d["count"] == 3 and "your member data" in d["saved"]["board_md"] and "fetch" not in d,
+               "hosted scrape_ads manual: saved in member data (fetch_top is local only)", d["saved"]["board_md"])
+            d = data(await c.call_tool("scrape_ads", {"source": "manual", "name": "gift", "fetch_top": 2}))
+            ok(d.get("local_only"), "hosted fetch_top on a saved board: local-only plan")
+            r = data(await c.call_tool("import_results", {"pasted": fx.CREATOR_TABLE, "source": "creator dashboard"}))
+            ok(r["rank_by"] == "revenue" and r["ads"][0]["ad"] == "The Toast at Dinner", "hosted import_results")
+            dg = data(await c.call_tool("research_digest", {}))
+            ok(dg["counts"].get("ad") == 3 and dg["counts"].get("result") and "**A1**" in dg["digest_md"],
+               "hosted research_digest from member data", str(dg["counts"]))
+            g = data(await c.call_tool("generate_ideas", {"n": 3}))
+            e1 = g["evidence"][0]["id"]
+            cards = [{"title": f"T{i}", "engine": eng, "logline": f"Original plot {i}: a ferry ticket and a lost "
+                      f"recipe card {i}", "hooks": [f"a{i} ferry", f"b{i} recipe", f"c{i} question"],
+                      "why": [{"point": "proof", "cite": [e1]}], "product_role": "proof", "cast": "two friends",
+                      "setting": "a ferry", "length_s": 60, "risk": "-"}
+                     for i, eng in enumerate(["rivalry", "betrayal", "grief_loss"])]
+            d = data(await c.call_tool("save_ideas", {"cards": cards}))
+            ok(d.get("ok") and len(d["saved"]) == 3, "hosted save_ideas", str(d)[:100])
+            d = data(await c.call_tool("review_ideas", {"action": "decide", "decisions": [{"id": "I2",
+                                                                                            "decision": "approve"}]}))
+            sh = data(await c.call_tool("start_here", {"stage": "script"}))
+            ok([x["id"] for x in d["approved"]] == ["I2"] and [x["id"] for x in sh["approved_ideas"]] == ["I2"],
+               "hosted review_ideas decide -> start_here script shows the approved idea")
+        async with client(url, key, sc=FAKE_SC) as c:
+            d = data(await c.call_tool("scrape_ads", {"query": "gift", "mode": "brand"}))
+            ok(d["key_present"] and d["plan"]["requests"][0]["params"].get("companyName") == "gift",
+               "hosted scrape_ads sees X-ScrapeCreators-Key")
+            d2 = data(await c.call_tool("scrape_ads", {"query": "gift", "dry_run": False}))
+            sh = data(await c.call_tool("start_here", {}))
+            ok(d2.get("calls") == 0 and any("offline" in e for e in d2["errors"]) and sh["optional_keys"]["scrapecreators"],
+               "hosted live scrape: offline guard, no network")
+            ok(FAKE_SC not in json.dumps([d, d2, sh]), "ScrapeCreators key never echoed")
+
         # ---------------- isolation: another member sees no budget for the same slug
         async with client(url, other_key) as c:
             d = data(await c.call_tool("budget", {"action": "status", "slug": "the-toast"}))
             ok(d["approved"] is False, "budgets are per member")
             d = data(await c.call_tool("my_style", {}))
             ok(d["exists"] is False, "STYLE.md is per member")
+            d = data(await c.call_tool("research_digest", {}))
+            r = data(await c.call_tool("review_ideas", {}))
+            ok(not d["counts"] and r["cards"] == [], "research workspace + ideas are per member")
 
         # ---------------- revoke -> 401
         rc, out = admin(env, "revoke", "test-member")
@@ -345,7 +398,7 @@ async def main():
         ok(u["summary"] and u["summary"][0]["calls"] >= 20, "usage log rows per call")
         raw = b"".join(p.read_bytes() for p in (tmp / "data").glob("studio.db*"))
         ok(FAKE_KIE.encode() not in raw and FAKE_OLD.encode() not in raw and FAKE_OAI.encode() not in raw
-           and key.encode() not in raw,
+           and FAKE_SC.encode() not in raw and key.encode() not in raw,
            "DB holds no provider keys and no plaintext member key")
         con = sqlite3.connect(tmp / "data" / "studio.db")
         provs = {r[0] for r in con.execute("SELECT DISTINCT provider FROM usage WHERE provider IS NOT NULL")}
