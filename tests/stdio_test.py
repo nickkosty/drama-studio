@@ -399,6 +399,11 @@ async def main():
         d = data(await c.call_tool("make_image", {"provider": "manual", "prompt": "portrait", "image_urls": [str(face)]}))
         ok(d["provider"] == "manual" and d["attach"] == [str(face.resolve())] and d["credits"] == 0,
            "make_image manual: free, local ref path accepted")
+        d = data(await c.call_tool("make_image", {"provider": "hermes", "prompt": "portrait", "slug": "toast",
+                                                  "ref_id": "maya-face", "image_urls": [str(face)]}))
+        ok(d["provider"] == "hermes" and d["credits"] == 0 and d["save_to"].endswith("ads/toast/refs/maya-face.png")
+           and "image_generate" in d["steps"][0] and "openai-codex" in d["note"],
+           "make_image hermes: free, agent's own image tool, save path + ChatGPT setup note")
         img = {"slug": "the-toast", "ref_id": "maya-face", "prompt": "portrait of Maya", "image_urls": [str(face)],
                "project_dir": str(proj)}
         for prov, env_name in (("kie", "KIE_API_KEY"), ("openai", "OPENAI_API_KEY")):

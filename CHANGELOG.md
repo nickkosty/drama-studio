@@ -2,6 +2,10 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.4.2
+- Make character and room images with your AI app's own image tool (make_image provider=hermes), e.g. on your ChatGPT plan in Hermes: no key, no per-image cost.
+- Setup guide now covers installing Hermes, connecting Claude or ChatGPT, and ChatGPT images.
+
 ## 0.4.1
 - Updates reach you automatically: restart your app and it pulls the newest version.
 - start_here tells you when a newer version is out and shows what's new.

@@ -371,8 +371,9 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "") -> di
                     "X-OpenAI-Key)."),
                    "Models are your choice: list_models shows the recommended ones (what works well today), or pass "
                    "any model id your provider supports (unknown ids need your price before a live run).",
-                   ("Reference stills: make_image with provider kie, openai or manual (ChatGPT, Midjourney or "
-                    "any image app, then pass the local file path)." if is_local() else
+                   ("Reference stills: make_image with provider hermes (your AI app's own image tool, e.g. Hermes on "
+                    "the member's ChatGPT subscription: no key, no budget), kie, openai or manual (ChatGPT, Midjourney "
+                    "or any image app, then pass the local file path)." if is_local() else
                     "Reference stills: make_image with provider kie, openai or manual (ChatGPT, Midjourney or "
                     "any image app, then a public URL)."),
                    ("Local file paths work as references (auto-uploaded to Kie's file host when a URL is needed); "
@@ -660,7 +661,7 @@ def _settle(member, key, entry):
     return st, urls, why, e
 
 
-PROVIDERS = ("kie", "openai", "manual")
+PROVIDERS = ("kie", "openai", "manual", "hermes")
 KEY_HEADER = {"kie": "X-Kie-Key", "openai": "X-OpenAI-Key"}
 
 
@@ -679,6 +680,22 @@ def _manual_image(prompt, imgs, aspect_ratio):
             "note": "No network call and no budget: you run it in your own image app."}
 
 
+def _hermes_image(prompt, imgs, aspect_ratio, slug, ref_id, project_dir=""):
+    base = f"{project_dir.rstrip('/')}/" if project_dir else ""
+    dest = f"{base}ads/{db.slugify(slug or 'ad')}/refs/{ref_id or 'ref'}.png"
+    steps = ["Call your own image tool (Hermes: image_generate) with `prompt`"
+             + (f" and the {len(imgs)} reference image(s) in `attach` as the reference images." if imgs else "."),
+             f"Ask for a {aspect_ratio} image. Show it to the member; re-run with notes until they like it.",
+             f"Save the image the member picks to `{dest}` (copy the file the tool returned).",
+             "Use that local path as image_urls in the next make_image step (full body, sheet, room angle) or in "
+             "render_clip: local files are uploaded to Kie's file host automatically when a render needs a URL."]
+    return {"provider": "hermes", "prompt": prompt, "attach": imgs, "aspect_ratio": aspect_ratio, "save_to": dest,
+            "steps": steps, "credits": 0, "_provider": "hermes",
+            "note": ("Uses the image tool in your AI app, not a drama-studio key: in Hermes set up once with "
+                     "`hermes auth add openai-codex` and `hermes config set image_gen.provider openai-codex` to make "
+                     "images on your ChatGPT subscription. Not counted against the ad budget.")}
+
+
 def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll,
                 credits=0, usd_per_image=0, extra_input=None, project_dir=""):
     prov = str(provider or "kie").strip().lower()
@@ -689,6 +706,8 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
     imgs = _urls("image_urls", image_urls)
     if prov == "manual":
         return _manual_image(prompt, imgs, aspect_ratio)
+    if prov == "hermes":
+        return _hermes_image(prompt, imgs, aspect_ratio, slug, ref_id, project_dir)
     if not slug or not ref_id:
         raise ValueError("slug and ref_id are required (one budget per ad)")
     clip = f"img:{ref_id}"
@@ -805,7 +824,9 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
 
 @mcp.tool(description="Make ONE reference still (face lock, full body, sheet, room) with the generator you choose. "
           "provider: 'kie' (returns task_id, poll task_status), 'openai' (quality low|medium|high), or "
-          "'manual' (free, no network: returns the prompt + steps for ChatGPT, Midjourney or any image app). "
+          "'manual' (free, no network: returns the prompt + steps for ChatGPT, Midjourney or any image app), or "
+          "'hermes' (free here: the agent makes it with its own image tool, e.g. Hermes image_generate on the "
+          "member's ChatGPT subscription; returns prompt, refs to attach and where to save). "
           "model: your choice, any id the provider supports (list_models shows recommended ones; ids not in the "
           "price table need credits= for kie or usd_per_image= for openai before a live run). extra_input "
           "(kie): extra fields merged into the Kie request. image_urls are reference images (public URLs; local "

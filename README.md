@@ -43,20 +43,32 @@ hermes model
 ```
 Choose **ChatGPT or Codex Subscription**, open the link it shows and enter the code to sign in with your ChatGPT account.
 
-### Step 3. Install ffmpeg (does the editing)
+### Step 3. Images on your ChatGPT subscription (recommended)
+Your AI (Claude) runs the show, and ChatGPT makes the character and room images on your ChatGPT plan, so you
+don't pay per image. Skip this if you picked ChatGPT in step 2B and already signed in, just run the second line.
+```bash
+hermes auth add openai-codex
+```
+Open the link it shows and enter the code to sign in with your ChatGPT account. Then:
+```bash
+hermes config set image_gen.provider openai-codex
+```
+No ChatGPT? Images can also run on Kie (paid per image) or any image app you like. Your AI will ask.
+
+### Step 4. Install ffmpeg (does the editing)
 ```bash
 brew install ffmpeg
 ```
 No `brew`? Install it first from [brew.sh](https://brew.sh). Windows: `winget install ffmpeg`.
 
-### Step 4. Add drama-studio
+### Step 5. Add drama-studio
 ```bash
 hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 The first time takes up to a minute. When it lists the tools and asks to enable them, press **Enter**.
 It updates itself every time Hermes starts.
 
-### Step 5. Save your Kie key
+### Step 6. Save your Kie key
 Get your key at [kie.ai/api-key](https://kie.ai/api-key), then run:
 ```bash
 ~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
@@ -64,7 +76,7 @@ Get your key at [kie.ai/api-key](https://kie.ai/api-key), then run:
 Paste your key and press Enter. **The typing is hidden, so you won't see it.** Press Enter again to skip OpenAI
 (optional). Your key stays on your computer. Never paste it in a chat.
 
-### Step 6. Start
+### Step 7. Start
 **Quit Hermes and open it again**, start a new chat and type:
 ```
 Call drama-studio start_here and walk me through making my first ad.
@@ -76,7 +88,7 @@ Call drama-studio start_here and walk me through making my first ad.
    and helps you pick a story that is yours.
 2. **Script:** it writes the script with you and checks it.
 3. **Stop 1, budget:** it shows every line and what the ad will cost. **Nothing is spent until you say yes.**
-4. **Characters and rooms:** it makes the reference images (on Kie, OpenAI, or paste prompts into ChatGPT yourself).
+4. **Characters and rooms:** it makes the reference images (on your ChatGPT plan through Hermes, on Kie, or in any image app).
 5. **Pilot, Stop 2:** it renders one scene first. You watch it and approve.
 6. **Video:** it renders the rest, inside your budget.
 7. **Edit and review:** your AI cuts the video, checks every cut and the sync, writes a fix list and makes a v2.
@@ -108,13 +120,13 @@ Ask your AI: "Do the research stage for my product." Guide: `drama://guide/resea
 
 ## Common questions
 
-- **"command not found: uvx"** in step 5: copy the command exactly as written, starting with `~/.hermes/bin/uvx`.
+- **"command not found: uvx"** in step 6: copy the command exactly as written, starting with `~/.hermes/bin/uvx`.
 - **"command not found: hermes":** install Hermes first, then close and reopen Terminal.
 - **"command not found: claude"** or `hermes model` says Claude Code is missing: run step 2A.1 again, close and reopen
   Terminal, then `~/.local/bin/claude auth login`.
 - **Claude says "does not support this model":** run `~/.local/bin/claude update`.
 - **Check your key is saved:** `~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio keys`
-- **Change your key:** run step 3 again.
+- **Change your key:** run step 6 again.
 - **Update to the newest version:** restart Hermes (or your app) and it updates itself. Installed before
   auto-updates? Run `~/.hermes/bin/uvx --refresh --from git+https://github.com/nickkosty/drama-studio drama-studio --version` once, then restart, or
   re-run the step 2 command. What changed: [CHANGELOG.md](CHANGELOG.md).
@@ -231,7 +243,7 @@ then restart your client, or re-add it with the command above.
 | `build_character_prompt` | Face lock -> full body -> 3-panel sheet prompts | free |
 | `build_room_prompt` | Empty room master + derived angles | free |
 | `build_video_prompt` | Take prompt from one script beat + character/room notes, model + duration + warnings | free |
-| `make_image` | Reference still: `provider=kie` / `openai` / `manual` (prompt + steps for any image app) | paid (your key) / manual free |
+| `make_image` | Reference still: `provider=hermes` (your AI app's own image tool, e.g. ChatGPT plan) / `kie` / `openai` / `manual` (prompt + steps for any image app) | hermes + manual free / kie + openai paid (your key) |
 | `kie_image` | Alias of `make_image provider=kie` | paid (your key) |
 | `render_clip` | One video take on Kie, any model id, returns `task_id` | paid (your key) |
 | `task_status` | Poll a Kie task, settle the ledger, return the result URL | free |
