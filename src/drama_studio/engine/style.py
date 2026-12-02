@@ -149,15 +149,65 @@ def _split(v):
     return [x.strip() for x in re.split(r"[|,;\n]", v or "") if _clean(x)]
 
 
+_TEMPLATE = {k: body for k, _, body in SECTIONS}
+NOT_ASKED = ("hooks_worked", "failed", "pronunciation")   # grow from results / optional: never "still to ask"
+_KEY_ONLY = re.compile(r"(?m)^\s*[-*]?\s*[A-Za-z][A-Za-z '/()+-]{0,40}:\s*$")
+_TARGET_LINE = re.compile(r"(?mi)^\s*[-*]?\s*target length\s*:.*$")
+
+
+def section_empty(key, body):
+    """Empty = nothing written, only <hints>, or still the untouched template text (the one emptiness check used
+    everywhere: summary, start_here, the interview, use_pack)."""
+    b = (body or "").strip()
+    if not b or b == _TEMPLATE.get(key, "\0").strip():
+        return True
+    rest = re.sub(r"<[^>]*>", "", b)
+    rest = _KEY_ONLY.sub("", rest)   # `- Key:` with no answer
+    rest = re.sub(r"(?m)^\s*[-*]\s*$", "", rest)
+    return not rest.strip()
+
+
+def unanswered(key, body):
+    """Still to ask the member. Pacing: a target length alone (e.g. from a brand pack) leaves the pace unanswered."""
+    if section_empty(key, body):
+        return True
+    if key == "pacing":
+        return section_empty(key, _TARGET_LINE.sub("", body or ""))
+    return False
+
+
+def empty_sections(text):
+    """Sections the member still has to answer (the interview asks only these)."""
+    s = parse(text or "")
+    return [k for k in KEYS if k not in NOT_ASKED and unanswered(k, s.get(k, ""))]
+
+
 def filled(text):
     s = parse(text)
-    return {k: bool(_clean(re.sub(r"(?m)^\s*[-*]?\s*[A-Za-z][A-Za-z '/()+-]{0,40}:\s*$", "", s.get(k, ""))))
-            for k in KEYS}
+    return {k: not unanswered(k, s.get(k, "")) for k in KEYS}
+
+
+def questions_to_ask(text):
+    """The interview, only for what is still empty (all of it when there is no STYLE.md yet)."""
+    if not (text or "").strip():
+        return [dict(q) for q in QUESTIONS]
+    todo = set(empty_sections(text))
+    tl = fields(parse(text).get("pacing", "")).get("target length", "")
+    out = []
+    for q in QUESTIONS:
+        if q["section"] not in todo:
+            continue
+        q = dict(q)
+        if q["section"] == "pacing" and tl:
+            q.update(ask=f"Default pace? (target length is already set: {tl})", choices=["brisk", "heavy (slow, held)"])
+        out.append(q)
+    return out
 
 
 def defaults(text):
     """What the tools read from STYLE.md."""
     s = parse(text)
+    s = {k: ("" if k in HEADING and section_empty(k, v) else v) for k, v in s.items()}   # untouched template = empty
     f = {k: fields(s.get(k, "")) for k in KEYS}
     pace = (f["pacing"].get("default pace") or f["pacing"].get("pace") or "").lower()
     pace = "heavy" if "heavy" in pace else "brisk" if "brisk" in pace else ""
@@ -212,8 +262,7 @@ def summary(text):
     keep = {k: v for k, v in d.items() if v not in ("", [], {}, None)}
     keep["preferred_engines"] = preferred_engines(d)
     keep["filled"] = [k for k, v in fl.items() if v]
-    keep["empty"] = [k for k, v in fl.items() if not v and k not in ("hooks_worked", "failed",
-                                                                             "pronunciation")]
+    keep["empty"] = [k for k, v in fl.items() if not v and k not in NOT_ASKED]
     return keep
 
 

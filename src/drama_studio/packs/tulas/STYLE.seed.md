@@ -34,6 +34,7 @@
 <edit: a broad list from the brand pack: keep the ones you want to run, add your own>
 
 ## Pacing
+- Default pace: <brisk | heavy: your call, the style interview asks>
 - Target length: 90-180 seconds (about 1.5-3 min)
 
 ## Format (brand pack)

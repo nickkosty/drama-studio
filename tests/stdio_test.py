@@ -625,6 +625,28 @@ async def main():
            and "Audience" in up["style"]["kept_your_answers"] and "Brand + product" in up["style"]["filled_from_pack"]
            and "Tone and taste notes" not in up["style"]["still_empty"],
            "use_pack STYLE merge: keeps the member's answers, fills empty sections, records the pack", str(up["style"]))
+        g3 = data(await c.call_tool("my_style", {"project_dir": str(proj3)}))
+        q3 = data(await c.call_tool("my_style", {"action": "questions", "project_dir": str(proj3)}))
+        s3 = data(await c.call_tool("start_here", {}))
+        asked3 = {x["section"] for x in q3["questions"]}
+        ok("Pacing" in up["style"]["still_empty"] and "pacing" in asked3 and "tone" not in asked3
+           and "audience" not in asked3 and "brand_product" not in asked3 and "look" in asked3
+           and {x["section"] for x in g3["still_to_ask"]} == asked3 and "pacing" in g3["summary"]["empty"]
+           and "pacing" in s3["style"]["summary"]["empty"] and "angles" in s3["style"]["summary"]["filled"],
+           "after use_pack: get/questions/start_here agree; pace still asked, filled sections skipped", str(asked3))
+        # an untouched template (placeholders only) counts as empty everywhere
+        proj4 = tmp / "project4"
+        proj4.mkdir()
+        from drama_studio.engine import style as _st
+        (proj4 / "STYLE.md").write_text(_st.template())
+        g4 = data(await c.call_tool("my_style", {"project_dir": str(proj4)}))
+        q4 = data(await c.call_tool("my_style", {"action": "questions", "project_dir": str(proj4)}))
+        s4 = data(await c.call_tool("start_here", {"project_dir": str(proj4)}))
+        ok(not g4["summary"]["filled"] and "angles" not in g4["summary"] and len(g4["still_to_ask"]) == len(_st.QUESTIONS)
+           and len(q4["questions"]) == len(_st.QUESTIONS) and not s4["style"]["summary"]["filled"]
+           and "angles" in s4["style"]["summary"]["empty"],
+           "untouched STYLE template = empty in my_style get/questions and start_here", str(g4["summary"]))
+        await c.call_tool("my_style", {"project_dir": str(proj3)})   # back to project3 for the rest
         up2 = data(await c.call_tool("use_pack", {"pack": "tulas", "project_dir": str(proj3)}))
         ok(not up2["facts"]["written"] and not (proj3 / "FACTS.pack-2.md").exists()
            and all(p["status"] != "copied" for p in up2["photos"]) and (proj3 / "STYLE.md").read_text() == st3,

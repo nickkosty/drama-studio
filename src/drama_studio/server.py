@@ -468,8 +468,11 @@ async def my_style(ctx: Context, action: str = "get", project_dir: str = "", tex
         where = str(f) if is_local() else "your member data on this server"
         cur = f.read_text(encoding="utf-8") if f.is_file() else ""
         if a == "questions":
-            return {"questions": style_mod.QUESTIONS, "sections": style_mod.KEYS,
-                    "how": ("Ask one question at a time (buttons if your client has them), skip what the member doesn't "
+            todo = style_mod.questions_to_ask(cur)
+            return {"questions": todo, "sections": style_mod.KEYS,
+                    "still_empty": [style_mod.HEADING[k] for k in style_mod.empty_sections(cur)] if cur.strip()
+                    else [style_mod.HEADING[k] for k in style_mod.KEYS if k not in style_mod.NOT_ASKED],
+                    "how": ("Ask only these questions (what STYLE.md still leaves empty), one at a time (buttons if your client has them), skip what the member doesn't "
                             "care about, write their words, then my_style action=set text=<filled template> or "
                             "action=update fields={section: ...}. Keep it theirs: no taste of your own."),
                     "template": style_mod.template()}
@@ -480,7 +483,12 @@ async def my_style(ctx: Context, action: str = "get", project_dir: str = "", tex
                 return {"exists": False, "where": where, "template": style_mod.template(),
                         "questions": style_mod.QUESTIONS,
                         "next": "run the setup interview (questions), then my_style action=set"}
-            return {"exists": True, "where": where, "text": cur, "summary": style_mod.summary(cur)}
+            out = {"exists": True, "where": where, "text": cur, "summary": style_mod.summary(cur)}
+            todo = style_mod.questions_to_ask(cur)
+            if todo:
+                out["still_to_ask"] = todo
+                out["next"] = "ask the member only still_to_ask (one at a time), then my_style action=update"
+            return out
         if a == "set":
             new = text if text.strip() else style_mod.update(style_mod.template(), fields or {})
             if text.strip() and fields:

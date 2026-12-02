@@ -357,6 +357,28 @@ def test_packs():
     ok(new2 == new and not f2, "STYLE merge is idempotent")
     fresh, f3, k3 = packs.merge_style("", t["style_seed"], "tulas")
     ok("angles" in f3 and not k3 and "secrets and betrayal" in fresh, "STYLE merge into an empty STYLE.md takes the seed")
+    # untouched template placeholders count as EMPTY everywhere (summary, defaults, interview, use_pack)
+    tpl = style.template()
+    sm = style.summary(tpl)
+    ok(not sm["filled"] and "angles" in sm["empty"] and "pacing" in sm["empty"] and not sm.get("angles")
+       and not sm.get("preferred_engines") and len(style.questions_to_ask(tpl)) == len(style.QUESTIONS),
+       "untouched template: nothing filled, no angles/engines read, interview asks everything", str(sm))
+    ok(style.empty_sections(tpl) == packs.empty_sections(tpl) and packs.section_empty is style.section_empty,
+       "one emptiness check shared by style + packs")
+    part = style.update(tpl, {"tone": "quiet and real", "angles": ["grief"]})
+    sp = style.summary(part)
+    asked = {q["section"] for q in style.questions_to_ask(part)}
+    ok({"tone", "angles"} <= set(sp["filled"]) and "look" in sp["empty"] and not {"tone", "angles"} & asked
+       and "look" in asked and sp["angles"] == ["grief"], "partly filled: only untouched sections still to ask", str(sp))
+    # tulas seed: pace stays unanswered so the interview asks it; target length kept
+    sd = style.defaults(fresh)
+    pq = [q for q in style.questions_to_ask(fresh) if q["section"] == "pacing"]
+    ok("pacing" in packs.empty_sections(fresh) and "pacing" in style.summary(fresh)["empty"] and sd["pace"] == ""
+       and sd["target_s"] == 90 and pq and "90-180" in pq[0]["ask"] and "Target length: 90-180" in fresh,
+       "tulas seed: target length kept, default pace still asked", str(pq))
+    paced = style.update(fresh, {"pacing": {"Default pace": "heavy"}})
+    ok("pacing" not in packs.empty_sections(paced) and style.defaults(paced)["pace"] == "heavy"
+       and "Target length: 90-180" in paced, "answering pace clears it from the interview, keeps target length")
     # never-say rules
     bad = ("BEAT 1: Kitchen\nANNA: It was $36 and the gift box included.\nANNA: Over 5,000 happy customers, 900 reviews."
            "\nOn screen: up to 12 letters, solid gold\nBEAT 2: Car\nANNA: Tulas, buy 2 get 1 free, links below.")

@@ -2,6 +2,11 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.5.1
+- Fix: STYLE.md sections still holding the template's <hint> text now count as empty everywhere (my_style, start_here and the style interview), so nothing unanswered looks filled.
+- my_style action=questions (and get) now lists only the questions still to ask.
+- Tulas pack: your default pace (brisk or heavy) is left for you to pick, so the interview still asks it; the pack's target length stays.
+
 ## 0.5.0
 - Brand packs: make ads for Tulas? Say "Set me up with the Tulas pack". It loads the product facts, offer, brand rules and real product photos into your project. You still pick your own story.
 - New tools list_packs and use_pack, and a brand_pack prompt. Your own FACTS.md, photos and STYLE.md answers are never overwritten.

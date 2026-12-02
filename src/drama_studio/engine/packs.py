@@ -119,25 +119,9 @@ def active(style_text):
 
 # ---------------------------------------------------------------- STYLE.md merge
 
-_TEMPLATE = {k: body for k, _, body in style_mod.SECTIONS}
-
-
-def section_empty(key, body):
-    """Empty = nothing written, only <hints>, or still the untouched template text."""
-    b = (body or "").strip()
-    if not b or b == _TEMPLATE.get(key, "\0").strip():
-        return True
-    rest = re.sub(r"<[^>]*>", "", b)
-    rest = re.sub(r"(?m)^\s*[-*]?\s*[A-Za-z][A-Za-z '/()+-]{0,40}:\s*$", "", rest)   # `- Key:` with no answer
-    rest = re.sub(r"(?m)^\s*[-*]\s*$", "", rest)
-    return not rest.strip()
-
-
-def empty_sections(text):
-    """Sections the member still has to answer (the interview asks only these after a pack)."""
-    s = style_mod.parse(text or "")
-    return [k for k in style_mod.KEYS if k not in ("hooks_worked", "failed", "pronunciation")
-            and section_empty(k, s.get(k, ""))]
+# One emptiness check for everything (summary, start_here, interview, use_pack): it lives in style.py.
+section_empty = style_mod.section_empty
+empty_sections = style_mod.empty_sections
 
 
 def merge_style(existing, seed, pid):
