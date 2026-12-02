@@ -194,15 +194,18 @@ def phone_hold_prompt(name, view="over_shoulder", face_ref=None, outfit_ref=None
         + (f"Where: {_clean(room)}.\n" if room else "")
         + ("Time: night, fully dark outside, windows black, warm lamps on inside." if night else
            "Time: daytime, soft natural daylight."),
-        f"SHOTS:\nSHOT 1 (0-{int(duration)}s), {PHONE_VIEWS[v].format(who=who)}. {who} holds the phone in the {hand} "
-        "hand, steady, and taps the screen lightly with the thumb now and then. Hands stay still apart from the "
-        "taps; the phone barely moves.",
-        "RULES:\nThe phone screen is ONE flat, evenly lit, solid bright green (#00FF00) from edge to edge: no "
-        "text, no icons, no apps, no reflections, no glare, no shadows on it. The whole screen stays visible, "
-        "the four corners in frame, only a thumb may touch its edge. No talking, no subtitles, no on-screen text, no "
-        "music. The face and identity stay the same.",
-        "CONTINUITY:\nThe phone keeps its exact shape and size; the camera stays put (a little natural handheld "
-        "only). No costume changes.",
+        f"SHOTS:\nSHOT 1 (0-{int(duration)}s), {PHONE_VIEWS[v].format(who=who)}. {who} holds a plain modern "
+        f"smartphone upright (portrait) in the {hand} hand, thin black bezel, the screen turned squarely toward the "
+        "camera and about a third of the frame wide. She holds it steady; her thumb rests on the lower edge of the "
+        "screen and gently taps the lower third now and then. The phone barely moves.",
+        "RULES:\nThe phone screen is ONE flat, matte, evenly lit, solid bright chroma-key green (#00FF00) from edge "
+        "to edge, like a green-screen sticker: no text, no icons, no apps, no keyboard, no notch graphics, no "
+        "reflections, no glare, no gradient, no shadows on it. Taps change nothing: the green stays solid the whole "
+        "take. The whole screen stays visible with all four corners in frame; only the thumb may overlap its lower "
+        "edge, no other fingers on the screen. No talking, no subtitles, no on-screen text, no music. The face and "
+        "identity stay the same.",
+        "CONTINUITY:\nThe phone keeps its exact shape, size and angle; the camera stays put (a little natural "
+        "handheld only). No costume changes.",
     ]
     warns = [] if face_ref else ["no face_ref: pass the character's face lock so it's her hand and hair in frame"]
     return {"character": who, "view": v, "model": model, "duration": int(duration), "kind": "phone_hold",

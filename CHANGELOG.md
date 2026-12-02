@@ -2,6 +2,19 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.8.4
+
+- `[phone in-hand]` tested on a real rendered take (Leah, wan-3.0 480p) and fixed: her thumb now stays solid in
+  front of the screen (it was see-through) and there's no black ring round the screen (the old key ate the phone's
+  black edge). The key now reads the take's own green, so a dim AI green keys as cleanly as #00FF00.
+- The screen sits in the shot: brightness matched to the take, scaled down cleanly (no shimmering text), green
+  fringe on the thumb edge turned skin-toned with no dark outline.
+- Steadier tracking: a corner bent by the thumb is put back, samples land on real frames, short clips no longer
+  crash.
+- phone_insert in_hand with a take: the order is timed to the take's length on its own.
+- No test tone ever: the composite keeps the take's own sound, or adds a silent track.
+- build_phone_hold_prompt: upright phone, only the thumb on the screen, taps never change the green.
+
 ## 0.8.3
 
 - Phone order is now the whole order: `[phone]` makes one screen recording (pick the color you asked for, type the

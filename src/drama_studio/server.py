@@ -1811,7 +1811,10 @@ async def phone_insert(ctx: Context, out: str, text: str = "", pack: str = "", b
                 return _phone_next(r)
             pf = _prod_mod("phone_flow")
             scr = dest.with_name(dest.stem + "-screen.mp4")
-            rec = pf.record(scr, page, qty=qty, fps=FPS, durations=durations, secs=secs or None)
+            fsecs = secs or None
+            if md == "in_hand" and take and not secs:   # the order fills the hold take (it ends as her take ends)
+                fsecs = max(2.0, _prod_mod("media").duration(_file(take, "take")) - max(0.0, at))
+            rec = pf.record(scr, page, qty=qty, fps=FPS, durations=durations, secs=fsecs)
         except pi.NoChrome as e:
             return {"error": str(e), "page_html": "write page_html to a file, screenshot it at 390x844 in any "
                     "browser, then call again with screens=[that PNG] (typing-only insert)"}
