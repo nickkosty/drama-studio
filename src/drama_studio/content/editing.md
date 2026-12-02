@@ -6,7 +6,7 @@ times, frame grabs, a sync-safe cut, a lip-sync check, caption burn). Never hand
 judge a cut you haven't looked at.
 
 Tool names below are the local MCP tools; on a hosted server the same steps run with the kit
-(`python -m drama_kit words|speech|frames|pack|cut|sync|cues|burn`). Every tool returns absolute file paths: open
+(`python -m drama_kit words|speech|frames|pack|cut|sync|cues|burn|phone|deflash|voice|roomtone|check`). Every tool returns absolute file paths: open
 the images and look at them.
 
 Folder: `ads/<slug>/` with `SCRIPT.md`, `clips/`, `edit/`, `qc/`, `out/`.
@@ -17,6 +17,18 @@ Folder: `ads/<slug>/` with `SCRIPT.md`, `clips/`, `edit/`, `qc/`, `out/`.
    faces, hands, sync and performance, not on the first one you find.
 3. Note anything missing (a beat with no usable take): that is a re-roll inside the budget or a cut-around, decided
    now, not after the edit.
+
+## Voice refs (at the pilot, before the other takes)
+Every character keeps ONE voice across the ad only if every take gets the same voice reference in the same slot.
+Cut it from the pilot take: `voice_clip video=clips/T6.mp4 out=voices/MAYA.wav words_path=clips/T6.words.json
+text="<her lines from the script>"` (kit: `python -m drama_kit voice clips/T6.mp4 voices/MAYA.wav --words
+clips/T6.words.json --text "..."`).
+- It picks 6-9 s of contiguous CALM lines (loudness spread and level checked): a shouted or crying line clones as a
+  shouting or crying voice on every later line, including the close.
+- One speaker only: pass `text` (their lines) or `within=[[s, e]]` (where they talk) on a two-hander.
+- Cut on word boundaries, light denoise, loudness-normalised mono wav. Listen once.
+- Bind it as the same audio ref slot in every take of that character (always the first audio ref, for example).
+  Under 6 s still works (it warns); a calm line from another take is better than a short one.
 
 ## 2. Word timings per clip
 `words video=clips/T1.mp4` for every take you use.
@@ -62,13 +74,40 @@ with a one-line `reason` per cut:
  ]}
 ```
 
-Options per clip: `mute` (inserts without dialogue), `zoom` + `focus` (punch-in, e.g. `1.2`, `[0.5, 0.4]`).
+Options per clip: `mute` (inserts without dialogue), `zoom` + `focus` (punch-in, e.g. `1.2`, `[0.5, 0.4]`),
+`cover` (an insert's picture over this clip while its audio keeps playing:
+`"cover": [{"src": "../inserts/phone.mp4", "at": 1.2, "dur": 3.0}]`, `at` = seconds after the clip's `in`).
 `src` paths are relative to the EDL. Canvas = the takes' own size and fps; the final is scaled at caption time.
+
+## 5b. Phone order insert (when a character orders)
+Never let the video model show a phone screen (AI screens are nonsense, and a phone hidden below frame reads as
+nothing). In the take she holds the phone low or the camera stays on her face; then cut to a REAL screen:
+`phone_insert out=ads/<slug>/inserts/phone.mp4 brand=... product=... text="Margaret" options=["Color: Gold"]
+photo=refs/product/<photo> edl_path=ads/<slug>/edit/edl.json` (kit: `python -m drama_kit phone
+ads/<slug>/inserts/phone.mp4 --brand ... --product ... --text Margaret --edl ads/<slug>/edit/edl.json`).
+- A product page is rendered from HTML with headless Chrome (installed Chrome/Chromium/Edge; no Chrome = pass
+  `screens=[your own screenshot]`), the personalization typed letter by letter. No price unless you pass a real one.
+- `plate=refs/hand-green.png`: your own over-the-shoulder still with the phone screen flat pure green (make it with
+  any image tool: "phone screen solid #00FF00, nothing on it"). The screen is found automatically (a thumb over a
+  corner is fine) or pass `corners`. Without a plate you get a clean built-in phone mock.
+- Brand packs can ship their own page (`pack=<id>`, see list_packs): the brand's product page with the personalization
+  rendered the way the product shows it.
+- 3 s by default at the cut's canvas, slow push-in, silent. In the EDL: its own `mute` clip, or a `cover` on the
+  clip where she says she's ordering (her line keeps playing under it). Open a frame: name spelled right.
 
 ## 6. Cut
 `cut edl_path=ads/<slug>/edit/edl.json` -> `edit/clean.mp4` + `clean.mp4.log.json`. One ffmpeg graph: every clip's
 video and audio are trimmed together, so lip sync stays as generated; -14 LUFS.
 Never cut by rendering segments separately and joining them (picture drifts off the voices after ~20 s).
+Two clean-ups run after the cut (on by default; each only changes the file when it finds something; the result says
+what it fixed):
+- `deflash`: generated takes leave 1-3 stray frames (a third shot, a blend, a flash) at their internal cuts, and your
+  trims can land on them. Frames at a cut that match neither the shot before nor after are replaced by the neighbour
+  frame; same length, audio untouched. Standalone on any file: `deflash video=...` (`report_only=true` lists them).
+- `roomtone`: muted inserts and silent clips leave dead digital silence, which sounds like the audio cutting out. The
+  gaps get low room tone built from the takes' own quietest steady stretch (phase-randomised, so no creak or knock
+  repeats). Standalone: `roomtone video=...`; `tone_only_secs=10` writes a room-tone wav for your own mixes.
+Turn either off with `deflash=false` / `roomtone=false` (kit: `--no-deflash`, `--no-roomtone`).
 
 ## 7. Sync check
 `sync_check video=ads/<slug>/edit/clean.mp4`: every clip must read 0.00. Static shots can read +-1 frame as match
@@ -127,6 +166,11 @@ Then caption the music version (`captions video=edit/clean-music.mp4 ...`).
    product or a screen being read (move only those cues, `y=`).
 
 ## 11. Final check list
+Run `final_check video=out/final.mp4 cues_path=edit/cues.json caption_y=0.72 edit=edit/clean.mp4` (kit:
+`python -m drama_kit check out/final.mp4 --cues edit/cues.json --caption-y 0.72 --edit edit/clean.mp4`): size, 9:16,
+fps, duration, loudness (-14 LUFS) and true peak, black and frozen frames, flash frames left at cuts, audio dropouts,
+captions (none too short or past the end, lane inside the safe zone) and the sync summary, as PASS/WARN/FAIL lines.
+Fix every FAIL, look at every WARN. Then by eye:
 - [ ] `sync_check` clean on the cut (every clip 0.00).
 - [ ] Every cut inspected (`frames cuts=true`): no stray, black or flash frames.
 - [ ] Resolution 1080x1920: `ffprobe -v error -show_entries stream=width,height -of csv=p=0 out/final.mp4`.

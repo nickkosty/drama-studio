@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- tulas pack: product page for the phone order insert (phone_insert pack=tulas). The name typed into the field and
+     its Morse code (bead dots and dashes) update together. No price on purpose (never invent one). -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=390">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:390px;font-family:-apple-system,"SF Pro Text","Helvetica Neue",Arial,sans-serif;color:#1b2b33;background:#fff}
+.screen{width:390px;height:844px;overflow:hidden;position:relative;background:#fff}
+.sb{height:54px;display:flex;align-items:center;justify-content:space-between;padding:6px 30px 0 44px;background:#f8f4f2;position:relative;font-weight:600;font-size:17px;color:#000}
+.di{position:absolute;left:50%;top:11px;transform:translateX(-50%);width:124px;height:36px;background:#000;border-radius:20px}
+.sbr{display:flex;align-items:center;gap:6px}
+.bat{width:26px;height:13px;border:1.5px solid #000;border-radius:4px;padding:1.5px;position:relative;opacity:.9}
+.bat i{display:block;height:100%;width:72%;background:#000;border-radius:2px}
+.bat:after{content:'';position:absolute;right:-4px;top:3.5px;width:2px;height:5px;background:#000;border-radius:1px}
+.hdr{height:60px;background:#f8f4f2;display:flex;align-items:center;justify-content:space-between;padding:0 18px}
+.wm{font-family:Didot,"Bodoni 72","Playfair Display",Georgia,serif;font-size:30px;letter-spacing:2px;color:#18343f;font-weight:400}
+.ic{width:24px;height:24px;stroke:#18343f;fill:none;stroke-width:2}
+.hero{width:390px;height:270px;object-fit:cover;display:block;background:#efe9e4}
+.pad{padding:14px 20px}
+.stars{color:#b48a4e;font-size:17px;letter-spacing:1px}
+.stars span{color:#333;font-size:14px;letter-spacing:0;margin-left:6px}
+h1{font-weight:400;font-size:26px;margin:4px 0 8px}
+.pill{display:inline-block;background:#118a2c;color:#fff;font-weight:800;font-size:13px;padding:6px 11px;border-radius:14px}
+.opts{display:flex;gap:8px;margin-top:12px}
+.sw{font-size:13px;border:1px solid #ccc;border-radius:16px;padding:5px 11px;color:#333}
+.sw.on{border:2px solid #18343f;font-weight:700}
+.lbl{font-size:15px;color:#444;margin:14px 0 7px}
+.field{border:2px solid #18343f;border-radius:10px;height:50px;display:flex;align-items:center;padding:0 16px;font-size:21px}
+.field i{display:inline-block;width:2px;height:24px;background:#18343f;margin-left:2px}
+.morse{border:1px solid #ddd;border-radius:10px;min-height:46px;display:flex;align-items:center;flex-wrap:wrap;padding:8px 12px;margin-top:8px;row-gap:8px}
+.ml{display:inline-flex;align-items:center;gap:3px;margin-right:9px}
+.md{display:inline-block;width:8px;height:8px;border-radius:50%;background:#c9a36a;box-shadow:inset -1px -1px 2px rgba(0,0,0,.25)}
+.mh{display:inline-block;width:15px;height:6px;border-radius:4px;background:#c9a36a;box-shadow:inset -1px -1px 2px rgba(0,0,0,.25)}
+.mw{display:inline-block;width:10px}
+.btn{margin-top:14px;background:#18343f;color:#fff;font-size:18px;font-weight:600;height:54px;border-radius:12px;display:flex;align-items:center;justify-content:center}
+.sub{text-align:center;font-size:13px;color:#555;margin-top:9px}
+</style></head><body>
+<div class="screen">
+ <div class="sb"><span>{{time}}</span><div class="di"></div><div class="sbr">
+  <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+  <div class="bat"><i></i></div></div></div>
+ <div class="hdr">
+  <svg class="ic" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  <div class="wm">{{brand}}</div>
+  <svg class="ic" viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z"/><path d="M9 8a3 3 0 016 0"/></svg>
+ </div>
+ {{photo_html}}
+ <div class="pad">
+  <div class="stars">&#9733;&#9733;&#9733;&#9733;&#9733;<span>{{note}}</span></div>
+  <h1>{{product}}</h1>
+  {{price_html}}{{badge_html}}
+  <div class="opts"><span class="sw on">{{color}}</span><span class="sw">{{color2}}</span><span class="sw">{{color3}}</span></div>
+  <div class="lbl">{{field_label}}</div>
+  <div class="field">{{typed}}{{caret}}</div>
+  <div class="morse">{{morse_html}}</div>
+  <div class="btn">{{button}}</div>
+  {{sub_html}}
+ </div>
+</div>
+</body></html>

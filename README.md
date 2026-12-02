@@ -277,12 +277,17 @@ then restart your client, or re-add it with the command above.
 | `caption_cues` | Script text + word timings -> 2-4 word caption cues | free |
 | `words` | Word times per clip (faster-whisper when installed) or speech spans (ffmpeg silencedetect) | free |
 | `frames` | PNG stills for your AI to look at: given times, every cut of a cut, or every in/out of an EDL | free |
-| `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS) | free |
+| `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS); `cover` inserts over a line; removes stray flash frames and fills dead silence with room tone | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |
 | `list_music` | Music presets that ship with drama-studio: mood, best for, length, start, swells | free |
 | `music` | Pick a preset or bring your own track: bed under a cut (ducked under dialogue, -14 LUFS), `payoff_at` lands the swell, before captions | free |
 | `captions` | Burn caption cues at 1080 by 1920 | free |
 | `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
+| `phone_insert` | Phone order insert: a real product page (name typed in, no invented price) screenshotted with headless Chrome, on your green-screen hand still or a clean phone mock, 3 s clip with push-in; `pack=<id>` = a brand pack's own page | free |
+| `deflash` | Find and replace 1-3 frame stray flashes at cuts (same length, audio untouched) | free |
+| `voice_clip` | Clean 6-9 s calm voice reference for one character from a take (word boundaries, denoised, normalised) | free |
+| `roomtone` | Fill dead digital-silence gaps with the takes' own room tone | free |
+| `final_check` | Before posting: size/fps, loudness + true peak, black/frozen/flash frames, dropouts, captions, sync -> PASS/WARN/FAIL | free |
 | `download` | Save a result URL to a local file before it expires | free |
 | `local_kit` | The same edit kit as a standalone Python package for your shell | free |
 
@@ -371,7 +376,8 @@ src/drama_studio/
   content/         method, editing + review guides, playbook, rules, templates, fictional example
   music/           preset music beds (mp3) + presets.json (mood, swells, start, level)
   packs/<id>/      brand packs: pack.json, FACTS.md, STYLE.seed.md, RULES.md, photos/ (loader: engine/packs.py)
-  kit/             drama_kit edit kit (cut, sync, words/speech, frames, music, captions, review pack, upload/download) + ffmpeg recipes
+  kit/             drama_kit edit kit (cut, sync, words/speech, frames, music, captions, review pack, phone insert, deflash,
+                   voice clip, room tone, final check, upload/download) + ffmpeg recipes
   assets/pad-2s.mp4  neutral 2 s clip for the cheaper with-video billing rate
 tests/stdio_test.py  local mode over the mcp stdio client
 tests/e2e_test.py    hosted mode over streamable HTTP

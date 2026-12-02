@@ -51,6 +51,176 @@ def make_clips(d):
                         "-c:a", "aac", "-shortest", str(d / f"T{i + 1}.mp4")], check=True)
 
 
+def ff(*a):
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *map(str, a)], check=True)
+
+
+def luma(video, t):
+    """mean luma of one frame (0-255)."""
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{t}", "-i", str(video), "-frames:v", "1", "-vf",
+                        "scale=1:1,format=gray", "-f", "rawvideo", "-"], capture_output=True)
+    return r.stdout[0] if r.stdout else None
+
+
+def nframes(video):
+    r = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                        "stream=nb_read_frames", "-of", "csv=p=0", str(video)], capture_output=True, text=True)
+    return int(r.stdout.strip())
+
+
+async def production_checks(c, d):
+    """phone_insert / deflash / voice_clip / roomtone / final_check on synthetic media (ffmpeg testsrc + sine)."""
+    import shutil as _sh
+    from PIL import Image, ImageDraw
+    d.mkdir(parents=True, exist_ok=True)
+    # --- phone_insert: pre-rendered screen PNG on the built-in mock, then on a synthetic green-screen hand plate
+    scr = d / "screen.png"
+    im = Image.new("RGB", (1170, 2532), (255, 255, 255))
+    ImageDraw.Draw(im).rectangle([90, 900, 1080, 1060], outline=(0, 0, 0), width=6)
+    im.save(scr)
+    r = data(await c.call_tool("phone_insert", {"out": str(d / "phone-mock.mp4"), "screens": [str(scr)], "w": 480,
+                                                "h": 854, "fps": 24, "secs": 2}))
+    ok(r.get("plate") == "mock" and r.get("frames") == 48 and nframes(d / "phone-mock.mp4") == 48,
+       "phone_insert: built-in mock, 2 s @ 24 fps at the canvas size", r.get("error", r.get("size", "")))
+    plate = d / "hand-green.png"
+    im = Image.new("RGB", (900, 1600), (120, 96, 80))
+    dr = ImageDraw.Draw(im)
+    dr.polygon([(300, 420), (640, 470), (600, 1180), (250, 1120)], fill=(20, 20, 20))
+    dr.polygon([(318, 445), (622, 490), (585, 1155), (268, 1097)], fill=(20, 200, 60))
+    dr.ellipse([200, 1000, 520, 1400], fill=(205, 160, 130))     # a thumb over the bottom-left corner
+    im.save(plate)
+    r = data(await c.call_tool("phone_insert", {"out": str(d / "phone-plate.mp4"), "screens": [str(scr)],
+                                                "plate": str(plate), "w": 480, "h": 854, "fps": 24}))
+    want = [[318, 445], [622, 490], [585, 1155], [268, 1097]]
+    got = r.get("corners") or []
+    print("[phone_insert plate]", got, r.get("key_color"), "zoom", r.get("zoom"))
+    ok(r.get("plate") == "plate" and len(got) == 4 and (d / "phone-plate.mp4").is_file(),
+       "phone_insert: green plate keyed, 4 corners found (thumb over a corner)", r.get("error", ""))
+    sc = 1366 / 1600   # plate cover-fit onto the 768x1366 working size (1.6x the 480x854 canvas)
+    ox = (900 * sc - 768) / 2
+    dev = max(abs(g[0] - (w[0] * sc - ox)) + abs(g[1] - w[1] * sc) for g, w in zip(got, want))
+    ok(dev < 14, f"phone_insert: corners within {dev:.1f} px of the drawn screen (occluded corner rebuilt)")
+    mid = luma(d / "phone-plate.mp4", 1.5)
+    ok(mid is not None and mid > 60, "phone_insert: the screen (white page) shows in the plate", str(mid))
+    # page HTML: generic + the tulas pack template (Morse beads, no price)
+    import importlib
+    pi = importlib.import_module("drama_studio.kit.drama_kit.phone_insert")
+    from drama_studio.engine import packs as packs_mod
+    html = pi.page_html(brand="Acme", product="Name Bracelet", text="Anne", options=["Color: Gold"])
+    ok("Anne" in html and "Color" in html and "price" not in html.split("</style>")[1], "page_html: no price unless passed")
+    ok('class="price">$49' in pi.page_html(product="x", price="$49"), "page_html: price only when passed")
+    ok(pi.morse("Anne") == ".- -. -. ." and pi.morse("SOS hi") == "... --- ... / .... ..", "morse table")
+    page = pi.build_page(packs_mod._dir("tulas"), None, text="Margaret")
+    th = pi.page_html(**page)
+    ok("Margaret" in th and th.count('class="mh"') == 9 and th.count('class="md"') == 8 and "$" not in th
+       and "Morse Code Necklace" in th, "tulas pack page: the name + its Morse beads (9 dashes, 8 dots), no price")
+    chrome = pi.find_chrome()
+    if chrome:
+        r = data(await c.call_tool("phone_insert", {"out": str(d / "phone-tulas.mp4"), "pack": "tulas",
+                                                    "text": "Ann", "w": 480, "h": 854, "fps": 24, "secs": 2}))
+        ok(len(r.get("screens", [])) == 4 and (d / "phone-tulas.mp4").is_file(),
+           f"phone_insert: real Chrome path ({pathlib.Path(chrome).name}), typing states 0..3", r.get("error", ""))
+    else:
+        print("SKIP phone_insert Chrome path (no Chrome/Chromium on this machine)")
+    # --- deflash: 2 white frames injected at a cut
+    fl = d / "flash.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=480x854:r=24:d=2", "-f", "lavfi", "-i", "color=white:s=480x854:r=24:d=1",
+       "-f", "lavfi", "-i", "smptebars=s=480x854:r=24:d=2", "-f", "lavfi", "-i", "sine=f=330:d=5", "-filter_complex",
+       "[1:v]trim=end_frame=2,setpts=PTS-STARTPTS[w];[0:v][w][2:v]concat=n=3:v=1:a=0,format=yuv420p[v]",
+       "-map", "[v]", "-map", "3:a", "-shortest", "-c:v", "libx264", "-c:a", "aac", fl)
+    n0 = nframes(fl)
+    r = data(await c.call_tool("deflash", {"video": str(fl), "out": str(d / "flash-fixed.mp4")}))
+    print("[deflash]", r.get("fixed"))
+    ok(r.get("flash_frames") == [48, 49] and nframes(d / "flash-fixed.mp4") == n0,
+       "deflash: the 2 injected white frames found, frame count unchanged", str(r.get("error", r.get("flash_frames"))))
+    ok(luma(d / "flash-fixed.mp4", 48.5 / 24) < 200 and luma(fl, 48.5 / 24) > 230, "deflash: white frames replaced")
+    a0 = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "packet=data", "-show_data",
+                         "-of", "csv=p=0", str(fl)], capture_output=True, text=True).stdout
+    a1 = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "packet=data", "-show_data",
+                         "-of", "csv=p=0", str(d / "flash-fixed.mp4")], capture_output=True, text=True).stdout
+    ok(a0 and a0 == a1, "deflash: audio packets bit-identical (stream copied)")
+    r = data(await c.call_tool("deflash", {"video": str(d / "flash-fixed.mp4"), "report_only": True}))
+    ok(r.get("fixed") == [], "deflash: nothing left on the fixed file")
+    # --- voice_clip: 24 s synthetic take, loud + uneven first 8 s (shouting), calm after
+    ws, t = [], 0.2
+    while t + 0.45 < 24:
+        ws.append({"w": f"w{len(ws)}", "s": round(t, 3), "e": round(t + 0.45, 3)})
+        t += 0.6 + (0.5 if len(ws) % 9 == 0 else 0)
+    vol = "+".join(f"between(t,{w['s']},{w['e']})*{(3.5 if i % 2 else 1.5) if w['s'] < 8 else 0.6}"
+                   for i, w in enumerate(ws))
+    take = d / "take.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x568:r=24:d=24", "-f", "lavfi", "-i", "sine=f=220:d=24", "-f", "lavfi",
+       "-i", "anoisesrc=color=pink:amplitude=0.003:d=24:sample_rate=48000", "-filter_complex",
+       f"[1:a]volume='{vol}':eval=frame[s];[s][2:a]amix=inputs=2:normalize=0[a]", "-map", "0:v", "-map", "[a]",
+       "-c:v", "libx264", "-c:a", "aac", take)
+    (d / "take.words.json").write_text(json.dumps({"words": ws}))
+    r = data(await c.call_tool("voice_clip", {"video": str(take), "out": str(d / "voice.wav"),
+                                              "words_path": str(d / "take.words.json")}))
+    print("[voice_clip]", r.get("start"), r.get("end"), r.get("duration_s"), r.get("loudness_spread_db"))
+    ok(6.0 <= (r.get("duration_s") or 0) <= 9.05 and r.get("start", 0) >= 7.9 and (d / "voice.wav").is_file(),
+       "voice_clip: 6-9 s wav from the calm part (skips the shouting)", r.get("error", ""))
+    r = data(await c.call_tool("voice_clip", {"video": str(take), "out": str(d / "voice2.wav"),
+                                              "words_path": str(d / "take.words.json"), "within": [[14, 24]]}))
+    ok(r.get("start", 0) >= 13.9 and 6.0 <= r.get("duration_s", 0) <= 9.05, "voice_clip: within= picks the speaker's span")
+    # --- roomtone: a 1 s digital-silence gap in a take with room noise
+    gap = d / "gap.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x568:r=24:d=4", "-f", "lavfi", "-i",
+       "anoisesrc=color=pink:amplitude=0.01:d=4:sample_rate=48000", "-f", "lavfi", "-i", "sine=f=300:d=4",
+       "-filter_complex", "[2:a]volume='if(lt(mod(t,0.8),0.4),0.5,0)':eval=frame[s];[1:a][s]amix=inputs=2:normalize=0,"
+       "volume='if(between(t,1.5,2.5),0,1)':eval=frame[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-c:a",
+       "aac", gap)
+    r = data(await c.call_tool("roomtone", {"video": str(gap), "out": str(d / "gap-filled.mp4")}))
+    rt = importlib.import_module("drama_studio.kit.drama_kit.roomtone")
+    lvl = rt._rms_db(rt._pcm(d / "gap-filled.mp4", start=1.7, dur=0.6))
+    print("[roomtone]", r.get("gaps"), r.get("tone"), f"gap now {lvl:.1f} dB")
+    ok(r.get("filled") == 1 and -70 < lvl < -40 and not rt.gaps(d / "gap-filled.mp4"),
+       "roomtone: the silent gap now holds low room tone (not silence, not loud)", r.get("error", ""))
+    ok(abs(nframes(d / "gap-filled.mp4") - nframes(gap)) == 0, "roomtone: video untouched (same frames)")
+    # --- final_check: a deliberately bad file (flash frames, quiet, 480 wide, dropout) vs the fixed one
+    bad = d / "bad.mp4"
+    ff("-i", str(fl), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-filter_complex",
+       "[0:a]volume='if(between(t,1,2),0,1)':eval=frame[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a",
+       "aac", bad)
+    r = data(await c.call_tool("final_check", {"video": str(bad), "caption_y": 0.9}))
+    print("[final_check bad]\n  " + "\n  ".join(r.get("lines", [])))
+    st = {x["check"]: x["status"] for x in r.get("checks", [])}
+    ok(r.get("verdict") == "FAIL" and st.get("flash") == "FAIL" and st.get("loudness") == "FAIL"
+       and st.get("dropouts") == "WARN" and st.get("format") == "WARN" and st.get("caption_zone") == "WARN",
+       "final_check flags the bad file (flash, loudness, dropout, size, caption zone)", str(st))
+    good = d / "good.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=1080x1920:r=30:d=6", "-f", "lavfi", "-i",
+       "anoisesrc=color=pink:amplitude=0.3:d=6:sample_rate=48000", "-af", "loudnorm=I=-14:TP=-1.5",
+       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-shortest", good)
+    (d / "cues.json").write_text(json.dumps({"cues": [{"at": 0.2, "end": 1.4, "text": "Hi"}]}))
+    r = data(await c.call_tool("final_check", {"video": str(good), "cues_path": str(d / "cues.json"), "caption_y": 0.72}))
+    st = {x["check"]: x["status"] for x in r.get("checks", [])}
+    ok(st.get("flash") == "PASS" and st.get("format") == "PASS" and st.get("captions") == "PASS"
+       and st.get("dropouts") == "PASS" and st.get("loudness") in ("PASS", "WARN"), "final_check: a clean file passes",
+       str(r.get("lines")))
+    # --- cut: cover insert over a clip (audio kept) + roomtone on a muted clip + deflash on by default
+    clips = d / "clips"
+    clips.mkdir(exist_ok=True)
+    _sh.copy(d / "phone-mock.mp4", clips / "phone.mp4")
+    ff("-f", "lavfi", "-i", "testsrc2=s=480x854:r=24:d=4", "-f", "lavfi", "-i",
+       "anoisesrc=color=pink:amplitude=0.01:d=4:sample_rate=48000", "-f", "lavfi", "-i", "sine=f=300:d=4",
+       "-filter_complex", "[2:a]volume='if(lt(mod(t,0.8),0.4),0.5,0)':eval=frame[s];[1:a][s]amix=inputs=2:normalize=0[a]",
+       "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", clips / "T1.mp4")
+    edl = d / "edit" / "edl.json"
+    edl.parent.mkdir(exist_ok=True)
+    edl.write_text(json.dumps({"canvas": {"w": 480, "h": 854, "fps": 24}, "main": [
+        {"id": "T1", "src": "../clips/T1.mp4", "in": 0.0, "out": 3.5,
+         "cover": [{"src": "../clips/phone.mp4", "at": 1.0, "dur": 1.5}]},
+        {"id": "INS", "src": "../clips/phone.mp4", "in": 0.0, "out": 1.0, "mute": True},
+        {"id": "T1b", "src": "../clips/T1.mp4", "in": 0.0, "out": 2.0}]}))
+    r = data(await c.call_tool("cut", {"edl_path": str(edl)}))
+    print("[cut cover+roomtone]", r.get("deflash"), r.get("roomtone"))
+    ok(isinstance(r.get("roomtone"), dict) and r["roomtone"]["filled"] and r.get("deflash") == "no stray frames",
+       "cut: muted insert gap filled with room tone, deflash ran", r.get("error", ""))
+    sc = data(await c.call_tool("sync_check", {"video": r["out"]}))
+    ok(sc.get("in_sync"), "cut: sync_check clean with a cover insert (covered picture skipped)", str(sc.get("off")))
+    ok(abs(luma(r["out"], 1.8) - luma(d / "phone-mock.mp4", 0.8)) < 25, "cut: cover shows the insert over T1")
+
+
 def cli(home, *args, stdin=""):
     env = {"DRAMA_STUDIO_HOME": str(home), "PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""),
            "UV_NO_PROGRESS": "1"}
@@ -170,7 +340,8 @@ async def main():
         print("tools:", tools)
         ok({"cut", "sync_check", "captions", "review_pack", "download", "words", "frames", "list_models", "render_clip", "make_image", "music", "list_music", "my_style",
             "start_here", "estimate", "budget", "find_stories", "research_product", "breakdown_ad", "remix_plan",
-            "originality_check"} <= set(tools), f"stdio list_tools ({len(tools)}) incl. local edit + research tools")
+            "originality_check", "phone_insert", "deflash", "voice_clip", "roomtone", "final_check"} <= set(tools),
+           f"stdio list_tools ({len(tools)}) incl. local edit + research tools")
         d = data(await c.call_tool("start_here", {}))
         ok(d["mode"] == "local" and d["member"] == "local" and d["next"]["stage"] == "research", "start_here (local mode)",
            d["workflow"])
@@ -505,6 +676,8 @@ async def main():
            and d["loudness"]["music_bed_lufs"] < d["loudness"]["dialogue_lufs"], "music tool: sections only, no duck")
         d = data(await c.call_tool("music", {"video": str(mv), "music_path": str(tmp / "none.mp3")}))
         ok("not found" in d.get("error", ""), "music tool: missing song -> clear error")
+
+        await production_checks(c, tmp / "prod")
 
         d = data(await c.call_tool("cut", {"edl_path": str(tmp / "missing.json")}))
         ok("not found" in d.get("error", ""), "cut reports a missing EDL as an error (never raises)")

@@ -2,6 +2,13 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.6.0
+- Phone order insert (phone_insert, free): when a character orders, cut to a REAL product page on a phone instead of an AI screen. The name is typed in letter by letter, no invented price, on your own green-screen hand photo or a clean built-in phone. With the Tulas pack you get the Tulas page with the name and its Morse code beads.
+- Cleaner cuts automatically: cut now removes the 1-3 stray flash frames generated takes leave at cuts, and fills dead silence (muted inserts) with the room's own sound. Also as separate tools: deflash, roomtone.
+- `cover` in the EDL lays an insert over a line while the voice keeps playing.
+- voice_clip: cuts a clean, calm 6-9 s voice sample for one character from a take, so every take keeps the same voice.
+- final_check: one check before posting (size, loudness, flash/black/frozen frames, sound dropouts, captions, sync) as PASS/WARN/FAIL.
+
 ## 0.5.1
 - Fix: STYLE.md sections still holding the template's <hint> text now count as empty everywhere (my_style, start_here and the style interview), so nothing unanswered looks filled.
 - my_style action=questions (and get) now lists only the questions still to ask.

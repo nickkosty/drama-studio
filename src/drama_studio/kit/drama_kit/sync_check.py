@@ -1,6 +1,7 @@
 """Verify a cut kept lip sync: for every clip in <cut>.log.json, compare frames of the cut with frames of the
 source at small offsets (picture) and cross-correlate the audio envelopes (sound). Every clip should read 0.00.
-Pure stdlib (ffmpeg decodes). Clips with zoom/mute are skipped (they don't match the source pixel for pixel)."""
+Pure stdlib (ffmpeg decodes). Clips with zoom/mute are skipped (they don't match the source pixel for pixel); picture
+samples under a `cover` insert are skipped (the audio is still checked)."""
 import array, json, pathlib
 from . import media
 
@@ -55,7 +56,10 @@ def check(clean):
             continue
         d = m["end"] - m["start"]
         offs = []
+        covered = [(c["at"], c["at"] + c["dur"]) for c in m.get("cover") or []]
         for frac in (0.15, 0.4, 0.65, 0.9):
+            if any(a0 - 0.1 <= d * frac <= b0 + 0.1 for a0, b0 in covered):
+                continue   # an insert covers the picture here (the clip's audio still checks below)
             c = _frame(clean, m["start"] + d * frac)
             if c is None:
                 continue

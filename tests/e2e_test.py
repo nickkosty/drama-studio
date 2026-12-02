@@ -409,6 +409,21 @@ async def main():
     ok(len(r["cuts"]) == 1 and pathlib.Path(r["cuts"][0]["strip"]).is_file(), "kit frames --cuts")
     r = kit_run("frames", "--edl", str(edl))
     ok(len(r["clips"]) == 2 and pathlib.Path(r["clips"][0]["in_frame"]).is_file(), "kit frames --edl")
+    # production tools from the installed kit files (synthetic media)
+    ok(all(f"drama_kit/{n}.py" in kit["files"] for n in ("phone_insert", "deflash", "voice_clip", "roomtone", "final_check")),
+       "local_kit ships phone_insert, deflash, voice_clip, roomtone, final_check")
+    shot = proj / "screen.png"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=white:s=390x844:d=1",
+                    "-frames:v", "1", str(shot)], check=True)
+    r = kit_run("phone", str(proj / "phone.mp4"), "--screen", str(shot), "--edl", str(edl), "--secs", "2")
+    ok(r["plate"] == "mock" and r["size"] == "480x854" and r["frames"] == 48, "kit phone (mock, canvas from the EDL)")
+    r = kit_run("deflash", str(edl.parent / "clean.mp4"), "--report")
+    ok(r["fixed"] == [], "kit deflash --report (clean cut: nothing to fix)")
+    r = kit_run("roomtone", str(clips / "T1.mp4"), str(proj / "tone.wav"), "--tone-only", str(proj / "tone.wav"), "--secs", "3")
+    ok(pathlib.Path(r["out"]).is_file(), "kit roomtone --tone-only")
+    r = kit_run("check", str(proj / "final.mp4"), "--cues", str(edl.parent / "cues.json"), "--caption-y", "0.72")
+    ok(r["verdict"] in ("PASS", "WARN", "FAIL") and any(x["check"] == "flash" for x in r["checks"]), "kit check",
+       " | ".join(r["lines"][:4]))
     print(f"\nALL TESTS PASSED (no paid calls; temp dir {tmp})")
 
 

@@ -1,7 +1,8 @@
 # Local kit: install + exact ffmpeg recipes
 
 Everything here runs on YOUR machine with YOUR files. Running drama-studio locally (the default install), the MCP
-tools `words`, `frames`, `cut`, `sync_check`, `captions`, `review_pack` and `download` run this same code for you; the
+tools `words`, `frames`, `cut`, `sync_check`, `captions`, `review_pack`, `phone_insert`, `deflash`, `voice_clip`,
+`roomtone`, `final_check` and `download` run this same code for you; the
 kit below is for a hosted server or for the shell. Your AI edits the video (`drama://guide/editing`); when the tools
 don't cover an effect it writes its own ffmpeg from these recipes.
 
@@ -26,11 +27,19 @@ python -m drama_kit frames ads/<slug>/clips/T2.mp4 --at 7.9 8.0 8.1  # stills at
 python -m drama_kit cues ads/<slug>/edit/clean.words.json --script ads/<slug>/SCRIPT.md
 python -m drama_kit burn ads/<slug>/edit/clean.mp4 ads/<slug>/edit/cues.json ads/<slug>/out/final.mp4
 python -m drama_kit pack ads/<slug>/out/final.mp4 --script ads/<slug>/SCRIPT.md --facts FACTS.md
+python -m drama_kit voice ads/<slug>/clips/T6.mp4 voices/MAYA.wav --words ads/<slug>/clips/T6.words.json --text "her line"
+python -m drama_kit phone ads/<slug>/inserts/phone.mp4 --brand Acme --product "Name Bracelet" --text Margaret \
+    --photo refs/product/bracelet.jpg --edl ads/<slug>/edit/edl.json [--plate refs/hand-green.png]
+python -m drama_kit deflash ads/<slug>/edit/clean.mp4 --report        # stray 1-3 frame flashes at cuts (cut runs it)
+python -m drama_kit roomtone ads/<slug>/edit/clean.mp4                # fill dead-silence gaps (cut runs it)
+python -m drama_kit check ads/<slug>/out/final.mp4 --cues ads/<slug>/edit/cues.json --caption-y 0.72 --edit ads/<slug>/edit/clean.mp4
 ```
+The phone insert needs Chrome/Chromium/Edge for the page screenshot (or `--screen your.png`) and Pillow for the
+built-in phone mock (`--plate` works without it).
 
 ## Recipes (copy exactly; every command has -nostdin so it can't stall in the background)
 
-Voice reference from the pilot (one speaker, a calm line, 5-15 s):
+Voice reference by hand (one speaker, a calm line, 6-9 s; `python -m drama_kit voice` picks it for you):
 ```
 ffmpeg -nostdin -y -ss 3.2 -t 8 -i clips/T6.mp4 -vn -ac 1 -ar 48000 voices/MAYA.wav
 ```

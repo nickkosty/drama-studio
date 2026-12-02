@@ -279,7 +279,8 @@ STAGES = [
     {"stage": "refs", "do": "Face lock -> full body -> sheet per character; one empty master per room; real product photos.",
      "tools": ["build_character_prompt", "build_room_prompt", "make_image", "task_status"], "member_stop": False,
      "read": ["drama://rules/video-prompting"]},
-    {"stage": "pilot", "do": "Render the climax two-hander first; cut voice refs from it; review it yourself with "
+    {"stage": "pilot", "do": "Render the climax two-hander first; cut each character's voice ref from it (a calm 6-9 s "
+     "line, voice_clip locally); review it yourself with "
      "drama://guide/review (same fix list as the final review) before Stop 2.",
      "tools": ["build_video_prompt", "render_clip", "task_status"], "member_stop": False},
     {"stage": "stop2", "do": "Member watches the pilot: render the rest / fix voices / fix faces / stop.", "tools": [],
@@ -299,8 +300,9 @@ STAGES = [
      "needs_key": False, "member_stop": False, "read": ["drama://guide/review", "drama://guide/editing"]},
     {"stage": "captions", "do": "Word times (kit words) -> caption_cues -> kit burn at 1080 by 1920.",
      "tools": ["caption_cues", "local_kit"], "member_stop": False},
-    {"stage": "final", "do": "Spot-check captions at 5+ timestamps, review pack on the final, budget status; send the "
-     "final with spend vs budget (Stop 3).", "tools": ["budget"], "member_stop": True},
+    {"stage": "final", "do": "final_check (local; kit `check`) on the final: fix every FAIL; spot-check captions at 5+ "
+     "timestamps, review pack on the final, budget status; send the final with spend vs budget (Stop 3).",
+     "tools": ["budget"], "member_stop": True},
 ]
 
 
@@ -314,7 +316,8 @@ SETUP_PACK = SETUP_PACK.replace("{PACKS}", ", ".join(packs_mod.ids()) or "none y
 for _st in STAGES:
     _st["do"] = _st["do"].replace("{STYLE}", SETUP_PACK + SETUP_STYLE)
 
-LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "captions", "review_pack", "download"]
+LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "captions", "review_pack", "download",
+                    "phone_insert", "deflash", "voice_clip", "roomtone", "final_check"]
 
 
 def _stages():
@@ -324,10 +327,13 @@ def _stages():
     out = []
     for st in STAGES:
         st = dict(st)
+        if st["stage"] in ("pilot", "final"):
+            st["tools"] = st["tools"] + ["voice_clip" if st["stage"] == "pilot" else "final_check"]
         if "local_kit" in st["tools"]:
             st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
-                "setup": ["list_models", "list_packs", "use_pack"], "edit": ["words", "review_pack", "cut", "sync_check", "frames"],
-                "review": ["review_pack", "frames", "words", "sync_check", "cut"],
+                "setup": ["list_models", "list_packs", "use_pack"], "edit": ["words", "review_pack", "cut", "sync_check", "frames",
+                                                                 "phone_insert", "deflash", "roomtone"],
+                "review": ["review_pack", "frames", "words", "sync_check", "cut", "final_check"],
                 "captions": ["words", "captions"]}.get(st["stage"], [])
         if st["stage"] == "setup":
             st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
@@ -1411,10 +1417,10 @@ def _file(p, what):
     return q.resolve()
 
 
-async def cut(ctx: Context, edl_path: str, out: str = "") -> dict[str, Any]:
+async def cut(ctx: Context, edl_path: str, out: str = "", deflash: bool = True, roomtone: bool = True) -> dict[str, Any]:
     def fn(member, h):
         edl = _file(edl_path, "edl_path")
-        r = _kit()[0].cut(edl, pathlib.Path(out).expanduser() if out else edl.parent / "clean.mp4")
+        r = _kit()[0].cut(edl, pathlib.Path(out).expanduser() if out else edl.parent / "clean.mp4", deflash, roomtone)
         r["out"], r["log"] = str(pathlib.Path(r["out"]).resolve()), str(pathlib.Path(r["log"]).resolve())
         r["next"] = (f"sync_check video={r['out']} (every clip must read 0.00), then frames video={r['out']} "
                      "cuts=true and look at every cut")
@@ -1564,6 +1570,104 @@ async def download(ctx: Context, url: str, out: str) -> dict[str, Any]:
     return await _call(ctx, "download", fn)
 
 
+def _prod_mod(name):
+    import importlib
+    return importlib.import_module(f".kit.drama_kit.{name}", __package__)
+
+
+def _out(p, default):
+    return pathlib.Path(p).expanduser() if str(p or "").strip() else default
+
+
+async def phone_insert(ctx: Context, out: str, text: str = "", pack: str = "", brand: str = "", product: str = "",
+                       field_label: str = "", options: list[str] | None = None, photo: str = "", price: str = "",
+                       badge: str = "", note: str = "", sub: str = "", button: str = "", template_path: str = "",
+                       plate: str = "", corners: list[list[float]] | None = None, screens: list[str] | None = None,
+                       edl_path: str = "", w: int = 0, h: int = 0, fps: float = 0, secs: float = 3.0,
+                       typing: bool = True, push: float = 0.05) -> dict[str, Any]:
+    def fn(member, h_):
+        pi = _prod_mod("phone_insert")
+        ww, hh, ff = w, h, fps
+        if edl_path:
+            c = json.loads(_file(edl_path, "edl_path").read_text()).get("canvas") or {}
+            ww, hh, ff = ww or c.get("w"), hh or c.get("h"), ff or c.get("fps")
+        common = dict(plate=str(_file(plate, "plate")) if plate else None, corners=corners, w=int(ww or 1080),
+                      h=int(hh or 1920), fps=float(ff or 30), secs=secs, typing=typing, push=push)
+        dest = pathlib.Path(out).expanduser()
+        if screens:
+            r = pi.make(dest, screens=[str(_file(x, "screen")) for x in screens], **common)
+        else:
+            pdir = packs_mod._dir(pack) if pack else None
+            page = pi.build_page(pdir, str(_file(template_path, "template_path")) if template_path else None,
+                                 brand=brand, product=product, text=text, field_label=field_label, options=options,
+                                 photo=str(_file(photo, "photo")) if photo else "", price=price, badge=badge,
+                                 note=note, sub=sub, button=button)
+            if not page.get("product") and not page.get("brand"):
+                raise ValueError("pass brand + product (or pack=<id>), and text = what she types")
+            try:
+                r = pi.make(dest, page=page, **common)
+            except pi.NoChrome as e:
+                return {"error": str(e), "page_html": "write page_html to a file, screenshot it at 390x844 in any "
+                        "browser, then call again with screens=[that PNG]",
+                        "html": pi.page_html(**{k: v for k, v in page.items()})[:200] + "..."}
+        r["next"] = (f"frames video={r['out']} times=[0.5, {max(0.6, r['duration_s'] - 0.3):.1f}] and LOOK (name "
+                     "spelled right, no price unless real); then put it in the EDL: its own clip with mute=true, or "
+                     "\"cover\": [{\"src\": <this file>, \"at\": <s into the clip>, \"dur\": 3}] on the clip where "
+                     "she orders so her line keeps playing")
+        return r
+    return await _call(ctx, "phone_insert", fn)
+
+
+async def deflash(ctx: Context, video: str, out: str = "", report_only: bool = False) -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(video, "video")
+        r = _prod_mod("deflash").fix(src, _out(out, src.with_name(src.stem + "-deflash" + src.suffix)), report_only)
+        r["next"] = ("frames video=<out> cuts=true to see the fixed cuts" if r["fixed"] else
+                     "no stray frames: nothing to fix")
+        return r
+    return await _call(ctx, "deflash", fn)
+
+
+async def voice_clip(ctx: Context, video: str, out: str, words_path: str = "", text: str = "",
+                     within: list[list[float]] | None = None, min_s: float = 6.0, max_s: float = 9.0,
+                     denoise: bool = True) -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(video, "video")
+        r = _prod_mod("voice_clip").extract(src, pathlib.Path(out).expanduser(),
+                                            words_path=str(_file(words_path, "words_path")) if words_path else None,
+                                            text=text or None, within=within, min_s=min_s, max_s=max_s, denoise=denoise)
+        r["next"] = ("listen to it once (one speaker, calm, no clipped words); then pass it as the same audio ref slot "
+                     "in every take of this character (build_video_prompt / render_clip audio refs)")
+        return r
+    return await _call(ctx, "voice_clip", fn)
+
+
+async def roomtone(ctx: Context, video: str, out: str = "", tone_from: str = "", words_path: str = "",
+                   tone_only_secs: float = 0) -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(video, "video")
+        rt = _prod_mod("roomtone")
+        wp = str(_file(words_path, "words_path")) if words_path else None
+        if tone_only_secs:
+            return rt.make(str(_file(tone_from, "tone_from")) if tone_from else src,
+                           _out(out, src.with_name(src.stem + "-roomtone.wav")), tone_only_secs, wp)
+        return rt.fill(src, _out(out, src.with_name(src.stem + "-tone" + src.suffix)), wp,
+                       str(_file(tone_from, "tone_from")) if tone_from else None)
+    return await _call(ctx, "roomtone", fn)
+
+
+async def final_check(ctx: Context, video: str, cues_path: str = "", caption_y: float | None = None,
+                      edit: str = "") -> dict[str, Any]:
+    def fn(member, h):
+        r = _prod_mod("final_check").check(_file(video, "video"), str(_file(cues_path, "cues_path")) if cues_path else None,
+                                           caption_y, str(_file(edit, "edit")) if edit else None)
+        r["next"] = ("fix every FAIL (deflash / roomtone / re-mix loudness), look at every WARN, then the eye review "
+                     "(drama://guide/review) before posting" if r["verdict"] != "PASS" else
+                     "numbers are clean: do the eye review (drama://guide/review) and post")
+        return r
+    return await _call(ctx, "final_check", fn)
+
+
 LOCAL_TOOLS = [
     (words, "Timing of what is said in a clip or cut (local path), to decide in/out points and time captions. "
             "engine=auto uses faster-whisper word times ({w, s, e}) when it is installed, else ffmpeg silencedetect "
@@ -1573,8 +1677,11 @@ LOCAL_TOOLS = [
              "the in and out frame of every clip in an EDL, from the source takes, before you cut. Returns absolute "
              "file paths. Needs ffmpeg. Free."),
     (cut, "Sync-safe cut of your clips from an edl.json (local paths; src paths relative to the EDL): one ffmpeg graph, "
-          "video and audio trimmed together, -14 LUFS. Writes clean.mp4 (or out) + a timeline log for sync_check. "
-          "Template: drama://templates/edl. Needs ffmpeg. Free."),
+          "video and audio trimmed together, -14 LUFS. Per clip `cover` lays an insert's picture (e.g. phone_insert) "
+          "over the clip while its audio keeps playing. Then deflash=true replaces 1-3 frame stray flashes at cuts "
+          "and roomtone=true fills dead digital-silence gaps with the takes' own room tone (each only when found). "
+          "Writes clean.mp4 (or out) + a timeline log for sync_check. Template: drama://templates/edl. Needs ffmpeg. "
+          "Free."),
     (sync_check, "Lip-sync check of a cut made by `cut` (reads <video>.log.json): every clip must read 0.00. Needs "
                  "ffmpeg. Free."),
     (music, "Mix a music bed under a cut (local paths), BEFORE captions; dialogue always wins. Pick a preset or bring "
@@ -1593,6 +1700,28 @@ LOCAL_TOOLS = [
     (review_pack, "Frame-by-frame review pack of a video (local path): contact sheets per window + a reviewer "
                   "checklist; pass script_path / facts_path / words_path to include them. Returns the sheet paths: "
                   "open them and look. Needs ffmpeg. Free."),
+    (phone_insert, "Phone ORDER insert, free, no AI: a real product page (brand, product, photo, `text` typed into "
+                   "the personalization field letter by letter, optional `options` like 'Color: Gold'; NO price unless "
+                   "you pass a real one) screenshotted with headless Chrome, put on a phone: your green-screen "
+                   "phone-in-hand still (`plate`; screen found automatically, or `corners`) or a built-in clean phone "
+                   "mock. Short silent clip (secs, default 3) at the cut's canvas (edl_path, or w/h/fps), slow push-in. "
+                   "pack=<id> uses a brand pack's own page (list_packs). screens=[PNG] skips "
+                   "Chrome. Never let the video model show a phone screen: cut to this when the character orders."),
+    (deflash, "Find and remove 1-3 frame stray flashes at cuts (frames that match neither the shot before nor after "
+              "the cut; generated takes leave them and trims land on them). Replaces them with the neighbour frame; "
+              "same length, audio copied untouched. report_only=true just lists them. `cut` runs it by default."),
+    (voice_clip, "Cut a clean 6-9 s voice reference for ONE character from a rendered take: contiguous calm lines "
+                 "(loudness spread and level checked so it never picks shouting or crying), cut on word boundaries, "
+                 "light denoise, loudness-normalised mono wav. words_path = the take's words.json (else faster-whisper "
+                 "or speech spans); text = that character's line(s) from the script and/or within=[[s, e]] picks the "
+                 "speaker. Bind the wav as the same voice slot in every take so the voice never drifts."),
+    (roomtone, "Fill dead digital-silence gaps (muted inserts, silent clips, hard cuts) with matched low room tone "
+               "sampled from the takes' own quietest steady stretch (phase-randomised, so no creak or knock repeats). "
+               "Video copied, same length. tone_only_secs=N writes just a room-tone wav. `cut` runs it by default."),
+    (final_check, "One check before posting: size/9:16/fps, duration, loudness (-14 LUFS) + true peak, black and "
+                  "frozen frames, flash frames left at cuts, audio dropouts, captions (cues_path: none too short or "
+                  "past the end; caption_y inside the safe zone), sync_check summary when edit=<clean.mp4 from cut>. "
+                  "Returns PASS/WARN/FAIL lines + a verdict. Still review by eye after."),
     (download, "Save a rendered result URL (task_status / make_image) to a local file before it expires. Free."),
 ]
 

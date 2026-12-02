@@ -1,6 +1,7 @@
 """python -m drama_kit <command> ...   (run from your project folder)
 
-  cut    <edl.json> [out.mp4]                  sync-safe cut (default out: <edl dir>/clean.mp4) + timeline log
+  cut    <edl.json> [out.mp4] [--no-deflash] [--no-roomtone]   sync-safe cut (default out: <edl dir>/clean.mp4) + timeline
+         log; then removes stray flash frames at cuts and fills dead-silence gaps with room tone
   sync   <clean.mp4>                           lip-sync check of a cut: every clip must read 0.00
   words  <video> [out.words.json]              word times via faster-whisper (pip install faster-whisper)
   speech <video> [out.speech.json]             speech spans + silences via ffmpeg silencedetect (no transcriber needed)
@@ -12,6 +13,16 @@
   music  --list                                the bundled tracks (id, mood, best for, length)
   burn   <video> <cues.json> <out.mp4> [--y 0.72] [--font path.ttf]   burn captions at 1080 wide
   pack   <video> [outdir] [--script SCRIPT.md] [--facts FACTS.md] [--words words.json]   frame-by-frame review pack
+  phone  <out.mp4> --text Margaret [--brand B --product P --field-label L --option "Color: Gold" --photo img
+         --price "$X" (only if real) --badge --note --sub] [--pack <id> | --template page.html] [--plate hand.png
+         [--corners x,y x,y x,y x,y]] [--screen shot.png ...] [--edl edl.json | --w 1080 --h 1920 --fps 30]
+         [--secs 3] [--no-typing]                 phone order insert: real page screenshot on a phone in a hand
+  deflash <video> [out] [--report]             replace 1-3 frame stray flashes at cuts (same length, audio untouched)
+  voice  <video> <out.wav> [--words words.json] [--text "her line" ...] [--within 3.2 9.8 ...] [--min 6 --max 9]
+                                               clean 6-9 s calm voice reference for one character
+  roomtone <video> [out] [--tone-only out.wav --secs 10] [--from other.mp4] [--words words.json]
+                                               fill digital-silence gaps with the takes' own room tone
+  check  <final.mp4> [--cues cues.json] [--caption-y 0.72] [--edit clean.mp4]   PASS/WARN/FAIL before posting
   upload <file>                                temporary public URL on Kie's file host (needs KIE_API_KEY env)
   download <url> <out>                         save a rendered clip
 """
@@ -22,6 +33,26 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m drama_kit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("cut"); s.add_argument("edl"); s.add_argument("out", nargs="?")
+    s.add_argument("--no-deflash", action="store_true"); s.add_argument("--no-roomtone", action="store_true")
+    s = sub.add_parser("phone"); s.add_argument("out"); s.add_argument("--text", default="")
+    for k in ("brand", "product", "field-label", "photo", "price", "badge", "note", "sub", "button", "pack",
+              "template", "plate", "edl", "html"):
+        s.add_argument("--" + k)
+    s.add_argument("--option", action="append"); s.add_argument("--corners", nargs=4)
+    s.add_argument("--screen", action="append"); s.add_argument("--w", type=int); s.add_argument("--h", type=int)
+    s.add_argument("--fps", type=float); s.add_argument("--secs", type=float, default=3.0)
+    s.add_argument("--no-typing", action="store_true"); s.add_argument("--push", type=float, default=0.05)
+    s = sub.add_parser("deflash"); s.add_argument("video"); s.add_argument("out", nargs="?")
+    s.add_argument("--report", action="store_true")
+    s = sub.add_parser("voice"); s.add_argument("video"); s.add_argument("out"); s.add_argument("--words")
+    s.add_argument("--text", action="append"); s.add_argument("--within", nargs=2, type=float, action="append")
+    s.add_argument("--min", type=float, default=6.0); s.add_argument("--max", type=float, default=9.0)
+    s.add_argument("--no-denoise", action="store_true")
+    s = sub.add_parser("roomtone"); s.add_argument("video"); s.add_argument("out", nargs="?")
+    s.add_argument("--tone-only"); s.add_argument("--secs", type=float, default=10.0); s.add_argument("--from", dest="tone_from")
+    s.add_argument("--words")
+    s = sub.add_parser("check"); s.add_argument("video"); s.add_argument("--cues"); s.add_argument("--caption-y", type=float)
+    s.add_argument("--edit")
     s = sub.add_parser("sync"); s.add_argument("video")
     s = sub.add_parser("words"); s.add_argument("video"); s.add_argument("out", nargs="?"); s.add_argument("--model", default="small.en")
     s = sub.add_parser("speech"); s.add_argument("video"); s.add_argument("out", nargs="?")
@@ -44,7 +75,30 @@ def main(argv=None):
     if a.cmd == "cut":
         from . import cut
         edl = pathlib.Path(a.edl)
-        r = cut.cut(edl, pathlib.Path(a.out) if a.out else edl.parent / "clean.mp4")
+        r = cut.cut(edl, pathlib.Path(a.out) if a.out else edl.parent / "clean.mp4", not a.no_deflash, not a.no_roomtone)
+    elif a.cmd == "phone":
+        from . import phone_insert as pi
+        r = phone(pi, a)
+    elif a.cmd == "deflash":
+        from . import deflash
+        v = pathlib.Path(a.video)
+        r = deflash.fix(v, pathlib.Path(a.out) if a.out else v.with_name(v.stem + "-deflash" + v.suffix), a.report)
+    elif a.cmd == "voice":
+        from . import voice_clip
+        r = voice_clip.extract(a.video, a.out, words_path=a.words, text=a.text, within=a.within, min_s=a.min,
+                               max_s=a.max, denoise=not a.no_denoise)
+    elif a.cmd == "roomtone":
+        from . import roomtone
+        if a.tone_only:
+            r = roomtone.make(a.tone_from or a.video, a.tone_only, a.secs, a.words)
+        else:
+            v = pathlib.Path(a.video)
+            r = roomtone.fill(v, pathlib.Path(a.out) if a.out else v.with_name(v.stem + "-tone" + v.suffix),
+                              a.words, a.tone_from)
+    elif a.cmd == "check":
+        from . import final_check
+        r = final_check.check(a.video, a.cues, a.caption_y, a.edit)
+        print("\n".join(r["lines"]) + f"\nVERDICT: {r['verdict']}", file=sys.stderr)
     elif a.cmd == "sync":
         from . import sync_check
         r = sync_check.check(a.video)
@@ -100,6 +154,30 @@ def main(argv=None):
         r = {"out": str(upload.download(a.url, a.out))}
     print(json.dumps(r, indent=1, default=str))
     return 0
+
+
+def phone(pi, a):
+    w, h, fps = a.w, a.h, a.fps
+    if a.edl:
+        c = json.loads(pathlib.Path(a.edl).read_text()).get("canvas") or {}
+        w, h, fps = w or c.get("w"), h or c.get("h"), fps or c.get("fps")
+    w, h, fps = int(w or 1080), int(h or 1920), float(fps or 30)
+    corners = [[float(v) for v in p.split(",")] for p in a.corners] if a.corners else None
+    common = dict(plate=a.plate, corners=corners, w=w, h=h, fps=fps, secs=a.secs, typing=not a.no_typing, push=a.push)
+    if a.screen:
+        return pi.make(a.out, screens=a.screen, **common)
+    if a.html:
+        return pi.make(a.out, html_text=pathlib.Path(a.html).read_text(encoding="utf-8"), **common)
+    pack_dir = None
+    if a.pack:
+        pack_dir = pi.find_pack_dir(a.pack)
+        if not pack_dir:
+            raise SystemExit(f"pack '{a.pack}' not found next to this kit: use the phone_insert MCP tool (pack=...) or "
+                             "--template <page.html>")
+    page = pi.build_page(pack_dir, a.template, brand=a.brand, product=a.product, text=a.text,
+                         field_label=a.field_label, options=a.option, photo=a.photo, price=a.price, badge=a.badge,
+                         note=a.note, sub=a.sub, button=a.button)
+    return pi.make(a.out, page=page, **common)
 
 
 if __name__ == "__main__":
