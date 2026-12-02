@@ -13,6 +13,7 @@ from .stories import ENGINES
 SECTIONS = [
     ("brand_product", "Brand + product", "- Brand: <brand name>\n- Product: <short product name>\n"
      "- What makes it worth buying: <one plain line>"),
+    ("pronunciation", "Pronunciation", "- <word: how it is said out loud, e.g. a brand name and its respelling>"),
     ("audience", "Audience", "- Age: <e.g. 25-45>\n- Gender: <women / men / anyone>\n"
      "- Who buys: <e.g. adult daughters>\n- Who it's for: <e.g. their mom; same person if they buy for themselves>"),
     ("offer_claims", "Offer and allowed claims", "- Offer: <the live offer, exactly as you run it>\n"
@@ -72,7 +73,8 @@ ANGLE_ENGINES = {"gift": ["sacrifice_unnoticed", "second_chance"], "relationship
                                                                                               "inheritance_fight"],
                  "money": ["class_clash"], "class": ["class_clash"], "second chance": ["second_chance"],
                  "comeback": ["second_chance", "humiliation_flipped"], "rival": ["rivalry"], "secret": ["hidden_secret"],
-                 "accus": ["wrongful_accusation"], "inherit": ["inheritance_fight"]}
+                 "accus": ["wrongful_accusation"], "inherit": ["inheritance_fight"],
+                 "memorial": ["grief_loss"]}
 
 
 def template():
@@ -172,6 +174,8 @@ def defaults(text):
                 from_angles += [e for e in es if e not in from_angles]
     preset = f["music"].get("preset", "").split()[0].lower() if f["music"].get("preset") else ""
     return {"brand": f["brand_product"].get("brand", ""), "product": f["brand_product"].get("product", ""),
+            "brand_pack": f["brand_product"].get("brand pack", ""),
+            "pronunciation": pronunciation(s.get("pronunciation", "")),
             "audience": f["audience"], "offer": f["offer_claims"].get("offer", ""),
             "allowed_claims": _split(f["offer_claims"].get("allowed claims", "")),
             "never_say": _split(f["offer_claims"].get("never say", "")),
@@ -187,6 +191,16 @@ def defaults(text):
             "hooks_worked": items(s.get("hooks_worked", "")), "failed": items(s.get("failed", ""))}
 
 
+def pronunciation(body):
+    """`- Word: RESPELLING` lines -> {Word: RESPELLING} (case kept, for build_video_prompt)."""
+    out = {}
+    for line in (body or "").splitlines():
+        m = re.match(r"^\s*[-*]?\s*([^:<>]{1,40}?)\s*:\s*(.+)$", line)
+        if m and _clean(m.group(2)) and _clean(m.group(1)):
+            out[m.group(1).strip()] = _clean(m.group(2))
+    return out
+
+
 def preferred_engines(d):
     """The member's engines: explicit Prefer list, else engines mapped from their angles."""
     return [e for e in (d["engines_prefer"] or d["engines_from_angles"]) if e not in d["engines_avoid"]]
@@ -198,7 +212,8 @@ def summary(text):
     keep = {k: v for k, v in d.items() if v not in ("", [], {}, None)}
     keep["preferred_engines"] = preferred_engines(d)
     keep["filled"] = [k for k, v in fl.items() if v]
-    keep["empty"] = [k for k, v in fl.items() if not v and k not in ("hooks_worked", "failed")]
+    keep["empty"] = [k for k, v in fl.items() if not v and k not in ("hooks_worked", "failed",
+                                                                             "pronunciation")]
     return keep
 
 

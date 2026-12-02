@@ -2,6 +2,11 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.5.0
+- Brand packs: make ads for Tulas? Say "Set me up with the Tulas pack". It loads the product facts, offer, brand rules and real product photos into your project. You still pick your own story.
+- New tools list_packs and use_pack, and a brand_pack prompt. Your own FACTS.md, photos and STYLE.md answers are never overwritten.
+- With a pack active, script_check also warns on the brand's never-say list, and video prompts use the brand's pronunciation.
+
 ## 0.4.2
 - Make character and room images with your AI app's own image tool (make_image provider=hermes), e.g. on your ChatGPT plan in Hermes: no key, no per-image cost.
 - Setup guide now covers installing Hermes, connecting Claude or ChatGPT, and ChatGPT images.

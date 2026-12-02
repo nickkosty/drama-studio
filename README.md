@@ -118,6 +118,14 @@ questions (who buys, what you may claim, the angles you run, pace, look, music) 
 then on the tools follow it, always adding one idea outside your usual so you stay broad. Log each ad's result
 (`my_style action=log_result`) and the profile learns from what worked for you.
 
+## Brand packs
+
+Make ads for Tulas? Say: **Set me up with the Tulas pack.** It loads the product facts, offer, rules and real product
+photos. You still pick your own story.
+
+(`list_packs` shows the packs; `use_pack` loads one into your project folder: it never overwrites your files and keeps
+every STYLE.md answer you already gave.)
+
 ## Research and ad breakdowns
 
 Free, no keys. The point: every ad ends up with its own story, not a copy of someone else's.
@@ -248,6 +256,8 @@ then restart your client, or re-add it with the command above.
 |---|---|---|
 | `start_here` | Workflow + rules + which tool to call next (`stage=` for one stage); shows your style when set | free |
 | `my_style` | Your `STYLE.md` (your taste): setup interview, get / set / update, `log_result` to learn from your ads | free |
+| `list_packs` | Brand packs that ship with drama-studio (e.g. `tulas`): id, name, summary | free |
+| `use_pack` | Load a brand pack: FACTS.md (or FACTS.pack.md), STYLE.md seed (only empty sections), real product photos into `refs/product/`; script_check then also checks the brand's never-say list | free |
 | `research_product` | Links to collect reviews, then buyer words, complaints, occasions, angles + a FACTS draft | free |
 | `find_stories` | Real Reddit drama stories ranked by drama score and fit to your product | free |
 | `breakdown_ad` | Any ad link or file -> shots, frames, transcript, pacing + a breakdown to fill (runs locally) | free |
@@ -276,7 +286,7 @@ then restart your client, or re-add it with the command above.
 | `download` | Save a result URL to a local file before it expires | free |
 | `local_kit` | The same edit kit as a standalone Python package for your shell | free |
 
-**Prompts:** `start_here`, `research`, `remix_plan`, `write_script`, `stop1_approval`, `edit_video`, `review_video`, `video_prompt_rules`.
+**Prompts:** `start_here`, `brand_pack`, `research`, `remix_plan`, `write_script`, `stop1_approval`, `edit_video`, `review_video`, `video_prompt_rules`.
 **Resources:** `drama://method`, `drama://guide/research`, `drama://story-engines`, `drama://guide/editing`, `drama://guide/review`, `drama://playbook`, `drama://rules/{concept-and-script,video-prompting,production}`,
 `drama://templates/{script,facts,edl}`, `drama://examples/{script,facts}`, `drama://kit/recipes`,
 `drama://kit/files`, `drama://kit/file/{name}`.
@@ -360,6 +370,7 @@ src/drama_studio/
                    research: stories (engines + Reddit), product, breakdown (+ remix), originality
   content/         method, editing + review guides, playbook, rules, templates, fictional example
   music/           preset music beds (mp3) + presets.json (mood, swells, start, level)
+  packs/<id>/      brand packs: pack.json, FACTS.md, STYLE.seed.md, RULES.md, photos/ (loader: engine/packs.py)
   kit/             drama_kit edit kit (cut, sync, words/speech, frames, music, captions, review pack, upload/download) + ffmpeg recipes
   assets/pad-2s.mp4  neutral 2 s clip for the cheaper with-video billing rate
 tests/stdio_test.py  local mode over the mcp stdio client

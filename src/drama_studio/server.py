@@ -20,6 +20,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from . import __version__, builders, db, updates
 from .engine import cues as cues_mod, estimate as est_mod, images, kie, prices, script_check as sc_mod
 from .engine import originality as orig_mod, product as prod_mod, stories as stories_mod, style as style_mod
+from .engine import packs as packs_mod
 from .engine.scriptfmt import parse_script
 
 PKG = pathlib.Path(__file__).resolve().parent
@@ -45,7 +46,8 @@ INSTRUCTIONS = """drama-studio teaches the drama-ad method and gives production 
 Call `start_here` first (it returns the workflow and which tool to call next). The tools are the workflow; the
 member's STYLE.md is their taste (my_style: fill it with them at setup, log their results so it grows). Research
 first (free): research_product, find_stories, breakdown_ad (runs locally), remix_plan, originality_check; every member
-ends up with their own story. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
+ends up with their own story. Brand packs (list_packs, use_pack) load a brand's facts, offer, rules and real product
+photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
 X-OpenAI-Key) and render_clip (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
@@ -60,7 +62,9 @@ OWN ad, on their own machine. Call `start_here` first (it returns the workflow a
 are the workflow; the member's STYLE.md is their taste (my_style: fill it with them at setup, log their results so it
 grows; the tools read it for pace, look, music, claims and preferred angles). Research first (free, no keys;
 drama://guide/research): research_product, find_stories, breakdown_ad, remix_plan,
-originality_check, so every member ends up with their own story, not a copy of one ad. Free tools: start_here, my_style,
+originality_check, so every member ends up with their own story, not a copy of one ad. Brand packs (list_packs, use_pack)
+load a brand's facts, offer, rules and real product photos into the project for members who make ads for that brand
+(e.g. "Set me up with the Tulas pack"); the story stays theirs. Free tools: start_here, my_style,
 list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
 caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, captions,
 review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
@@ -262,7 +266,7 @@ STAGES = [
      "read": ["drama://guide/research", "drama://story-engines"]},
     {"stage": "setup", "do": "Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
      "(start from the research_product draft), install the local kit once. " + "{STYLE}",
-     "tools": ["my_style", "local_kit"], "member_stop": False},
+     "tools": ["my_style", "list_packs", "use_pack", "local_kit"], "member_stop": False},
     {"stage": "concept", "do": "From remix_plan's 3 directions (3 different engines) and your stories, shortlist 3 "
      "concepts with your own people, setting and evidence object; member picks one.", "tools": ["remix_plan"],
      "member_stop": False, "read": ["drama://playbook", "drama://rules/concept-and-script", "drama://story-engines"]},
@@ -300,11 +304,15 @@ STAGES = [
 ]
 
 
+SETUP_PACK = ("If you make ads for a brand that has a pack, run use_pack first (list_packs: {PACKS}): it loads the "
+              "product facts, offer, rules and real product photos, and the style interview then only covers what's "
+              "left. ")
 SETUP_STYLE = ("Then fill the member's STYLE.md with them (their taste, not yours): my_style action=questions gives a "
                "short interview; ask one question at a time, multiple choice when your client has buttons, skip what "
                "they don't care about, then my_style action=set (or update). Skip if start_here already shows a style.")
+SETUP_PACK = SETUP_PACK.replace("{PACKS}", ", ".join(packs_mod.ids()) or "none yet")
 for _st in STAGES:
-    _st["do"] = _st["do"].replace("{STYLE}", SETUP_STYLE)
+    _st["do"] = _st["do"].replace("{STYLE}", SETUP_PACK + SETUP_STYLE)
 
 LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "captions", "review_pack", "download"]
 
@@ -318,13 +326,13 @@ def _stages():
         st = dict(st)
         if "local_kit" in st["tools"]:
             st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
-                "setup": ["list_models"], "edit": ["words", "review_pack", "cut", "sync_check", "frames"],
+                "setup": ["list_models", "list_packs", "use_pack"], "edit": ["words", "review_pack", "cut", "sync_check", "frames"],
                 "review": ["review_pack", "frames", "words", "sync_check", "cut"],
                 "captions": ["words", "captions"]}.get(st["stage"], [])
         if st["stage"] == "setup":
             st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
                         "(start from the research_product draft), check ffmpeg is installed (ffmpeg -version). "
-                        + SETUP_STYLE + " Pass project_dir so STYLE.md lives in the project folder.")
+                        + SETUP_PACK + SETUP_STYLE + " Pass project_dir so STYLE.md lives in the project folder.")
         elif st["stage"] == "review":
             st["do"] = ("Your AI reviews the cut like a human editor (drama://guide/review, prompt review_video): "
                         "review_pack and OPEN every sheet; frames cuts=true and look at every cut; words on the cut vs "
@@ -354,8 +362,10 @@ async def list_models(ctx: Context) -> dict[str, Any]:
 
 @mcp.tool(description="START HERE. Returns the drama-ad workflow (research -> concept -> script -> Stop 1 budget -> refs "
           "-> pilot -> Stop 2 -> render -> edit -> review -> captions -> final), the rules that matter, and which tool to "
-          "call next. Pass `stage` (e.g. 'script', 'stop1', 'pilot') to get that stage plus the next one. Free.")
-async def start_here(ctx: Context, stage: str = "", project_dir: str = "") -> dict[str, Any]:
+          "call next. Pass `stage` (e.g. 'script', 'stop1', 'pilot') to get that stage plus the next one. `pack` (e.g. "
+          "'tulas'): the member makes ads for a brand with a brand pack: returns the pack and how to load it "
+          "(use_pack). Free.")
+async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack: str = "") -> dict[str, Any]:
     def fn(member, h):
         stages = _stages()
         names = [s["stage"] for s in stages]
@@ -399,6 +409,15 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "") -> di
             out["models"] = {"recommended": prices.catalog()["video_defaults"],
                              "note": "recommended = what works well today; or pass any model id your provider "
                                      "supports (list_models for prices and overrides)"}
+        out["packs"] = {"available": [{"id": p["id"], "name": p["name"], "summary": p["summary"]}
+                                      for p in packs_mod.list_packs()],
+                        "how": "If you make ads for a brand that has a pack, run use_pack pack=<id> project_dir=<project>"}
+        if str(pack or "").strip():
+            pm = packs_mod.meta(pack)
+            out["pack"] = {"id": pm["id"], "name": pm["name"], "product": pm.get("product", ""), "summary": pm["summary"],
+                           "next": (f"use_pack pack={pm['id']}" + (f" project_dir={project_dir or '<project folder>'}"
+                                                                  if is_local() else "")
+                                    + ", then the style interview only for what's left, then the research stage")}
         st_text = _style(member, project_dir)
         if st_text:
             out["style"] = {"exists": True, "summary": style_mod.summary(st_text),
@@ -484,6 +503,83 @@ async def my_style(ctx: Context, action: str = "get", project_dir: str = "", tex
     return await _call(ctx, "my_style", fn)
 
 
+# ---------------------------------------------------------------- brand packs
+
+def _pack_url(base, pid, name):
+    return f"{base or ''}/packs/{pid}/photos/{name}"
+
+
+@mcp.tool(description="Brand packs that ship with drama-studio: id, name, summary. A pack loads one brand's product \
+facts, offer, brand rules (never-say list), pronunciation and real product photos, for members who make ads for that \
+brand; the story is still theirs. Load one with use_pack. Free.")
+async def list_packs(ctx: Context) -> dict[str, Any]:
+    def fn(member, h):
+        ps = packs_mod.list_packs()
+        return {"packs": [{"id": p["id"], "name": p["name"], "summary": p["summary"]} for p in ps], "count": len(ps),
+                "how": ("use_pack pack=<id> project_dir=<project folder>" if is_local() else "use_pack pack=<id>")}
+    return await _call(ctx, "list_packs", fn)
+
+
+@mcp.tool(description="Load a brand pack (list_packs) for a member who makes ads for that brand. Local: copies the \
+pack's FACTS.md into project_dir (FACTS.pack.md when a FACTS.md exists: never overwrites), seeds STYLE.md from the \
+pack (only fills empty sections, keeps every answer the member gave, records `- Brand pack: <id>` so script_check \
+also checks the brand's never-say list and build_video_prompt uses its pronunciation), and copies the real product \
+photos into <project_dir>/refs/product/. Hosted: seeds your STYLE.md the same way and returns the FACTS, STYLE seed \
+and RULES texts plus photo download URLs. Then: the style interview only for what's left, then the research stage. \
+Free.")
+async def use_pack(ctx: Context, pack: str, project_dir: str = "") -> dict[str, Any]:
+    def fn(member, h):
+        m = packs_mod.meta(pack)
+        pid = m["id"]
+        t = packs_mod.texts(pid)
+        info = {"id": pid, "name": m["name"], "product": m.get("product", ""), "summary": m["summary"],
+                "version": m.get("version", "")}
+        if is_local():
+            if not str(project_dir or "").strip():
+                raise ValueError("pass project_dir (the member's project folder for these ads; it is created if new)")
+            d = pathlib.Path(project_dir).expanduser().resolve()
+            d.mkdir(parents=True, exist_ok=True)
+        elif str(project_dir or "").strip():
+            raise ValueError("project_dir only works locally (stdio); hosted returns the texts and photo URLs")
+        sf = _style_file(member, project_dir)
+        cur = sf.read_text(encoding="utf-8") if sf.is_file() else ""
+        new, filled, kept = packs_mod.merge_style(cur, t["style_seed"], pid)
+        _style_save(member, project_dir, new)
+        style_out = {"where": str(sf) if is_local() else "your member data on this server",
+                     "filled_from_pack": [style_mod.HEADING.get(k, k) for k in filled],
+                     "kept_your_answers": [style_mod.HEADING.get(k, k) for k in kept],
+                     "still_empty": [style_mod.HEADING[k] for k in packs_mod.empty_sections(new)], "brand_pack": pid}
+        nxt = [f"Tell the member what the {m['name']} pack loaded (facts, offer, rules, photos) and that the story is "
+               "still theirs.",
+               "Style interview only for what's left: my_style action=questions, ask only about still_empty "
+               "(tone, pace, look, music, captions, engines...), skip anything the pack filled, then my_style "
+               "action=update.",
+               "Then the research stage: start_here stage=research (find_stories with the pack's angles as keywords; "
+               "research_product for real buyer words)."]
+        out = {"ok": True, "pack": info, "style": style_out, "rules_md": t["rules"]}
+        if is_local():
+            out["facts"] = packs_mod.install_facts(pid, d)
+            out["photos"] = packs_mod.install_photos(pid, d)
+            out["product_refs"] = [p["path"] for p in out["photos"]]
+            out["project_dir"] = str(d)
+            nxt.insert(1, "Attach refs/product/ photos (product_refs) as refs for every shot that shows the product "
+                          "(build_video_prompt product_refs).")
+        else:
+            base = _base_url(h)
+            out["facts_md"] = t["facts"]
+            out["style_seed_md"] = t["style_seed"]
+            out["photos"] = [{"file": p["file"], "shows": p["shows"], "url": _pack_url(base, pid, p["file"])}
+                             for p in packs_mod.photos(pid)]
+            out["save"] = ["Save facts_md as FACTS.md in the member's project folder (FACTS.pack.md if a FACTS.md "
+                           "exists; never overwrite).",
+                           "Download every photo url into <project>/refs/product/ (the URLs also work directly as "
+                           "image_urls / product_refs)."]
+        out["next"] = nxt
+        out["start_here"] = "start_here stage=setup" + (f" project_dir={out['project_dir']}" if is_local() else "")
+        return out
+    return await _call(ctx, "use_pack", fn)
+
+
 # ---------------------------------------------------------------- script + Stop 1
 
 @mcp.tool(description="Free lint of a drama ad script (engine format: `BEAT n: place [tags]`, `NAME: line`, plain action "
@@ -492,7 +588,8 @@ async def my_style(ctx: Context, action: str = "get", project_dir: str = "", tex
           "Optional reference_text / reference_path (a reference ad's transcript): also runs originality_check and "
           "FAILs when the script is too close. When the member has a STYLE.md (my_style) it also WARNs on claims "
           "outside their allowed claims (FACTS Proof counts too), never-say words and an audience mismatch "
-          "(style_text overrides, project_dir picks the project). Fix every FAIL before Stop 1.")
+          "(style_text overrides, project_dir picks the project). With a brand pack active (STYLE.md `- Brand pack: "
+          "<id>`, set by use_pack) it also WARNs on the pack's never-say list (RULES.md). Fix every FAIL before Stop 1.")
 async def script_check(ctx: Context, script_text: str, facts_text: str = "", reference_text: str = "",
                        reference_path: str = "", style_text: str = "", project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
@@ -501,6 +598,10 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "", ref
         if st:
             r["warns"] = list(r["warns"]) + style_mod.check_script(script_text, st, facts_text)
             r["style_checked"] = True
+            pid = packs_mod.active(st)
+            if pid:
+                r["warns"] = r["warns"] + packs_mod.check_rules(script_text, pid)
+                r["pack_checked"] = pid
         refs = _refs(reference_text, reference_path)
         if refs:
             oc = orig_mod.check_many(script_text, refs, _facts_ignore(facts_text))
@@ -608,7 +709,7 @@ async def build_room_prompt(ctx: Context, room: str, time_of_day: str = "day", d
           "look, wardrobe, position, intention, face_ref, outfit_ref, voice_ref}] where each *_ref is a URL/path or "
           "true (attach later). room_ref, product_refs [url or {url, job}], refs [{type: image|audio|video, job, url}]. "
           "pace: brisk | heavy | auto (heavy for [pilot]/[heavy] beats or payoff=true). pronunciation {word: "
-          "respelling}. Returns `attach` lists in the exact order render_clip needs so the @ numbers match. Free.")
+          "respelling} (STYLE.md Pronunciation lines are used too; yours win). Returns `attach` lists in the exact order render_clip needs so the @ numbers match. Free.")
 async def build_video_prompt(ctx: Context, beat_text: str, characters: list[dict[str, Any]] | None = None,
                              room: str = "", time_of_day: str = "", is_close: bool = False, model: str = "",
                              duration: int = 0, shots: int = 0, selfie: bool = False, extra: str = "",
@@ -621,10 +722,13 @@ async def build_video_prompt(ctx: Context, beat_text: str, characters: list[dict
         p, src = (pace, "given") if str(pace or "").strip() else (
             ("heavy", "STYLE.md") if d.get("pace") == "heavy" else
             ("auto", "STYLE.md (brisk; payoff beats still heavy)") if d.get("pace") == "brisk" else ("auto", "auto"))
+        pron = {**(d.get("pronunciation") or {}), **(pronunciation or {})} or None
         r = builders.video_prompt(beat_text, characters, room, time_of_day, is_close, model or None, duration or None,
-                                  shots or None, selfie, extra, p, room_ref or None, product_refs, refs, pronunciation,
+                                  shots or None, selfie, extra, p, room_ref or None, product_refs, refs, pron,
                                   mood, payoff, {k: d.get(k) for k in ("wardrobe", "cast_age", "settings")})
         r["pace_source"] = src
+        if d.get("pronunciation") and not pronunciation:
+            r["pronunciation_source"] = "STYLE.md"
         return r
     return await _call(ctx, "build_video_prompt", fn)
 
@@ -1642,6 +1746,21 @@ def prompt_review_video(slug: str = "", video: str = "", project_dir: str = "") 
             "watch it.\n\n" + _read(CONTENT / "review.md"))
 
 
+@mcp.prompt(name="brand_pack", description="Set me up with a brand pack (e.g. tulas): load it, interview me only for "
+            "what's left, then research")
+def prompt_brand_pack(pack: str, project_dir: str = "") -> str:
+    ids = packs_mod.ids()
+    return (f"Set me up with the {pack} brand pack with the drama-studio tools. 1) Call use_pack pack={pack}"
+            + (f" project_dir={project_dir}" if project_dir else " (ask me for my project folder first if you run "
+               "locally and don't know it)")
+            + ". Tell me in a few lines what it loaded: product facts, offer, brand rules, pronunciation, product "
+            "photos. 2) Run the style interview (my_style action=questions) ONLY for the sections use_pack lists as "
+            "still_empty, one question at a time; skip everything the pack filled; save with my_style action=update. "
+            "3) Then go to the research stage (start_here stage=research): the pack is the product, the story is mine, "
+            "so find real stories and pick my own engine. Follow the pack's RULES.md in every script."
+            + (f"\n\nPacks available: {', '.join(ids)}." if ids else ""))
+
+
 @mcp.prompt(name="video_prompt_rules", description="The video prompting rules to apply when writing take prompts")
 def prompt_video_rules() -> str:
     return "Apply these rules to every take prompt (build_video_prompt does most of it):\n\n" + _read(CONTENT / "video-prompting.md")
@@ -1668,6 +1787,17 @@ async def music_file(request: Request):
     if name not in files:
         return JSONResponse({"error": "not found"}, status_code=404)
     return FileResponse(files[name], media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@mcp.custom_route("/packs/{pid}/photos/{name}", methods=["GET", "HEAD"])
+async def pack_photo(request: Request):
+    """Brand pack product photos (public, same files as the package; only files listed in pack.json)."""
+    p = packs_mod.photo_path(request.path_params.get("pid", ""), request.path_params.get("name", ""))
+    if not p:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    mime = "image/png" if p.suffix == ".png" else "image/webp" if p.suffix == ".webp" else "image/jpeg"
+    return FileResponse(p, media_type=mime, headers={"Cache-Control": "public, max-age=86400",
+                                                     "X-Content-Type-Options": "nosniff"})
 
 
 _MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"RIFF", "image/webp"))

@@ -136,6 +136,24 @@ async def main():
             ok(r.status_code == 200 and r.headers["content-type"].startswith("audio/mpeg") and len(r.content) > 100000,
                "/music serves a preset track", f"{r.status_code} {len(r.content)} bytes")
             ok(httpx2.get(f"{base}/music/studio.db").status_code == 404, "/music 404s anything that is not a preset")
+            lp = data(await c.call_tool("list_packs", {}))
+            ok(any(p["id"] == "tulas" for p in lp["packs"]), "list_packs (hosted) has tulas")
+            up = data(await c.call_tool("use_pack", {"pack": "tulas"}))
+            ok(up.get("ok") and "- Brand: Tulas" in up["facts_md"] and "Brand pack: tulas" in up["style_seed_md"]
+               and "## Never say" in up["rules_md"] and len(up["photos"]) == 6
+               and all(p["url"].startswith(f"{base}/packs/tulas/photos/") and p["shows"] for p in up["photos"]),
+               "use_pack (hosted): texts + photo download URLs", up.get("error", ""))
+            r = httpx2.get(up["photos"][0]["url"])
+            ok(r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content[:3] == b"\xff\xd8\xff",
+               "/packs/<id>/photos/<file> serves a pack photo", f"{r.status_code} {len(r.content)} bytes")
+            ok(httpx2.get(f"{base}/packs/tulas/photos/pack.json").status_code == 404
+               and httpx2.get(f"{base}/packs/nope/photos/x.jpg").status_code == 404,
+               "/packs 404s anything that is not a listed pack photo")
+            sc = data(await c.call_tool("script_check", {"script_text": "BEAT 1: Kitchen\nANNA: Only $36, gift box "
+                                                         "included.\nBEAT 2: Car\nANNA: Tulas, buy 2 get 1 free, links "
+                                                         "below.", "facts_text": up["facts_md"]}))
+            ok(sc.get("pack_checked") == "tulas" and sum(w.startswith("PACK tulas") for w in sc["warns"]) >= 2,
+               "hosted script_check checks the pack rules after use_pack", str(sc["warns"])[:200])
             d = data(await c.call_tool("my_style", {"action": "set", "fields": {
                 "pacing": {"Default pace": "heavy"}, "offer_claims": {"Allowed claims": "handmade"}}}))
             g = data(await c.call_tool("my_style", {}))

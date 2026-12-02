@@ -70,6 +70,9 @@ containing `skill/ai-video-production`. If you find it:
 7. **Done.** Tell them to quit Hermes, open it again, start a new chat and type:
    `Call drama-studio start_here and walk me through making my first ad.`
 
+8. **Brand pack.** If the member makes Tulas ads, run `use_pack tulas` (with their project folder as `project_dir`) in
+   that first chat: it loads the Tulas facts, offer, rules and product photos. Their story stays their own.
+
 ## When something fails
 Read the error, fix it, and try again. Only ask the member to do something when it needs them: a browser login, the hidden
 key prompt, or pressing Enter. Keep it to one action at a time.

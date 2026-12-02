@@ -1,6 +1,6 @@
 [project]
 name = "drama-studio"
-version = "0.4.2"
+version = "0.5.0"
 description = "MCP server (local stdio, or hosted HTTP) that teaches the drama-ad method and gives production tools for AI drama-style video ads (bring your own provider keys)."
 readme = "README.md"
 requires-python = ">=3.12"

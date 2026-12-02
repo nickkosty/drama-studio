@@ -597,6 +597,54 @@ async def main():
         ok(d.get("preset", {}).get("id") == "sad" and d["level_db"] == -15.0 and "STYLE" in d.get("style", ""),
            "music uses the STYLE preset + level by default", d.get("style", d.get("error", "")))
 
+        # ---------------- brand packs (local): list, start_here pack, use_pack never overwrites, STYLE merge, rules
+        lp = data(await c.call_tool("list_packs", {}))
+        ok(any(p["id"] == "tulas" and p["name"] and p["summary"] for p in lp["packs"]), "list_packs (stdio) has tulas",
+           str([p["id"] for p in lp["packs"]]))
+        sp = data(await c.call_tool("start_here", {"stage": "setup", "pack": "tulas"}))
+        ok(sp["pack"]["id"] == "tulas" and "use_pack" in sp["pack"]["next"] and "use_pack" in sp["current"]["do"]
+           and "use_pack" in sp["current"]["tools"] and any(p["id"] == "tulas" for p in sp["packs"]["available"]),
+           "start_here pack=tulas + setup stage mentions packs")
+        proj3 = tmp / "project3"
+        (proj3 / "refs" / "product").mkdir(parents=True)
+        (proj3 / "FACTS.md").write_text("# my own facts\n- Brand: Mine\n")
+        own = proj3 / "refs" / "product" / "morse-code-alphabet-chart.jpg"
+        own.write_bytes(b"my own file")
+        await c.call_tool("my_style", {"action": "set", "project_dir": str(proj3), "fields": {
+            "tone": "quiet and real", "audience": {"Age": "40-60", "Gender": "women"}}})
+        up = data(await c.call_tool("use_pack", {"pack": "tulas", "project_dir": str(proj3)}))
+        st3 = (proj3 / "STYLE.md").read_text()
+        ok(up.get("ok") and (proj3 / "FACTS.md").read_text().startswith("# my own facts")
+           and "- Brand: Tulas" in (proj3 / "FACTS.pack.md").read_text() and up["facts"]["path"].endswith("FACTS.pack.md"),
+           "use_pack keeps the member's FACTS.md, writes FACTS.pack.md", up.get("error", ""))
+        stat = [p["status"] for p in up["photos"]]
+        ok(len(up["photos"]) == 6 and stat.count("copied") == 5 and own.read_bytes() == b"my own file"
+           and all(pathlib.Path(p).is_file() for p in up["product_refs"]),
+           "use_pack copies photos to refs/product/, never overwrites a file", str(stat))
+        ok("quiet and real" in st3 and "- Age: 40-60" in st3 and "- Brand pack: tulas" in st3 and "TOO-lus" in st3
+           and "Audience" in up["style"]["kept_your_answers"] and "Brand + product" in up["style"]["filled_from_pack"]
+           and "Tone and taste notes" not in up["style"]["still_empty"],
+           "use_pack STYLE merge: keeps the member's answers, fills empty sections, records the pack", str(up["style"]))
+        up2 = data(await c.call_tool("use_pack", {"pack": "tulas", "project_dir": str(proj3)}))
+        ok(not up2["facts"]["written"] and not (proj3 / "FACTS.pack-2.md").exists()
+           and all(p["status"] != "copied" for p in up2["photos"]) and (proj3 / "STYLE.md").read_text() == st3,
+           "use_pack twice: nothing duplicated or overwritten")
+        bad = script.replace("BEAT 2:", "MAYA: It was $36, and the gift box included.\n\nBEAT 2:", 1)
+        sc = data(await c.call_tool("script_check", {"script_text": bad, "facts_text": facts, "project_dir": str(proj3)}))
+        pw = [w for w in sc["warns"] if w.startswith("PACK tulas")]
+        ok(sc.get("pack_checked") == "tulas" and any("$36" in w for w in pw) and any("gift box included" in w for w in pw),
+           "script_check with the tulas pack active warns on '$36' and 'gift box included'", str(pw)[:200])
+        sc = data(await c.call_tool("script_check", {"script_text": script, "facts_text": facts, "project_dir": str(proj3)}))
+        ok(not any(w.startswith("PACK") for w in sc["warns"]), "...and not on the clean example")
+        vp = data(await c.call_tool("build_video_prompt", {"beat_text": b1, "characters": cast[:2],
+                                                           "project_dir": str(proj3)}))
+        ok("'Tulas' as 'TOO-lus'" in vp["prompt"] and vp.get("pronunciation_source") == "STYLE.md",
+           "build_video_prompt uses the pack's pronunciation from STYLE.md")
+        d = data(await c.call_tool("use_pack", {"pack": "nope", "project_dir": str(proj3)}))
+        ok("unknown pack" in d.get("error", ""), "use_pack unknown pack -> clear error")
+        d = data(await c.call_tool("use_pack", {"pack": "tulas"}))
+        ok("project_dir" in d.get("error", ""), "use_pack local needs project_dir")
+
     # ---------------- fake keys present: gates still hold, offline guard stops network, keys never echoed
     async with server(home, FAKE) as c:
         d = data(await c.call_tool("start_here", {"stage": "refs"}))

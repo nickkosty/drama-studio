@@ -7,7 +7,7 @@ downloader, remix_plan. No network (DRAMA_STUDIO_OFFLINE=1).
 import json, os, pathlib, shutil, subprocess, sys, tempfile
 
 os.environ["DRAMA_STUDIO_OFFLINE"] = "1"
-from drama_studio.engine import breakdown as bd, originality as orig, product, stories, style  # noqa: E402
+from drama_studio.engine import breakdown as bd, originality as orig, packs, product, stories, style  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BRANDS = ("tulas", "carol", "morse", "0xroas", "aur\u00e9", "aure ")
@@ -314,10 +314,72 @@ def test_presets_and_wheel():
     missing = [p["file"] for p in ps if f"drama_studio/music/{p['file']}" not in names]
     ok(not missing and "drama_studio/music/presets.json" in names and "drama_studio/engine/style.py" in names,
        "every preset file is in the built wheel", f"{whl.name} {whl.stat().st_size / 1e6:.1f} MB")
+    need = [f"drama_studio/packs/tulas/{n}" for n in ("pack.json", "FACTS.md", "STYLE.seed.md", "RULES.md")] + [
+        f"drama_studio/packs/tulas/photos/{p['file']}" for p in packs.meta("tulas")["photos"]]
+    ok(all(n in names for n in need) and "drama_studio/engine/packs.py" in names,
+       "tulas pack (texts + every photo) is in the built wheel", str([n for n in need if n not in names]))
+
+
+def test_packs():
+    ok("tulas" in packs.ids() and any(p["id"] == "tulas" and p["name"] == "Tulas" and p["summary"]
+                                      for p in packs.list_packs()), "packs: tulas loads (id, name, summary)")
+    m = packs.meta("tulas")
+    ok({"id", "name", "product", "summary", "version", "photos"} <= set(m) and m["id"] == "tulas",
+       "pack.json has id, name, product, summary, version, photos")
+    t = packs.texts("tulas")
+    ok(all(t[k].strip() for k in ("facts", "style_seed", "rules")), "FACTS.md, STYLE.seed.md, RULES.md present")
+    ph = packs.photos("tulas")
+    size = sum(p["path"].stat().st_size for p in ph)
+    ok(len(ph) == 6 and all(p["shows"] and p["path"].suffix == ".jpg" for p in ph) and size < 3e6,
+       "6 described JPEG photos, total under 3 MB", f"{size / 1e6:.2f} MB")
+    from PIL import Image
+    ok(all(max(Image.open(p["path"]).size) <= 1600 and not Image.open(p["path"]).getexif() for p in ph),
+       "photos max 1600 px, no EXIF metadata")
+    pdir = packs.PACKS_DIR
+    blob = " ".join(f.read_text(errors="ignore") for f in pdir.rglob("*") if f.is_file() and f.suffix in (".md", ".json"))
+    names = " ".join(str(f.relative_to(pdir)) for f in pdir.rglob("*"))
+    ok("carol" not in (blob + names).lower(), "no 'Carol' anywhere in packs")
+    ok("TOO-lus" in t["style_seed"] and "$" not in t["facts"] and "Brand pack: tulas" in t["style_seed"],
+       "tulas: pronunciation in the seed, no dollar price in the facts")
+    d = style.defaults(t["style_seed"])
+    ok(d["pronunciation"] == {"Tulas": "TOO-lus"} and d["brand_pack"] == "tulas" and d["brand"] == "Tulas",
+       "STYLE.seed parses: pronunciation + brand pack")
+    # merge keeps the member's answers, fills empty sections only
+    mine = style.update(style.template(), {"audience": {"Age": "25-40", "Gender": "men"}, "tone": "funny / petty",
+                                            "angles": ["cheating / betrayal"]})
+    new, filled, kept = packs.merge_style(mine, t["style_seed"], "tulas")
+    nd = style.defaults(new)
+    ok(nd["audience"]["age"] == "25-40" and nd["angles"] == ["cheating / betrayal"] and "funny / petty" in new
+       and {"audience", "angles"} <= set(kept) and {"brand_product", "offer_claims", "pronunciation"} <= set(filled)
+       and nd["brand"] == "Tulas" and packs.active(new) == "tulas" and nd["pronunciation"] == {"Tulas": "TOO-lus"},
+       "STYLE merge keeps existing answers, fills empty sections, records the pack", f"filled={filled} kept={kept}")
+    new2, f2, _ = packs.merge_style(new, t["style_seed"], "tulas")
+    ok(new2 == new and not f2, "STYLE merge is idempotent")
+    fresh, f3, k3 = packs.merge_style("", t["style_seed"], "tulas")
+    ok("angles" in f3 and not k3 and "secrets and betrayal" in fresh, "STYLE merge into an empty STYLE.md takes the seed")
+    # never-say rules
+    bad = ("BEAT 1: Kitchen\nANNA: It was $36 and the gift box included.\nANNA: Over 5,000 happy customers, 900 reviews."
+           "\nOn screen: up to 12 letters, solid gold\nBEAT 2: Car\nANNA: Tulas, buy 2 get 1 free, links below.")
+    w = packs.check_rules(bad, "tulas")
+    for lab in ("dollar", "gift box", "customer", "invented reviews", "letter", "materials"):
+        ok(any(lab in x.lower() for x in w), f"pack rules warn: {lab}")
+    good = ("BEAT 1: Kitchen\nANNA: It has over 1,700 five-star reviews, 4.97 stars, and it's mine.\n"
+            "Mom opens the gift box.\nBEAT 2: Car\nANNA: Tulas Morse code necklace, buy 2 get 1 free, free shipping, "
+            "links below.")
+    ok(not packs.check_rules(good, "tulas"), "pack rules: allowed proof + showing the gift box are clean",
+       str(packs.check_rules(good, "tulas")))
+    try:
+        packs.meta("../music")
+        ok(False, "bad pack id refused")
+    except ValueError:
+        ok(True, "bad pack id refused")
+    ok(packs.photo_path("tulas", "pack.json") is None and packs.photo_path("..", "x.jpg") is None,
+       "photo_path only returns listed photos")
 
 
 if __name__ == "__main__":
     test_style_prefs()
+    test_packs()
     test_presets_and_wheel()
     test_stories()
     test_product()
