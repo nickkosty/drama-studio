@@ -223,6 +223,40 @@ def _neg(s):
     return len(NEG.findall(s)) > len(POS.findall(s))
 
 
+POS_IDIOM = re.compile(r"\b(?:couldn'?t (?:be happier|recommend [^.]{0,40}more|ask for (?:a )?better|love it more)|"
+                       r"can'?t (?:recommend [^.]{0,40}enough|say enough|wait to)|no problems?|not a single (?:issue|"
+                       r"problem)|exceeded|outstanding|above and beyond|highly recommend|"
+                       r"c(?:a|l)ams? (?:me|her|him) down|calms?|soothing|helps? me (?:relax|breathe|feel))\b", re.I)
+PURCHASE = re.compile(r"\b(?:secret (?:message|code|meaning)|hidden message|only (?:i|she|he|we|you) (?:know|can|"
+                      r"understand)|known (?:only )?by me|our (?:little )?secret|nobody (?:else )?knows|no one knows|"
+                      r"surprised|surprise|reaction|her face|his face|cried|crying|tears|teared up|speechless|gasp\w*|"
+                      r"remind\w* me|reminder|never takes? it off|never take (?:it|mine) off|wear (?:it|mine) "
+                      r"(?:every ?day|all the time|daily)|with me (?:whenever|always|every)|keeps? (?:him|her|them) "
+                      r"close|gifts? for|bought (?:one|it|this|these|two|three) for|ordered (?:one|two|three|more|another)"
+                      r"|for my (?:mom|mother|daughter|sister|best ?friend|wife|husband|grandma|friend|bridesmaids?|son)|"
+                      r"matching|one for (?:me|my|her)|buying (?:more|another)|ordering (?:more|another)|her name|"
+                      r"his name|child'?s name|kids'? names|wedding date|birth ?date|in memory|lost (?:my|her|his))\b",
+                      re.I)
+GENERIC = re.compile(r"\b(?:quality|packag\w*|shipping|deliver\w*|arrived|customer service|communicat\w*|responded|"
+                     r"seller|shop|experience|promptly|fast|wonderful to work|easy to order|great service)\b", re.I)
+
+
+def is_positive(s):
+    """Praise, not a pain: 'couldn't be happier', 'outstanding service', 'it calms me down'."""
+    return bool(POS_IDIOM.search(s or "")) or (len(POS.findall(s or "")) > len(NEG.findall(s or "")) and not
+                                               re.search(r"\b(?:but|however|wish|problem|issue)\b", s or "", re.I))
+
+
+def is_negative(s):
+    return len(NEG.findall(s or "")) > len(POS.findall(s or ""))
+
+
+def purchase_score(s):
+    """How much a quote shows WHY people buy (a secret only she knows, a gift reaction, 'never take it off'), minus
+    generic praise (quality, shipping, service)."""
+    return 3 * len(PURCHASE.findall(s or "")) + len(SECRET.findall(s or "")) * 2 - 2 * len(GENERIC.findall(s or ""))
+
+
 def analyze(text, product="", style_angles=None):
     """style_angles: the member's 'Angles I run' (STYLE.md): angles buyers echo rank first."""
     from_json = reviews_from_json(text)
@@ -242,7 +276,7 @@ def analyze(text, product="", style_angles=None):
     # sentiment: a positive benefit ('it calms me down') is a desire / outcome, never a pain point
     desires = [s for s in sorted(set(us), key=lambda s: -len(DESIRE.findall(s) + POS.findall(s) + BENEFIT.findall(s)))
                if (DESIRE.search(s) or BENEFIT.search(s)) and s not in low_rated and not _neg(s)][:10]
-    pains = [s for s in us if PAIN.search(s) and s not in desires and not BENEFIT.search(s)
+    pains = [s for s in us if PAIN.search(s) and s not in desires and not BENEFIT.search(s) and not is_positive(s)
              and len(POS.findall(s)) <= len(NEG.findall(s) + PAIN.findall(s))][:10]
     obj = {}
     for s in neg_units or [s for s in us if NEG.search(s)]:

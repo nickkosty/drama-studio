@@ -27,18 +27,18 @@
 - gift giving and relationships
 - a private message only she can read (calm, just for her)
 - love and family
-- memorial / keeping someone close
+- family repair (estranged sister, mother, daughter coming back together)
 - secrets and betrayal (a hidden name)
 - milestones (birth, wedding, sobriety date, graduation)
 - friendship
-<edit: a broad list from the brand pack: keep the ones you want to run, add your own>
+<edit: a starting pick from the brand pack's angle menu (memorial / keeping someone close is on the menu, not pre-picked): keep the ones you want to run, add your own>
 
 ## Pacing
 - Default pace: <brisk | heavy: your call, the style interview asks>
-- Target length: 90-180 seconds (about 1.5-3 min)
+- Target length: 90-150 seconds
 
 ## Format (brand pack)
-- AI drama / story video ads for Meta, about 1.5-3 min, mostly dialogue scenes.
+- AI drama / story video ads for Meta, about 1.5-2.5 min (your target length), mostly dialogue scenes.
 - Submitted as video only (the brand writes the post copy): Tulas, "Morse code necklace" and the offer must be spoken or shown in the video.
 - Close: the character speaks naturally in one flowing thought about what the necklace means to her, with Tulas, the offer (buy 2 get 1 free, free shipping) and "links below" woven in; never a list of sales lines.
 

@@ -8,12 +8,20 @@
 - Give the product a job in the story so it's more than a product shot.
 - One variable per test (see `drama://playbook`).
 
+## The hook (first 2 seconds)
+- Cold open in the middle of the conflict at its loudest, on screen with people: a character shouting, accusing, or
+  saying a jarring line, plus a physical action (something thrown, slammed, grabbed or broken; someone storming in or
+  being thrown out).
+- Never open on a prop or an establishing shot, narration about the past, or a quiet moment (an envelope at a counter,
+  someone sitting and remembering). The backstory comes after the viewer is hooked.
+- Write it as a line + an action: "WHO IS SAM?!" she slams the necklace on the table.
+
 ## Script format
 See `drama://templates/script`. One beat = one video take. The last beat is the close.
 
 ## Script-doctor pass (after `script_check` is clean; quote the line, make the smallest fix)
 - Something real happens every few lines. Looks and pauses alone don't count.
-- Open on drama, never a pitch.
+- Open on drama at its loudest (see The hook), never a pitch or a quiet setup.
 - Everyone talks like the buyer: plain words.
 - Set up anything the payoff depends on; no surprise facts at the climax.
 - Prefer dialogue to voiceover.

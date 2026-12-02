@@ -119,7 +119,9 @@ sheets in pages of 60 and at most 36 sampled contact sheets. For any other ad:
 `breakdown_ad source="<ad URL or local file>" project_dir=<project>` (local mode) downloads it into
 `research/<slug>/`, measures it (length, shots, shots per minute, average shot, first cut), saves one frame per shot,
 a shots sheet, a hook strip of the first 3 s, contact sheets and a transcript (word times when faster-whisper is
-installed, else speech spans: then transcribe it yourself). If a URL won't download (private, login-only), save it
+installed, else speech spans: then transcribe it yourself; a failed transcription falls back to speech spans and
+says why, never failing the breakdown; very long ads are transcribed for the first 6 min + last 2 min). Downloaded
+videos are deleted after the breakdown (keep_video=true keeps them); frames, sheets and the transcript stay. If a URL won't download (private, login-only), save it
 yourself and pass the file path.
 Then OPEN `shots.jpg`, `hook-0-3s.jpg` and the pack sheets, read the transcript and fill every `<...>` in
 `BREAKDOWN.md`: hook (first 3 s), setup, the turn, product entry (timestamp + how), payoff, close/CTA, who/where,

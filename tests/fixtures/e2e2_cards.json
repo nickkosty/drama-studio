@@ -1,0 +1,159 @@
+{
+"saved_bracelet_card": {
+"id": "I2",
+"title": "She Could Read It",
+"engine": "in_law",
+"logline": "At her mother-in-law Helen's 70th, Nina (44) has never been good enough. Her sister-in-law brings a flashy bracelet; Nina brings a tiny bead necklace and gets a smirk. Helen goes quiet, runs a fingernail along the beads and reads it out loud: she learned Morse from her father as a girl and once told Nina that story, the only one who ever asked. It spells the town Helen grew up in.",
+"hooks": [
+"My sister-in-law laughed at my gift. Then my mother-in-law read it out loud.",
+"Close: an older woman's fingernail tapping along tiny beads, lips moving.",
+"Who in your family actually listens to Grandma's stories?"
+],
+"why": [
+{
+"point": "Avera's scaling ad (19 copies in 13 days) flips the scene when a stranger recognises what the necklace means; here the recognition comes from the person who can read it",
+"cite": [
+"B6",
+"A2"
+]
+},
+{
+"point": "Family-table setting + an object nobody can explain, then everyone wants one: the castle-necklace ad's structure (40 days, 14 copies)",
+"cite": [
+"B3",
+"A5"
+]
+},
+{
+"point": "Buyers love helping find 'the perfect wording' and a gift only they and the recipient understand",
+"cite": [
+"Q6",
+"Q9"
+]
+}
+],
+"product_role": "The gift that turns the room: its hidden message proves Nina listened; Helen decoding it is the turn.",
+"cast": "Nina (44, daughter-in-law), Helen (70, mother-in-law), Vanessa (40, sister-in-law), Nina's husband Paul (46), family at the table",
+"setting": "Helen's dining room, birthday lunch, daytime",
+"length_s": 90,
+"risk": "Helen reading Morse must feel earned (plant 'my father taught me' in setup). No shouting; the smirk is the villain beat. Name of the town shown as an edit label.",
+"buyer": "Women 35-60 buying for a mother, mother-in-law or grandmother who is hard to buy for",
+"purchase_trigger": "Helen reading the town out loud and saying 'nobody in this family ever asked me': the gift that finally lands",
+"who_it_is_for": "gift: mother-in-law / mom (and one for her own mom with buy 2 get 1)",
+"product_is_plot": true,
+"status": "new",
+"decision": null,
+"note": "",
+"batch": "2026-12-02T00:05:25",
+"cites": [
+"B6",
+"A2",
+"B3",
+"A5",
+"Q6",
+"Q9"
+]
+},
+"card_with_beats": {
+"title": "The Third One",
+"engine": "rivalry",
+"logline": "Maureen (58) and her younger sister Dee haven't spoken in six years over who did more for their mother. Before Mom's 80th, Maureen orders three Morse code necklaces (buy 2 get 1), keeps one, mails one to Dee with no note and holds the third. Dee's teenage son decodes it: it spells BUNK, the name of the bottom bunk where the sisters swore a pact as kids. Dee walks into the party wearing it.",
+"hooks": [
+"She mailed my sister a necklace. No note. Six years of nothing.",
+"Close on three tiny bead necklaces in one palm, one missing from the set.",
+"What do you send a sister who won't take your calls?"
+],
+"why": [
+{
+"point": "Avera's longest-running ad (46 days, 20 copies) turns on a sister giving the piece and the heroine buying a matching one back: the gift between sisters is the move that sells two",
+"cite": [
+"B1",
+"A1"
+]
+},
+{
+"point": "A rival sister asking 'what have you been doing?' and getting one sent to her is the payoff of the RYZE sister ad: family repair through the product",
+"cite": [
+"B5"
+]
+},
+{
+"point": "Brand withheld until the object has done its work; the daughter's 'where's mine?' drives multiples",
+"cite": [
+"B3"
+]
+},
+{
+"point": "Buyers already buy sets for family and sisters-in-law",
+"cite": [
+"Q4",
+"Q7"
+]
+}
+],
+"product_role": "The apology itself: a message only the two sisters can read; decoding it is the turn, wearing it to the party is the payoff, and the third necklace is for Mom.",
+"cast": "Maureen (58, eldest), Dee (52, younger sister), Dee's son Owen (16), their mother Rosemary (80, alive and sharp), party guests",
+"setting": "Maureen's kitchen, Dee's front hall and car, a community hall birthday party",
+"length_s": 90,
+"risk": "Decoding on a phone must read fast (show the word as an edit label, not real beads). Keep it warm, not a shouting match. No grief: Mom is alive and gets the third piece.",
+"buyer": "Women 45-65 with sisters or close friends, buying matching sets (self + sister + mom)",
+"purchase_trigger": "Dee walks in wearing it and Maureen hands Mom the third: buy 2 get 1 is literally the three of them",
+"who_it_is_for": "self + a matching one for her sister + one for mom",
+"product_is_plot": true,
+"beats": [
+{
+"t": "0-4 s",
+"beat": "Hook",
+"action": "Maureen at the post office counter slides a tiny padded envelope across; close on the address: 'Dee'.",
+"lines": [
+"MAUREEN (VO): Six years. And I sent her a necklace. No note."
+]
+},
+{
+"t": "4-25 s",
+"beat": "Setup",
+"action": "Kitchen. Maureen on the phone to Mom; party in two weeks. Mom: 'Is your sister coming?' Maureen: 'Ask her.' Flash: the last fight on a porch, quiet and cold ('You got to leave. I stayed.'). Maureen at the laptop orders three, picks the word.",
+"lines": [
+"ROSEMARY: Is your sister coming?",
+"MAUREEN: You'd have to ask her, Mom.",
+"MAUREEN (to herself, typing): She'll know. Or she won't."
+]
+},
+{
+"t": "25-45 s",
+"beat": "Turn",
+"action": "Dee opens the envelope, frowns at the beads, tosses it on the hall table. Her son Owen picks it up: 'This is Morse code.' Holds his phone over it. Edit label pops: BUNK. Dee sits down on the stairs.",
+"lines": [
+"DEE: It's beads. She's being weird.",
+"OWEN: Mom, it's Morse. It says... bunk?",
+"DEE (quiet): Bottom bunk. We made a deal down there. Nobody else knows that word."
+]
+},
+{
+"t": "45-62 s",
+"beat": "Product moment",
+"action": "Dee in the car outside the party, fastening the thin chain, hands shaking, checking the rear-view mirror. Close on the short bead cluster at her collarbone.",
+"lines": [
+"DEE: If she's not wearing hers, I'm leaving."
+]
+},
+{
+"t": "62-78 s",
+"beat": "Payoff",
+"action": "Hall full of people. Maureen turns; sees the beads on Dee's neck before her face. Touches her own. They don't hug yet; they laugh. Maureen pulls the third from her pocket and fastens it on Mom. Mom: 'What does it say?' Both sisters: 'That's ours.' (heavy hold, music swell)",
+"lines": [
+"ROSEMARY: Well? What does it say?",
+"MAUREEN & DEE: That's ours, Mom."
+]
+},
+{
+"t": "78-90 s",
+"beat": "Close",
+"action": "Maureen to camera at the party, Dee laughing behind her.",
+"lines": [
+"MAUREEN: I didn't know how to say sorry, so I had it spelled in beads only she could read. It's a Tulas Morse code necklace, and with buy 2 get 1 free, the third one's for Mom. Free shipping too. Links below."
+]
+}
+]
+}
+}

@@ -66,5 +66,16 @@
     "Avera": "avera-paris.com",
     "Ryze": "ryzesuperfoods.com",
     "Vera's Copper": "veras-copper.com"
-  }
+  },
+  "angle_menu": [
+    "gift giving and relationships",
+    "a private message only she can read (calm, just for her)",
+    "love and family",
+    "family repair (estranged sister, mother, daughter coming back together)",
+    "secrets and betrayal (a hidden name)",
+    "milestones (birth, wedding, sobriety date, graduation)",
+    "friendship",
+    "memorial / keeping someone close"
+  ],
+  "target_length_default": "90-150 s"
 }

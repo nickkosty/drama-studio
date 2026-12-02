@@ -431,7 +431,7 @@ async def research_v2_checks(tmp):
                 "purchase_trigger": "she gives the matching one away", "who_it_is_for": "self + gift: a cousin",
                 "product_is_plot": True}
         cards = [{**base, "title": f"Card {i}", "engine": e, "logline": f"Fresh plot {i} about a borrowed coat and a "
-                  f"missing photo album {i}", "hooks": [f"h1 {i} coat", f"h2 {i} album", f"h3 {i} question"],
+                  f"missing photo album {i}", "hooks": [{"line": f"That is MY coat{i}!", "action": f"she rips the coat {i} off the hanger"}, f"h2 {i} he throws the album", f"h3 {i} question?"],
                   "why": [{"point": "proof", "cite": [eids[i % len(eids)]]}]}
                  for i, e in enumerate(["betrayal", "betrayal", "rivalry", "grief_loss", "class_clash"])]
         bad = [dict(x) for x in cards]

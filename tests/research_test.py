@@ -242,8 +242,14 @@ def test_breakdown():
         return p, {"title": "fixture ad", "webpage_url": url}
     r2 = bd.run("https://www.tiktok.com/@x/video/7300000000000000001", str(proj), downloader=fake_dl,
                 transcribe="none")
-    ok(r2["dir"].endswith("research/tiktok-7300000000000000001") and r2["video"].endswith("source.mp4")
-       and r2["shots"] == 3 and r2["source_meta"]["title"] == "fixture ad", "URL path (mocked download) -> same pipeline")
+    ok(r2["dir"].endswith("research/tiktok-7300000000000000001") and r2["video_deleted"] and r2["video"] is None
+       and not (pathlib.Path(r2["dir"]) / "source.mp4").exists() and pathlib.Path(r2["shots_sheet"]).is_file()
+       and r2["shots"] == 3 and r2["source_meta"]["title"] == "fixture ad" and r2["disk_mb"] >= 0,
+       "URL path (mocked download) -> same pipeline; the downloaded video is deleted after (keep_video=false)")
+    r3 = bd.run("https://www.tiktok.com/@x/video/7300000000000000001", str(proj), downloader=fake_dl,
+                transcribe="none", keep_video=True)
+    ok(r3["video"].endswith("source.mp4") and pathlib.Path(r3["video"]).is_file(), "keep_video=true keeps the download")
+    ok(vid.is_file(), "a local source file is never deleted")
     try:
         bd.download_video("https://example.com/a.mp4", TMP / "dl")
         ok(False, "offline download must raise")
@@ -386,11 +392,11 @@ def test_packs():
     sd = style.defaults(fresh)
     pq = [q for q in style.questions_to_ask(fresh) if q["section"] == "pacing"]
     ok("pacing" in packs.empty_sections(fresh) and "pacing" in style.summary(fresh)["empty"] and sd["pace"] == ""
-       and sd["target_s"] == 90 and pq and "90-180" in pq[0]["ask"] and "Target length: 90-180" in fresh,
+       and sd["target_s"] == 90 and pq and "90-150" in pq[0]["ask"] and "Target length: 90-150" in fresh,
        "tulas seed: target length kept, default pace still asked", str(pq))
     paced = style.update(fresh, {"pacing": {"Default pace": "heavy"}})
     ok("pacing" not in packs.empty_sections(paced) and style.defaults(paced)["pace"] == "heavy"
-       and "Target length: 90-180" in paced, "answering pace clears it from the interview, keeps target length")
+       and "Target length: 90-150" in paced, "answering pace clears it from the interview, keeps target length")
     # never-say rules
     bad = ("BEAT 1: Kitchen\nANNA: It was $36 and the gift box included.\nANNA: Over 5,000 happy customers, 900 reviews."
            "\nOn screen: up to 12 letters, solid gold\nBEAT 2: Car\nANNA: Tulas, buy 2 get 1 free, links below.")
@@ -632,7 +638,7 @@ def good_cards():
              ("protective_parent", "A2")]
     return [{**base, "title": f"Idea {i}", "engine": e,
              "logline": f"Unique plot number {i} where a neighbor finds a box of letters under the stairs {i}",
-             "hooks": [f"Hook a{i} about the garage", f"Hook b{i} about the stairs", f"Hook c{i} question"],
+             "hooks": [{"line": f"Get out of my garage{i}!", "action": f"he throws the toolbox {i} across the floor"}, f"Hook b{i}: she slams the stairs door", f"Hook c{i} question?"],
              "why": [{"point": "proof", "cite": [c]}, {"point": "drama-ad structure", "cite": ["B1"]}]}
             for i, (e, c) in enumerate(specs, 1)]
 
@@ -723,7 +729,15 @@ def test_e2e_regressions():
     e2e_regressions.run(ok, TMP)
 
 
+def test_e2e_regressions_081():
+    """0.8.1: the bugs found in the second member test, on real saved data (tests/fixtures/e2e2_*)."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import e2e_regressions_081
+    e2e_regressions_081.run(ok, TMP)
+
+
 if __name__ == "__main__":
+    test_e2e_regressions_081()
     test_e2e_regressions()
     test_adlib()
     test_results()

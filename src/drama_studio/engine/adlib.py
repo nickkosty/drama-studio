@@ -365,13 +365,51 @@ def brand_filter(rows, brand, domains=None, page_ids=None):
                   "pages": [{"page": n, "page_id": p, "ads": c} for (n, p), c in pages.most_common(10)]}
 
 
+def brand_alternates(name, domains=()):
+    """Other spellings worth trying when a brand search finds no pages: no apostrophe / possessive, joined words,
+    the domain's name."""
+    n = str(name or "").strip()
+    alts = [n.replace("'", "").replace("\u2019", ""), re.sub(r"['\u2019]s\b", "", n), re.sub(r"\s+", "", n),
+            re.sub(r"[^A-Za-z0-9 ]+", " ", n).strip()]
+    alts += [d.split(".")[0].replace("-", " ") for d in domains or []]
+    seen = {n.lower()}
+    out = []
+    for x in alts:
+        x = re.sub(r"\s+", " ", x).strip()
+        if x and x.lower() not in seen:
+            seen.add(x.lower())
+            out.append(x)
+    return out[:4]
+
+
+def brand_hint(name, ads_returned=0, domains=()):
+    alts = brand_alternates(name, domains)
+    return (f"no pages found for '{name}' ({ads_returned} ads came back, none on the brand's own pages/domain). Try: "
+            + (f"alternate spellings ({', '.join(repr(a) for a in alts)}); " if alts else "")
+            + "its Facebook page id (competitors action=save brands=[{name, page_id}] or scrape_ads mode=page_id "
+            "query=<id>); or paste Ad Library links of its ads (scrape_ads source=manual pasted=...).")
+
+
 def story_signals(text):
     return len(STORY.findall(text or "")) + len(EPISODE.findall(text or ""))
 
 
+def pitch_signals(text):
+    """Sales-pitch / health-benefit phrases ('Looking to...', 'take control of', 'support healthy blood sugar')."""
+    return len(PITCH.findall(text or ""))
+
+
+def is_pitch_copy(text):
+    """Pitch-only copy: pitch phrases and no (or far fewer) story signals."""
+    st, pt = story_signals(text), pitch_signals(text)
+    return bool(pt) and (st == 0 or pt >= 3 and pt > 2 * st)
+
+
 def drama_class(r):
-    """-> (class, reason). class: drama (a story/drama video ad), candidate (maybe: fetch_top measures + reads the
-    transcript), promo (short promo, sale graphic, static, no media: filtered out in format=drama)."""
+    """-> (class, reason). class: drama (a story/drama video ad: long enough AND story signals), candidate (maybe:
+    fetch_top measures + reads the transcript), advertorial (long, but the copy is a pitch: 'Looking to...', health
+    benefits, no dialogue / narrative), promo (short promo, sale graphic, static, no media: filtered out in
+    format=drama). Length alone never makes a drama ad."""
     fc = r.get("format_checked")
     if isinstance(fc, dict) and fc.get("class"):
         return fc["class"], fc.get("reason", "")
@@ -380,18 +418,23 @@ def drama_class(r):
     if r.get("media") not in ("video", None):
         return "promo", f"static {r.get('media')} ad"
     dur = _dur(r)
-    st = story_signals(f"{r.get('title') or ''}\n{r.get('body') or ''}")
+    text = f"{r.get('title') or ''}\n{r.get('body') or ''}"
+    st, pitch = story_signals(text), is_pitch_copy(text)
     if dur is not None and dur < DRAMA_MIN_S:
         return "promo", f"short video ({dur:.0f} s): a promo, not a story"
-    if dur is not None and dur >= VERY_LONG_S:
-        return "drama", f"long-form story length ({dur:.0f} s)"
-    if dur is not None:
-        return ("drama", f"{dur:.0f} s with story signals in the text") if st else (
-            "candidate", f"{dur:.0f} s but no story signals in the text: fetch_top checks the transcript")
-    return "candidate", "length unknown" + (" (story signals in the text)" if st else "") + ": fetch_top measures it"
+    ln = f"{dur:.0f} s" if dur is not None else "length unknown"
+    if pitch:
+        return "advertorial", (f"{ln}, but the copy is a pitch (" + ", ".join(sorted({m.group(0).lower() for m in
+                               PITCH.finditer(text)})[:3]) + "), no story in the text: fetch_top reads the transcript "
+                               "only if slots are left")
+    if st:
+        return ("drama", f"{ln} with story signals in the text") if dur is not None else (
+            "candidate", "length unknown (story signals in the text): fetch_top measures it")
+    return "candidate", (f"{ln}, no story signals in the text: fetch_top checks the transcript" if dur is not None
+                         else "length unknown: fetch_top measures it and reads the transcript")
 
 
-CLASS_ORDER = {"drama": 0, "candidate": 1, "promo": 2}
+CLASS_ORDER = {"drama": 0, "candidate": 1, "advertorial": 2, "promo": 3}
 
 
 def _tier(r):
@@ -408,12 +451,42 @@ def verify_drama(res, row=None):
         return False, f"measured {dur:.0f} s: too short for a drama ad"
     text = (res or {}).get("transcript_text") or ""
     if text.strip():
-        words = len(text.split())
-        sig = story_signals(text) + len(re.findall(r"\b(?:you|your)\b", text, re.I)) // 6
-        if words >= 80 and sig >= 2:
-            return True, f"measured {dur or '?'} s; narrative / dialogue in the transcript"
-        return False, f"measured {dur or '?'} s; the transcript reads like a pitch, not a story"
+        v = transcript_kind(text)
+        if v["kind"] == "story":
+            return True, f"measured {dur or '?'} s; {v['why']}"
+        return False, f"measured {dur or '?'} s; {v['why']}"
     return True, f"measured {dur or '?'} s (no transcript: length only, unverified)"
+
+
+NARRATIVE = re.compile(r"\b(?:i|we|he|she|they)\s+(?:was|were|had|did|found|told|said|asked|walked|came|went|saw|"
+                       r"looked|knew|thought|felt|left|got|took|met|called|turned|stood|sat|married|lost|kept)\b|"
+                       r"\b(?:my|his|her|our) (?:husband|wife|mom|mother|dad|father|daughter|son|sister|brother|"
+                       r"boyfriend|girlfriend|ex|boss|neighbou?r|best friend|grandma|grandmother|fianc[eé]e?|"
+                       r"mother-in-law|family)\b|\b(?:years ago|that night|that day|the next morning|when i was|"
+                       r"i remember|let me back up|my name is)\b", re.I)
+
+
+def transcript_kind(text):
+    """Narrative / dialogue vs single-speaker pitch, from a transcript -> {kind: story|pitch|unclear, why, ...}.
+    Story: people act and talk (past-tense narrative, he/she, relationships, back-and-forth questions). Pitch: one
+    voice selling to 'you' (benefits, 'Looking to', 'order now')."""
+    t = text or ""
+    words = max(len(t.split()), 1)
+    narr = len(NARRATIVE.findall(t)) + story_signals(t)
+    third = len(re.findall(r"\b(?:he|she|his|him|her|they|them)\b", t, re.I))
+    you = len(re.findall(r"\b(?:you|your|yours)\b", t, re.I))
+    q = t.count("?")
+    pitch = pitch_signals(t)
+    story_pts = narr + third / 15 + q / 3
+    pitch_pts = 2 * pitch + you / 12
+    out = {"words": words, "narrative": narr, "third_person": third, "you": you, "questions": q, "pitch": pitch}
+    if words < 80:
+        return {**out, "kind": "unclear", "why": f"only {words} words in the transcript: too little to tell"}
+    if story_pts >= 4 and story_pts >= 1.5 * pitch_pts:
+        return {**out, "kind": "story", "why": f"narrative / dialogue in the transcript ({narr} narrative markers, "
+                f"{third} he/she, {q} questions vs {pitch} pitch phrases)"}
+    return {**out, "kind": "pitch", "why": f"the transcript reads like a single-speaker pitch ({pitch} pitch "
+            f"phrases, {you} you/your vs {narr} narrative markers): advertorial, not a drama ad"}
 
 
 # ---------------------------------------------------------------- manual paste
@@ -568,6 +641,17 @@ STORY = re.compile(r"(?:[\"“][^\"”]{3,120}[\"”]|\b(?:i|he|she|they) (?:sai
 
 
 EPISODE = re.compile(r"\b(?:part \d+|episode \d+|ep\.? ?\d+|pt\.? ?\d+|chapter \d+|to be continued)\b", re.I)
+PITCH = re.compile(r"\b(?:looking to|looking for (?:a|an) (?:natural|easy|simple)|take control of|introducing|"
+                   r"experience the power|discover (?:the|how)|support(?:s|ing)? (?:healthy|your|natural|normal)|"
+                   r"feeling (?:bloated|puffy|tired|sluggish|run-down|stressed)|blood sugar|blood pressure|"
+                   r"heart health|cholesterol|circulation|immune (?:system|support|health)|inflammation|bloat(?:ed|ing)?|"
+                   r"metabolism|metabolic|detox\w*|lymphatic|weight loss|lose weight|energy levels|gut health|"
+                   r"digestion|softgels?|capsules?|gummies|supplements?|formula(?:ted)?|clinically|"
+                   r"doctor[- ](?:formulated|recommended)|key ingredients?|powered by|order (?:now|today|yours)|"
+                   r"shop now|get yours|try it (?:today|risk[- ]free)|money[- ]back guarantee|risk[- ]free|"
+                   r"waking up with|stiff joints?|joint (?:pain|relief)|low energy|aches and pains|"
+                   r"feels? (?:ten|\d+) years (?:older|younger)|science[- ]backed|fast[- ]acting|"
+                   r"naturally\b(?=[?!]))\b", re.I)
 
 
 def _dur(ad):
@@ -641,6 +725,11 @@ def score(ad, drama=True):
             pts -= 15
             flags.append("promo_copy")
             why.append(f"sale / promo copy ({', '.join(promo[:3])}): -15")
+        if is_pitch_copy(text):
+            pts -= 15
+            flags.append("pitch_copy")
+            why.append("pitch / health-benefit copy with no story in the text: -15 (an advertorial, not a drama "
+                       "ad, unless the transcript shows a story)")
         story = len(STORY.findall(text))
         if story:
             sp = min(story * 4, 20)
@@ -655,7 +744,38 @@ def score(ad, drama=True):
 
 
 def _brand(r):
-    return _norm(r.get("page") or r.get("page_id") or r.get("query") or "?")
+    """The BRAND an ad belongs to (brands run ads from many persona pages): the tagged brand, else the page."""
+    return _norm(r.get("brand") or r.get("page") or r.get("page_id") or r.get("query") or "?")
+
+
+def brand_map(competitors_doc):
+    """research/competitors.json -> {"page_ids": {page_id: brand}, "domains": {domain: brand}, "names": {norm: brand}}."""
+    m = {"page_ids": {}, "domains": {}, "names": {}}
+    for b in (competitors_doc or {}).get("brands", []) if isinstance(competitors_doc, dict) else []:
+        name, doms, pids = parse_brand(b)
+        if not name:
+            continue
+        m["names"][_norm(name)] = name
+        for p in pids + ([str(b["page_id"])] if isinstance(b, dict) and b.get("page_id") else []):
+            m["page_ids"][str(p)] = name
+        for d in doms:
+            m["domains"][d] = name
+    return m
+
+
+def tag_brands(rows, competitors_doc=None, mode=""):
+    """Set r["brand"] on every row: competitors.json page id / landing domain first, then the brand query the row came
+    from (brand mode), then the page name. Grouping by brand keeps one brand's persona pages from filling the mix."""
+    m = brand_map(competitors_doc)
+    out = []
+    for r in rows:
+        b = (m["page_ids"].get(str(r.get("page_id") or "")) or m["domains"].get(_host(r.get("landing_url")))
+             or m["names"].get(_norm(r.get("brand")))
+             or (r.get("brand") if r.get("brand") else None)
+             or (m["names"].get(_norm(r.get("query"))) or (r.get("query") if mode == "brand" and r.get("query") else None))
+             or r.get("page"))
+        out.append({**r, "brand": b} if b else r)
+    return out
 
 
 def mix_brands(rows, n=MIX_TOP):
@@ -694,9 +814,9 @@ def rank(rows, drama=True, video_only=False, mix_top=MIX_TOP, fmt="all"):
             best[k]["variants_seen"] = best[k].get("variants_seen", 1) + 1
     if fmt == "drama":
         out = []
-        for cl in ("drama", "candidate", "promo"):
+        for cl in ("drama", "candidate", "advertorial", "promo"):
             part = sorted((r for r in best.values() if r["format_class"] == cl),
-                          key=lambda r: (-_tier(r) if cl == "drama" else 0, -r["score"], -(r.get("days_live") or 0)))
+                          key=lambda r: (-_tier(r) if cl in ("drama", "advertorial") else 0, -r["score"], -(r.get("days_live") or 0)))
             out += mix_brands(part, mix_top) if cl != "promo" else part
     else:
         out = sorted(best.values(), key=lambda r: (-r["score"], -(r.get("days_live") or 0)))
@@ -763,14 +883,16 @@ def board_md(rows, title, top=15, fmt="all"):
     if fmt == "drama":
         c = collections.Counter(r.get("format_class") or drama_class(r)[0] for r in rows)
         lines += [f"Drama ads first: {c['drama']} drama ads, {c['candidate']} candidates (length or story not known "
-                  f"yet: fetch_top measures and reads them), {c['promo']} promos filtered out (short promos, sale / "
-                  "static graphics, no media; scrape_ads format=all shows them).", ""]
+                  f"yet: fetch_top measures and reads them), {c['advertorial']} advertorials (long, but pitch copy: "
+                  f"listed last, fetched only if slots are left), {c['promo']} promos filtered out (short promos, "
+                  "sale / static graphics, no media; scrape_ads format=all shows them).", ""]
     lines += [f"{len(rows)} ads, ranked by proof (days live + copies; new-and-scaling, long-form and story bonuses; "
               f"short promos, static/sale graphics and media-less snapshots sink; the top {MIX_TOP} mix advertisers). "
               "Structure and pacing only: never copy a story, line or person.", ""]
     for r in shown(rows, fmt)[:top]:
         flags = (" `" + "` `".join(r.get("flags") or []) + "`") if r.get("flags") else ""
-        lines.append(f"## {r['rank']}. {r.get('page') or 'unknown advertiser'}  (score {r['score']}){flags}")
+        br = f" [brand: {r['brand']}]" if r.get("brand") and _norm(r["brand"]) != _norm(r.get("page")) else ""
+        lines.append(f"## {r['rank']}. {r.get('page') or 'unknown advertiser'}{br}  (score {r['score']}){flags}")
         if r.get("thumbnail"):
             lines.append(f"![thumb]({r['thumbnail']})")
         facts = [f"id `{r['id']}`", f"{r['days_live']} days live" if r.get("days_live") is not None else "start unknown",
@@ -885,24 +1007,17 @@ def default_brands(saved=None, pack_brands=None, style_text="", own=None, pack_d
 
 # ---------------------------------------------------------------- fetch_top: download + breakdown
 
-def pick_for_fetch(rows, n, fmt="all"):
-    """Top n fetchable video ads, round-robin across advertisers (max 1 per brand when there are at least n brands,
-    else 2; one brand: no cap). Never no_media; short promos / static only when nothing else is left (format=drama:
-    never; drama ads first, then candidates)."""
-    n = max(0, int(n))
-    ok = [r for r in rows if r.get("video_url") and not r.get("no_media")]
-    if fmt == "drama":
-        cls = lambda r: r.get("format_class") or drama_class(r)[0]  # noqa: E731
-        good = [r for r in ok if cls(r) == "drama"] + [r for r in ok if cls(r) == "candidate"]
-        weak = []
-    else:
-        good = [r for r in ok if not {"short_promo", "static"} & set(r.get("flags") or [])]
-        weak = [r for r in ok if r not in good]
-    brands = list(dict.fromkeys(_brand(r) for r in good + weak))
-    if len(brands) <= 1:
-        return (good + weak)[:n]
-    cap = 1 if len(brands) >= n else 2
-    queues = collections.OrderedDict((b, [r for r in good if _brand(r) == b]) for b in brands)
+def proof(r):
+    """Proof that an ad works: copies (20 pts per doubling, max 80) + days live (1 pt per 3 days, max 60). No format
+    or newness bonuses: among drama ads the one that has run longest at the most copies goes first."""
+    c = max(int(r.get("copies") or 1), 1)
+    d = r.get("days_live") or 0
+    return round(min(20 * math.log2(c), 80) + min(d, 180) / 3, 1)
+
+
+def _round_robin(rows, n, cap):
+    brands = list(dict.fromkeys(_brand(r) for r in rows))
+    queues = collections.OrderedDict((b, [r for r in rows if _brand(r) == b]) for b in brands)
     picked, per = [], collections.Counter()
     while len(picked) < n and any(queues.values()):
         moved = False
@@ -913,6 +1028,47 @@ def pick_for_fetch(rows, n, fmt="all"):
                 moved = True
         if not moved:
             break
+    return picked
+
+
+def pick_for_fetch(rows, n, fmt="all"):
+    """Top n fetchable video ads. format=drama: drama ads first, ranked by PROOF (copies + days live), round-robin
+    across BRANDS (r["brand"], see tag_brands: one brand's persona pages count as one advertiser; max 1 per brand when
+    there are at least n brands, else 2); then candidates the same way; then the remaining drama ads by proof; then
+    advertorials (pitch copy) last. Never no_media / short promos / static. format=all: by board rank, brands mixed,
+    short promos / static only when nothing else is left."""
+    n = max(0, int(n))
+    ok = [r for r in rows if r.get("video_url") and not r.get("no_media")]
+    if fmt == "drama":
+        cls = lambda r: r.get("format_class") or drama_class(r)[0]  # noqa: E731
+        by = lambda c: sorted((r for r in ok if cls(r) == c), key=lambda r: (-proof(r), -(r.get("score") or 0)))  # noqa: E731
+        drama, cand = by("drama"), by("candidate")
+        # advertorials (pitch copy): the longest first (an episode-length video is the likeliest hidden story), then proof
+        adv = sorted(by("advertorial"), key=lambda r: (-_tier(r), -proof(r)))
+        picked = []
+        for i, part in enumerate((drama, cand, None, adv)):
+            if part is None:   # remaining drama ads + candidates by proof before any advertorial
+                part = [r for r in drama + cand if r not in picked]
+            else:
+                part = [r for r in part if r not in picked]
+            left = n - len(picked)
+            if left <= 0:
+                break
+            nb = len({_brand(r) for r in part})
+            cap = left if nb <= 1 or i == 2 else (1 if nb >= left else 2)
+            picked += _round_robin(part, left, cap)
+        for r in drama + cand + adv:   # still short: the rest by proof, advertorials last
+            if len(picked) >= n:
+                break
+            if r not in picked:
+                picked.append(r)
+        return picked[:n]
+    good = [r for r in ok if not {"short_promo", "static"} & set(r.get("flags") or [])]
+    weak = [r for r in ok if r not in good]
+    brands = list(dict.fromkeys(_brand(r) for r in good + weak))
+    if len(brands) <= 1:
+        return (good + weak)[:n]
+    picked = _round_robin(good, n, 1 if len(brands) >= n else 2)
     for r in good + weak:   # still short (few brands or few good ads): fill by rank
         if len(picked) >= n:
             break
@@ -923,15 +1079,18 @@ def pick_for_fetch(rows, n, fmt="all"):
 
 def ad_meta(r):
     """What a breakdown keeps about the board ad it came from."""
-    return {k: r.get(k) for k in ("id", "page", "days_live", "copies", "ad_library_url", "start", "duration_s",
-                                  "landing_url", "score") if r.get(k) not in (None, "")}
+    return {k: r.get(k) for k in ("id", "page", "brand", "days_live", "copies", "ad_library_url", "start",
+                                  "duration_s", "landing_url", "score") if r.get(k) not in (None, "")}
 
 
-def fetch_top(rows, n, project_dir, runner, research_dir=None, source="", name="", fmt="all", verify=None):
-    """Run the breakdown pipeline on the top n video ads (advertisers mixed). runner(source, project_dir, slug,
-    out_dir[, ad=<board row meta>]) -> dict. fmt=drama: drama ads first, then candidates; each result is checked with
-    verify (default verify_drama: measured length + transcript) and non-drama ones are dropped and replaced by the
-    next pick (at most 2n downloads)."""
+def fetch_top(rows, n, project_dir, runner, research_dir=None, source="", name="", fmt="all", verify=None,
+              keep_video=False):
+    """Run the breakdown pipeline on the top n video ads (pick_for_fetch: drama ads by proof, brands mixed).
+    runner(source, project_dir, slug, out_dir[, ad=<board row meta>][, keep_video=...]) -> dict. fmt=drama: each
+    result is checked with verify (default verify_drama: measured length + transcript: narrative / dialogue vs a
+    single-speaker pitch) and non-drama ones are relabelled (advertorial / promo), dropped and replaced by the next
+    pick (at most 2n downloads). A failed breakdown's download is deleted (no 300 MB leftovers); disk use is
+    reported."""
     n = max(0, int(n))
     if fmt == "drama":
         verify = verify or verify_drama
@@ -942,37 +1101,61 @@ def fetch_top(rows, n, project_dir, runner, research_dir=None, source="", name="
     done = []
     bdir = pathlib.Path(research_dir or pathlib.Path(project_dir) / "research") / "breakdowns"
     try:
-        takes_ad = "ad" in inspect.signature(runner).parameters
+        params = inspect.signature(runner).parameters
     except (TypeError, ValueError):
-        takes_ad = False
+        params = {}
     kept = 0
     for r in picked:
         if kept >= n or len(done) >= limit:
             break
         s = slug(f"ad-{r['id']}")
         try:
-            kw = {"ad": ad_meta(r)} if takes_ad else {}
+            kw = {"ad": ad_meta(r)} if "ad" in params else {}
+            if "keep_video" in params:
+                kw["keep_video"] = keep_video
             res = runner(r["video_url"], project_dir, s, bdir / s, **kw)
             dur = (res.get("stats") or {}).get("total_s") or (res.get("stats") or {}).get("duration_s")
-            item = {"id": r["id"], "page": r.get("page"), "ok": True, "breakdown_json": res.get("breakdown_json"),
-                    "breakdown_md": res.get("breakdown_md"), "shots_sheet": res.get("shots_sheet"),
-                    "hook_strip": res.get("hook_strip"), "duration_s": dur, "transcript_mode": res.get("transcript_mode")}
+            item = {"id": r["id"], "page": r.get("page"), "brand": r.get("brand") or r.get("page"), "ok": True,
+                    "breakdown_json": res.get("breakdown_json"), "breakdown_md": res.get("breakdown_md"),
+                    "shots_sheet": res.get("shots_sheet"), "hook_strip": res.get("hook_strip"), "duration_s": dur,
+                    "transcript_mode": res.get("transcript_mode"), "proof": proof(r),
+                    "copies": r.get("copies"), "days_live": r.get("days_live")}
+            for k in ("transcription_failed", "transcript_note", "video_deleted", "disk_mb"):
+                if res.get(k):
+                    item[k] = res[k]
             if verify:
                 is_d, why = verify(res, r)
-                item["format_checked"] = {"class": "drama" if is_d else "promo", "reason": why}
+                pitch = "pitch" in why or "advertorial" in why
+                item["format_checked"] = {"class": "drama" if is_d else ("advertorial" if pitch else "promo"),
+                                          "reason": why}
                 if not is_d:
                     item["dropped"] = f"not a drama ad after measuring: {why}"
             kept += 0 if item.get("dropped") else 1
             done.append(item)
         except Exception as e:  # noqa: BLE001 - expired URLs etc.: report and keep going
-            got = [p for p in (bdir / s).glob("source.*") if p.suffix.lower() in (".mp4", ".mov", ".webm", ".m4v",
-                                                                                  ".mkv")]
-            fix = (f"the video downloaded fine ({got[0]}); the breakdown step failed after the download: run "
-                   f"breakdown_ad source={got[0]} and report the error if it repeats" if got else
-                   "media URLs expire after a few days: scrape again, or download it yourself and run breakdown_ad "
-                   "with the file path")
-            done.append({"id": r["id"], "page": r.get("page"), "ok": False, "error": str(e)[:300], "fix": fix,
-                         "downloaded": bool(got)})
+            from .breakdown import delete_downloads, _video_files
+            got = [p for p in _video_files(bdir / s)] if (bdir / s).is_dir() else []
+            freed = delete_downloads(bdir / s) if got and not keep_video else 0.0
+            if not got:
+                fix = ("media URLs expire after a few days: scrape again (or fetch_top again soon after a scrape), or "
+                       "download it yourself and run breakdown_ad with the file path")
+            elif keep_video:
+                fix = (f"the video downloaded fine ({got[0]}); the breakdown step failed after the download: run "
+                       f"breakdown_ad source={got[0]} and report the error if it repeats")
+            else:
+                fix = (f"the video downloaded fine but the breakdown failed; the download ({freed} MB) was deleted to "
+                       f"save disk. Retry with breakdown_ad source={r['id']} (it re-downloads; keep_video=true keeps "
+                       "the file), and report the error if it repeats")
+            done.append({"id": r["id"], "page": r.get("page"), "brand": r.get("brand") or r.get("page"), "ok": False,
+                         "error": str(e)[:300], "fix": fix, "downloaded": bool(got),
+                         **({"download_deleted": True, "download_deleted_mb": freed} if got and not keep_video
+                            else {})})
+    disk = 0.0
+    if bdir.is_dir():
+        disk = round(sum(p.stat().st_size for p in bdir.rglob("*") if p.is_file()) / 1e6, 1)
     return {"fetched": done, "ok": sum(1 for d in done if d["ok"] and not d.get("dropped")), "asked": n,
             "tried": len(done), "dropped_after_measure": [d["id"] for d in done if d.get("dropped")],
-            "brands": list(dict.fromkeys(d.get("page") or "?" for d in done if d["ok"] and not d.get("dropped")))}
+            "brands": list(dict.fromkeys(d.get("brand") or "?" for d in done if d["ok"] and not d.get("dropped"))),
+            "disk_mb": {"breakdowns_total": disk, "this_run": round(sum(d.get("disk_mb") or 0 for d in done), 1)},
+            "videos": ("kept (keep_video=true)" if keep_video else "deleted after each breakdown (frames, sheets and "
+                       "transcripts stay; keep_video=true keeps them)")}

@@ -34,7 +34,12 @@ It also lists **gaps** (no ads yet, no results yet...). Fill the ones that matte
 `generate_ideas n=10` returns the evidence, the schema and the rules. Write exactly n cards:
 
 - **title**, **engine** (drama://story-engines), **logline** (who wants what, what's in the way, how it turns)
-- **hooks**: 3 options of different kinds (a line, an image, a question or accusation)
+- **hooks**: 3 options. **Hook 1 is a cold open** in the middle of the conflict at its loudest, in the first 2 seconds,
+  on screen with people: `{line, action}` = the spoken words (a shout, an accusation, a jarring line) and the physical
+  action (something thrown, slammed, grabbed or broken; someone storming in or being thrown out). Not a prop or
+  establishing shot, not narration about the past, not a quiet moment: an envelope on a counter is not a hook.
+  Hooks 2-3 are alternatives; at least one of them is also a shout or a physical action. save_ideas rejects calm hooks.
+- extra fields (beats, outline...) are kept and shown in IDEAS.md
 - **why**: points that cite evidence ids, e.g. `{"point": "long-running ads open on a calm accusation", "cite": ["A1", "A3"]}`
 - **product_role** (the job the product does in the story), **cast**, **setting**, **length_s**, **risk** (notes)
 - The BUY, not just the drama:

@@ -12,7 +12,7 @@ research/
 """
 import collections, datetime, json, pathlib, re
 
-from . import adlib, originality as orig_mod
+from . import adlib, originality as orig_mod, product as product_mod
 from .stories import ENGINES, story_text
 
 MAX_PER_ENGINE = 2
@@ -22,7 +22,12 @@ CARD_FIELDS = {
     "title": "short working title (your own words)",
     "engine": "one engine id from drama://story-engines",
     "logline": "one or two sentences: who wants what, what's in the way, how it turns",
-    "hooks": "exactly 3 hook options (first line or first image, each under ~15 words)",
+    "hooks": "exactly 3 hook options. Hook 1 is an object {line, action}: a COLD OPEN in the middle of the conflict at "
+             "its loudest, in the first 2 seconds, on screen with people: `line` = the spoken words (shouted, an "
+             "accusation, or a jarring line), `action` = the physical action (something thrown, slammed, grabbed, "
+             "broken, someone storming in or being thrown out). Not a prop or establishing shot, not narration about "
+             "the past, not a quiet moment. Hooks 2-3: alternatives (a string or {line, action}); at least one of them "
+             "is also a shout / physical action",
     "why": "list of {point, cite}: why it should work; cite = evidence ids from the digest (A1, S2, Q3, R1...), "
            "at least one per card",
     "product_role": "the job the product does in the story (evidence, gift that turns the room, the answer...)",
@@ -43,6 +48,17 @@ NARROW = re.compile(r"\b(?:cheated on|been cheated|who (?:were|was|are|is|have b
 BUY_PATH = re.compile(r"\b(?:gift\w*|for (?:her|his|their|my) (?:mom|mother|daughter|sister|friend|wife|partner|"
                       r"bestie|grandma)|herself|himself|self|treat|matching|set of|for both|buy (?:one|it|two|2))\b",
                       re.I)
+RESERVED = ("id", "status", "decision", "note", "batch", "cites", "decided")
+HOOK_CONFLICT = re.compile(r"[!?]|\b(?:shout\w*|scream\w*|yell\w*|slam\w*|throw\w*|threw|thrown|hurl\w*|grab\w*|"
+                           r"snatch\w*|storm\w*|rip\w*|tear\w* (?:up|off|it)|tore|smash\w*|break\w*|broke|broken|"
+                           r"shatter\w*|shove\w*|push\w*|slap\w*|kick\w*|accus\w*|bang\w*|punch\w*|spit\w*|"
+                           r"get out|kicked out|thrown out|throws? (?:him|her|them) out|burst\w* in|barg\w* in|"
+                           r"liar|how dare|cheat\w*|stole|steal\w*|lied|caught)\b", re.I)
+HOOK_CALM = re.compile(r"\b(?:post office|envelope|mailbox|sit|sits|sitting|seated|look|looks|looking|gaz\w*|stares?|"
+                       r"staring|remember\w*|years ago|back then|once upon|quiet\w*|calm\w*|slowly|gently|"
+                       r"establishing|wide shot|exterior|morning light|sunrise|close on|close-up of|close up on|"
+                       r"lies on|rests on|sits on|thinks?|thinking|wonder\w*|reads?|reading|smil\w*|waits?|waiting|"
+                       r"walks? (?:in|into|down|along)|counter|padded)\b", re.I)
 PLACEHOLDER = re.compile(r"none in the pack|<[^>]*>|never invent|fill in|collect real ones", re.I)
 PRODUCT_TYPES = ("necklace", "bracelet", "ring", "earrings", "earring", "anklet", "pendant", "locket", "watch",
                  "charm", "keychain", "brooch", "cufflinks", "choker")
@@ -94,6 +110,21 @@ def _bd_md_fields(f):
     return out
 
 
+def parse_engine(text):
+    """Free text from BREAKDOWN.md ('rivalry resolving into second_chance', 'Betrayal + humiliation flipped') ->
+    [engine ids] in the order they appear (ids, or engine names, spaces / hyphens allowed)."""
+    t = str(text or "").lower()
+    found = []
+    for k, e in ENGINES.items():
+        pats = [re.escape(k).replace("_", "[ _-]"), re.escape(e["name"].lower()).replace("\\ ", "[ _-]")]
+        if "/" in e["name"]:
+            pats += [re.escape(x.strip().lower()) for x in e["name"].split("/") if len(x.strip()) > 3]
+        m = [x.start() for p in pats for x in re.finditer(r"(?<![a-z])" + p + r"(?![a-z])", t)]
+        if m:
+            found.append((min(m), k))
+    return [k for _, k in sorted(found)]
+
+
 def bd_summary(f, d):
     tr = d.get("transcript") or {}
     lines = tr.get("lines") or []
@@ -101,8 +132,12 @@ def bd_summary(f, d):
     p = d.get("pacing") or {}
     filled = _bd_md_fields(f)
     ad = d.get("ad") or {}
-    return {"path": str(f), "source": d.get("source"), "ad": ad, "engine": d.get("engine") or filled.get("engine") or
-            (d.get("engine_hints") or [None])[0], "hook_line": hook[:200], "beats_filled": filled,
+    ids = parse_engine(d.get("engine")) or parse_engine(filled.get("engine"))
+    engine = ids[0] if ids else (d.get("engine_hints") or [None])[0]
+    return {"path": str(f), "source": d.get("source"), "ad": ad, "engine": engine, "engines": ids or
+            ([engine] if engine else []), "engine_note": filled.get("engine") or d.get("engine") or "",
+            "engine_source": "breakdown" if ids else ("transcript hint" if engine else ""),
+            "hook_line": hook[:200], "beats_filled": filled,
             "beats": {k: v for k, v in (d.get("beats") or {}).items() if v},
             "pacing": {k: p.get(k) for k in ("total_s", "shots", "shots_per_min", "avg_shot_s", "first_cut_s",
                                              "words_per_min") if p.get(k) is not None}}
@@ -265,12 +300,12 @@ def build_digest(research_dir, style_text="", facts_text="", facts_path="", styl
         qn += 1
         ev.append({"eid": f"Q{qn}", "kind": kind, "id": f"Q{qn}", "summary": text[:200], "text": text[:240],
                    "cite": {"path": path, "field": field}})
-    for q in pr.get("buyer_phrases", [])[:top_quotes]:
-        addq("buyer_quote", q, str(pj), "buyer_phrases")
+    for q, field in buyer_quotes(pr, top_quotes):
+        addq("buyer_quote", q, str(pj), field)
     for o in pr.get("objections", [])[:4]:
         for q in o.get("quotes", [])[:2]:
             addq("objection", f"[{o.get('objection')}] {q}", str(pj), "objections")
-    for q in pr.get("pain_points", [])[:4]:
+    for q in [x for x in pr.get("pain_points", []) if not product_mod.is_positive(x)][:4]:
         addq("pain_point", q, str(pj), "pain_points")
     for q in _facts_quotes(facts_text):
         addq("buyer_quote", q, facts_path or "FACTS.md", "Buyer's own words")
@@ -306,6 +341,28 @@ def build_digest(research_dir, style_text="", facts_text="", facts_path="", styl
             "counts": dict(counts), "evidence": ev, "gaps": gaps, "ads_filtered": dict(filtered),
             "competitor_engines": dict(eng), "rule": "every idea cites evidence ids from here (A=ad, B=breakdown, "
             "S=story, Q=buyer words, R=result)"}
+
+
+def buyer_quotes(pr, n=10):
+    """research_product quotes, purchase signals first (a secret message only she knows, gift reactions, 'reminds me',
+    'never take it off'), generic praise (quality, shipping, service) last -> [(quote, field)]."""
+    pool = []
+    for field in ("secret_message", "desires_outcomes", "buyer_phrases"):
+        for q in pr.get(field) or []:
+            if isinstance(q, str) and q.strip():
+                pool.append((q.strip(), field))
+    for o in pr.get("gift_occasions") or []:
+        if isinstance(o, dict) and o.get("example"):
+            pool.append((o["example"].strip(), "gift_occasions"))
+    seen, ranked = set(), []
+    for i, (q, field) in enumerate(pool):
+        k = re.sub(r"[^a-z0-9]+", " ", q.lower()).strip()
+        if k in seen or product_mod.is_negative(q):
+            continue
+        seen.add(k)
+        ranked.append((-product_mod.purchase_score(q), i, q, field))
+    ranked.sort()
+    return [(q, f) for _, _, q, f in ranked[:n]]
 
 
 def _expiring(u):
@@ -367,7 +424,12 @@ def rules(n, usual):
             "structure, pacing and proof patterns only. save_ideas runs originality_check against every reference "
             "transcript and ad copy in research/.",
             "Claims only from FACTS / the brand pack. Characters talk like the buyer quotes, not like an ad.",
-            "Hooks: 3 different kinds per card (a line, an image, a question/accusation...).",
+            "Hooks: Hook 1 is a COLD OPEN in the middle of the conflict at its loudest, in the first 2 seconds, on "
+            "screen with people: {line: the spoken words (a shout, an accusation, a jarring line), action: the "
+            "physical action (something thrown, slammed, grabbed, broken; someone storming in or being thrown out)}. "
+            "Never a prop or establishing shot, narration about the past, or a quiet moment (an envelope on a counter "
+            "is not a hook). Hooks 2-3 are alternatives; at least one of them is also a shout / physical action. "
+            "save_ideas rejects calm hooks.",
             "Every card cites at least one competitor DRAMA-ad breakdown (a B id marked DRAMA, or an A id that has "
             "one): structure from proven drama ads is the primary inspo.",
             "Every card proves the BUY, not just the drama: buyer (a broad group who buys after watching), "
@@ -381,13 +443,47 @@ def rules(n, usual):
 def schema():
     return {"type": "object", "required": list(CARD_FIELDS), "fields": CARD_FIELDS,
             "example": {"title": "<your title>", "engine": "second_chance", "logline": "<who wants what, the turn>",
-                        "hooks": ["<hook 1>", "<hook 2>", "<hook 3>"],
+                        "hooks": [{"line": "<shouted / accusing / jarring words>",
+                                   "action": "<physical action: slams, throws, grabs, storms in...>"},
+                                  "<hook 2: an alternative>", "<hook 3: another; one of 2-3 also a shout/action>"],
                         "why": [{"point": "<what the evidence shows>", "cite": ["A1", "Q2"]}],
                         "product_role": "<the job the product does>", "cast": "<roles, ages>",
                         "setting": "<places>", "length_s": 60, "risk": "<what could go wrong>",
                         "buyer": "<who buys after watching, e.g. daughters 30-45 buying for their mom>",
                         "purchase_trigger": "<the story moment that makes her want it>",
-                        "who_it_is_for": "<self | gift: for whom>", "product_is_plot": True}}
+                        "who_it_is_for": "<self | gift: for whom>", "product_is_plot": True,
+                        "beats": ["<optional extra fields (beats, outline...) are kept and shown in IDEAS.md>"]}}
+
+
+def hook_text(h):
+    """A hook as plain text: a string, or {line, action} -> 'line / action'."""
+    if isinstance(h, dict):
+        return " / ".join(str(h.get(k) or "").strip() for k in ("line", "action") if str(h.get(k) or "").strip())
+    return str(h or "")
+
+
+def hook_problems(hooks):
+    """The hook quality gate -> [problems]. Hook 1: {line, action}, a cold open at the loudest point of the conflict
+    (conflict marks / verbs, not mostly calm or establishing words). Hooks 2-3: at least one also a shout / action."""
+    p = []
+    if not isinstance(hooks, list) or len(hooks) != 3:
+        return p
+    h1 = hooks[0]
+    if not isinstance(h1, dict) or not str(h1.get("line") or "").strip() or not str(h1.get("action") or "").strip():
+        p.append("hook 1 must be {line, action}: the spoken words (shouted, an accusation, a jarring line) AND the "
+                 "physical action in the first 2 seconds (something thrown, slammed, grabbed, broken, someone storming "
+                 "in or thrown out)")
+    t = hook_text(h1)
+    conflict = len(HOOK_CONFLICT.findall(t))
+    calm = len(HOOK_CALM.findall(t))
+    if t.strip() and (not conflict or calm > conflict):
+        p.append(f"hook 1 is too calm (\"{t[:90]}\"): open IN the conflict at its loudest, on screen with people "
+                 "(a shout, an accusation, something slammed / thrown / grabbed, someone storming in), not a prop, an "
+                 "establishing shot, narration about the past or a quiet moment")
+    if not any(HOOK_CONFLICT.search(hook_text(h)) and len(HOOK_CONFLICT.findall(hook_text(h))) >=
+               len(HOOK_CALM.findall(hook_text(h))) for h in hooks[1:]):
+        p.append("hooks 2-3: at least one must also be a shout or a physical action (alternatives, not quiet images)")
+    return p
 
 
 def _cites(card):
@@ -401,8 +497,8 @@ def _cites(card):
 
 
 def _card_text(c):
-    return "\n".join(str(x) for x in [c.get("title"), c.get("logline"), *(c.get("hooks") or []), c.get("setting"),
-                                      c.get("cast")] if x)
+    return "\n".join(str(x) for x in [c.get("title"), c.get("logline"), *map(hook_text, c.get("hooks") or []),
+                                      c.get("setting"), c.get("cast")] if x)
 
 
 def validate(cards, digest, refs=(), usual=(), n=None):
@@ -432,8 +528,10 @@ def validate(cards, digest, refs=(), usual=(), n=None):
         if c.get("engine") and c["engine"] not in ENGINES:
             p.append(f"unknown engine '{c['engine']}' (pick from {', '.join(ENGINES)})")
         hooks = c.get("hooks")
-        if not isinstance(hooks, list) or len([h for h in hooks if str(h).strip()]) != 3:
+        if not isinstance(hooks, list) or len([h for h in hooks if hook_text(h).strip()]) != 3:
             p.append("hooks must be exactly 3 options")
+        else:
+            p += hook_problems(hooks)
         try:
             float(c.get("length_s"))
         except (TypeError, ValueError):
@@ -484,24 +582,63 @@ def validate(cards, digest, refs=(), usual=(), n=None):
     return {"ok": not errors, "errors": errors, "warnings": warns}
 
 
+OFFER_ANCHOR = re.compile(r"\b(?:buys?|bought|buying|purchas\w*|buy (?:2|two|one|it|them|a set)|get (?:1|one) free|free shipping|links? below|"
+                          r"half off|order(?:s|ed|ing)?|offer|close|cta|add to cart|for sale|engraved with|spells?|"
+                          r"personali[sz]ed)\b", re.I)
+POSSESSED = re.compile(r"(?:\b\w+(?:'s|\u2019s)|\b(?:his|their|her (?:old|late|own old))|\b(?:brings?|brought|"
+                       r"shows? off|flaunts?) (?:a|an|her|his|their))\s+(?:[a-z-]+\s+){0,2}$", re.I)
+
+
+def _anchors(facts_text):
+    """Words that mark the ADVERTISED product in card text: brand, product words from FACTS."""
+    out = []
+    for line in (facts_text or "").splitlines():
+        m = re.match(r"^\s*-\s*(Brand|Product|Product words)\s*:\s*(.+)$", line, re.I)
+        if m:
+            out += [x.strip().lower() for x in re.split(r"[,|;]", re.sub(r"\(.*?\)", "", m.group(2))) if x.strip()]
+    return [a for a in dict.fromkeys(out) if len(a) >= 3]
+
+
 def claim_warnings(cards, facts_text="", never_say=()):
     """Warnings (never errors) for card text that claims a product type / material not in FACTS, or hits the brand
-    pack's never-say list. never_say: [(label, compiled regex)] (packs.never_say)."""
+    pack's never-say list. A product type / material only counts when it is presented AS the advertised product: in
+    the same sentence as the brand / product words / the offer or close (or in product_role / purchase_trigger), and
+    not owned by another character (a sister-in-law's bracelet is a story prop). never_say: [(label, regex)]."""
     facts = (facts_text or "").lower()
+    anchors = _anchors(facts_text)
     out = []
     for i, c in enumerate(cards or [], 1):
         if not isinstance(c, dict):
             continue
-        txt = " ".join(str(c.get(k) or "") for k in ("title", "logline", "product_role", "purchase_trigger",
-                                                       "who_it_is_for", "setting", "cast")) + " " + \
-            " ".join(map(str, c.get("hooks") or []))
-        low = txt.lower()
+        fields = [(k, str(c.get(k) or "")) for k in ("title", "logline", "product_role", "purchase_trigger",
+                                                     "who_it_is_for", "setting", "cast")]
+        fields += [("hook", hook_text(h)) for h in c.get("hooks") or []]
+        txt = " ".join(v for _, v in fields)
         if facts.strip():
             for w in PRODUCT_TYPES + MATERIALS:
-                if re.search(rf"\b{re.escape(w)}s?\b", low) and not re.search(rf"\b{re.escape(w)}", facts):
+                if re.search(rf"\b{re.escape(w)}", facts):
+                    continue
+                rx = re.compile(rf"\b{re.escape(w)}s?\b", re.I)
+                hit = False
+                for k, v in fields:
+                    for sent in re.split(r"(?<=[.!?;])\s+", v):
+                        for m in rx.finditer(sent):
+                            before = sent[:m.start()]
+                            if POSSESSED.search(before):
+                                continue   # someone else's item: a story prop
+                            low = sent.lower()
+                            if k in ("product_role", "purchase_trigger") or OFFER_ANCHOR.search(sent) or \
+                                    any(a in low for a in anchors):
+                                hit = True
+                                break
+                        if hit:
+                            break
+                    if hit:
+                        break
+                if hit:
                     kind = "product type" if w in PRODUCT_TYPES else "material"
-                    out.append(f"card {i} ({c.get('title')}): {kind} '{w}' is not in FACTS: claim only what FACTS "
-                               "says the product is")
+                    out.append(f"card {i} ({c.get('title')}): {kind} '{w}' is not in FACTS (presented as the "
+                               "product): claim only what FACTS says the product is")
         for label, rx in never_say or ():
             m = rx.search(txt)
             if m:
@@ -521,7 +658,8 @@ def save_ideas(research_dir, cards, batch_note=""):
     batch = datetime.datetime.now().isoformat(timespec="seconds")
     new = []
     for i, c in enumerate(cards):
-        card = {"id": f"I{nxt + i}", **{k: c.get(k) for k in CARD_FIELDS}, "status": "new", "decision": None,
+        extra = {k: v for k, v in c.items() if k not in CARD_FIELDS and k not in RESERVED and v not in (None, "", [])}
+        card = {"id": f"I{nxt + i}", **{k: c.get(k) for k in CARD_FIELDS}, **extra, "status": "new", "decision": None,
                 "note": "", "batch": batch}
         card["cites"] = _cites(c)
         new.append(card)
@@ -535,16 +673,48 @@ def _write(root, doc):
     (root / "IDEAS.md").write_text(ideas_md(doc), encoding="utf-8")
 
 
+def extra_fields(c):
+    """Fields a card carries beyond the schema (beats, outline...), kept by save_ideas."""
+    return {k: v for k, v in c.items() if k not in CARD_FIELDS and k not in RESERVED and v not in (None, "", [])}
+
+
+def _md_value(v, indent="  "):
+    """An extra field (list of beats, dict, text) as markdown lines."""
+    if isinstance(v, list):
+        out = []
+        for x in v:
+            if isinstance(x, dict):
+                head = " | ".join(str(x[k]) for k in ("t", "time", "beat", "name") if x.get(k))
+                rest = [(k, x[k]) for k in x if k not in ("t", "time", "beat", "name") and x[k] not in (None, "", [])]
+                body = "; ".join(f"{k}: {' / '.join(map(str, val)) if isinstance(val, list) else val}"
+                                 for k, val in rest)
+                out.append(f"{indent}- " + (f"**{head}**: " if head else "") + body)
+            else:
+                out.append(f"{indent}- {x}")
+        return out
+    if isinstance(v, dict):
+        return [f"{indent}- {k}: {val}" for k, val in v.items()]
+    return [f"{indent}{v}"]
+
+
+def _pip(c):
+    v = c.get("product_is_plot")
+    return v in (True, "true", "yes", "True", 1)
+
+
 def card_md(c, short=False):
     eng = ENGINES.get(c.get("engine"), {}).get("name", c.get("engine"))
     L = [f"### {c['id']}. {c.get('title')}  ({eng}, ~{c.get('length_s')} s)" +
          (f"  [{c['status'].upper()}]" if c.get("status") and c["status"] != "new" else ""),
          f"{c.get('logline')}"]
-    L += [f"- Hook {i}: {h}" for i, h in enumerate(c.get("hooks") or [], 1)]
-    if c.get("buyer") or c.get("purchase_trigger"):
-        L += [f"- Buyer: {c.get('buyer')} ({c.get('who_it_is_for') or '?'})",
-              f"- Purchase trigger: {c.get('purchase_trigger')}"
-              + ("" if c.get("product_is_plot") in (True, "true", "yes") else "  [product is NOT the plot]")]
+    for i, h in enumerate(c.get("hooks") or [], 1):
+        if isinstance(h, dict):
+            L.append(f"- Hook {i}: \"{h.get('line', '')}\" ({h.get('action', '')})")
+        else:
+            L.append(f"- Hook {i}: {h}")
+    L += [f"- Buyer: {c.get('buyer') or '?'} ({c.get('who_it_is_for') or '?'})",
+          f"- Purchase trigger: {c.get('purchase_trigger') or '?'}",
+          f"- Product is the plot: {'yes' if _pip(c) else 'NO (the story works without the product)'}"]
     if not short:
         for w in c.get("why") or []:
             if isinstance(w, dict):
@@ -552,6 +722,9 @@ def card_md(c, short=False):
                 L.append(f"- Why: {w.get('point')} [{', '.join(cite) if isinstance(cite, list) else cite}]")
         L += [f"- Product role: {c.get('product_role')}", f"- Cast: {c.get('cast')}", f"- Setting: {c.get('setting')}",
               f"- Risk / notes: {c.get('risk')}"]
+        for k, v in extra_fields(c).items():
+            L.append(f"- {k.replace('_', ' ').capitalize()}:")
+            L += _md_value(v)
     else:
         L.append(f"- Evidence: {', '.join(c.get('cites') or [])}")
     if c.get("decision"):

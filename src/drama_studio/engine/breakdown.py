@@ -20,8 +20,19 @@ SHEET_TILE_W = 200
 PACK_MAX_WINDOWS = 36       # contact sheets: long videos are sampled into at most this many windows
 WHISPER_HINT = ("faster-whisper is not installed, so there are speech spans but no words. Install it once (optional, "
                 "~150 MB model download on first use): restart drama-studio from `uvx --from "
-                "'drama-studio[transcribe] @ git+https://github.com/nickkosty/drama-studio' drama-studio`, or "
-                "`uv tool install --with faster-whisper ...` / `pip install faster-whisper` in the same environment")
+                "'drama-studio[transcribe] @ git+https://github.com/nickkosty/drama-studio' drama-studio` (the extra "
+                "pins av<18), or `uv tool install --with faster-whisper --with 'av<18' ...` / `pip install "
+                "faster-whisper 'av<18'` in the same environment")
+WHISPER_FAILED = ("transcription failed ({err}), so this breakdown has speech spans instead of words (the rest of the "
+                  "breakdown is complete). {fix}Paste the lines yourself (read the captions on the frames) or fix the "
+                  "install and run breakdown_ad again.")
+AV_FIX = ("This is PyAV 18+/19 removing an argument faster-whisper uses: reinstall with the [transcribe] extra (it pins "
+          "av<18), e.g. add --with 'av<18' to your uvx command. ")
+TRANSCRIBE_HEAD_S = 360     # long ads: transcribe the first 6 min ...
+TRANSCRIBE_TAIL_S = 120     # ... and the last 2 min (the close); 0/0 = everything
+LONG_AD_S = 600             # over 10 min: the smaller whisper model by default
+MODEL_DEFAULT = "small.en"
+MODEL_LONG = "base.en"
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv")
 BEATS = [  # default proportions when the agent hasn't marked the beats yet
     ("hook", 0.0, 0.08, "Open on conflict mid-action; the first line or image must make a stranger stay."),
@@ -176,7 +187,9 @@ def _md(bd):
         title = bd["source_meta"].get("title") or bd["slug"]
         src = [f"Source: {bd['source'] if not _is_expiring(bd['source']) else bd['source'][:80] + '... (expiring media URL)'}  "]
     sheets = bd.get("shots_sheets") or [bd["shots_sheet"]]
-    L = [f"# Breakdown: {title}", "", *src, f"Video: `{bd['video']}`  ",
+    vid = (f"Video: deleted after the breakdown to save disk ({bd.get('video_deleted_mb', '?')} MB; keep_video=true keeps "
+           f"it)  " if bd.get("video_deleted") else f"Video: `{bd['video']}`  ")
+    L = [f"# Breakdown: {title}", "", *src, vid,
          f"Shots sheet{'s' if len(sheets) > 1 else ''}: " + ", ".join(f"`{x}`" for x in sheets) + "  ",
          f"Hook strip (0-3 s): `{bd['hook_strip']}`  ",
          f"Contact sheets: `{bd['pack']['out']}` ({bd['pack']['windows']} windows"
@@ -202,13 +215,15 @@ def _md(bd):
           "- People: <count, roles and relationships (no names needed)>",
           "- Places: <rooms/locations, time of day>",
           "- Evidence object: <the thing that proves the turn>",
-          f"- Engine: <one of: {', '.join(ENGINES)}>" + (f" (transcript hints: {', '.join(bd['engine_hints'])})"
-                                                          if bd["engine_hints"] else ""),
+          "- Engine: <ONE engine id from this list (optionally `+ second_id`): " + " | ".join(ENGINES) + ">"
+          + (f" (transcript hints: {', '.join(bd['engine_hints'])})" if bd["engine_hints"] else ""),
           "", "## Shots", "", "| # | start | end | len | frame | said |", "|---|---|---|---|---|---|"]
     for s in st:
         said = " / ".join(s.get("said", []))[:120].replace("|", "/")
         L.append(f"| {s['n']} | {s['start']} | {s['end']} | {s['len']} | `{pathlib.Path(s['frame']).name}` | {said} |")
     L += ["", "## Transcript", ""]
+    if tr.get("note"):
+        L += [f"> {tr['note']}", ""]
     if tr.get("lines"):
         L += [f"- {x['s']:.1f}-{x['e']:.1f}s: {x['text']}" for x in tr["lines"]]
     else:
@@ -237,10 +252,79 @@ def shots_sheets(fd, n_shots, out, max_shots=SHEET_MAX_SHOTS, cols=SHEET_COLS, t
     return pages
 
 
-def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whisper_model="small.en",
-        downloader=None, out_dir=None, ad=None):
+def _video_files(d):
+    return [p for p in pathlib.Path(d).glob("source.*") if p.suffix.lower() in VIDEO_EXT or ".part" in p.name
+            or re.match(r"source\.f\d+", p.name)]
+
+
+def delete_downloads(d):
+    """Remove downloaded source video files (source.mp4, yt-dlp parts) from a breakdown folder -> MB freed."""
+    freed = 0
+    for p in _video_files(d):
+        try:
+            freed += p.stat().st_size
+            p.unlink()
+        except OSError:
+            pass
+    return round(freed / 1e6, 1)
+
+
+def disk_mb(d):
+    d = pathlib.Path(d)
+    if not d.exists():
+        return 0.0
+    return round(sum(p.stat().st_size for p in d.rglob("*") if p.is_file()) / 1e6, 1)
+
+
+def pick_model(dur, whisper_model="auto"):
+    m = str(whisper_model or "auto").strip()
+    if m.lower() != "auto":
+        return m
+    return MODEL_LONG if dur > LONG_AD_S else MODEL_DEFAULT
+
+
+def transcribe_windows(dur, head_s=TRANSCRIBE_HEAD_S, tail_s=TRANSCRIBE_TAIL_S):
+    """[(start, length)] to transcribe. Long ads: the first head_s + the last tail_s (one window when that already
+    covers almost everything, or head_s/tail_s are 0)."""
+    head_s, tail_s = float(head_s or 0), float(tail_s or 0)
+    if head_s <= 0 and tail_s <= 0 or dur <= head_s + tail_s + 30:
+        return [(0.0, None)]
+    out = [(0.0, head_s)] if head_s > 0 else []
+    if tail_s > 0:
+        out.append((round(max(head_s, dur - tail_s), 3), None))
+    return out
+
+
+def _whisper(video, out, dur, model, device, head_s, tail_s, words_fn=None):
+    """-> (words, note). Transcribes the windows from transcribe_windows and merges them into out/words.json."""
+    fn = words_fn or k_captions.words
+    wins = transcribe_windows(dur, head_s, tail_s)
+    allw = []
+    for i, (a, ln) in enumerate(wins):
+        part = out / (f"words.part{i}.json" if len(wins) > 1 else "words.json")
+        fn(str(video), str(part), model, start=a, length=ln, device=device)
+        allw += json.loads(part.read_text()).get("words", [])
+        if len(wins) > 1:
+            part.unlink(missing_ok=True)
+    allw.sort(key=lambda w: w["s"])
+    (out / "words.json").write_text(json.dumps({"words": allw}, indent=0))
+    note = ""
+    if len(wins) > 1:
+        cov = " and ".join(f"{a:.0f}-{(a + ln) if ln else dur:.0f} s" for a, ln in wins)
+        note = (f"Long ad ({dur / 60:.1f} min): transcribed {cov} only, to keep it fast (model {model}); the middle has "
+                f"no words. breakdown_ad transcribe_head_s=0 transcribe_tail_s=0 transcribes all of it.")
+    elif model != MODEL_DEFAULT:
+        note = f"transcribed with the {model} model (faster on long ads)"
+    return allw, note
+
+
+def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whisper_model="auto",
+        downloader=None, out_dir=None, ad=None, keep_video=False, transcribe_head_s=TRANSCRIBE_HEAD_S,
+        transcribe_tail_s=TRANSCRIBE_TAIL_S, device="auto", words_fn=None):
     """ad: the board row this video came from (id, page, days_live, copies, ad_library_url): the breakdown is titled
-    and cited by it instead of the (expiring) media URL."""
+    and cited by it instead of the (expiring) media URL. keep_video=False (default): a DOWNLOADED video is deleted
+    after the breakdown (frames, sheets and transcript stay) and also when the breakdown fails; a local file you
+    passed is never deleted. Transcription never fails the breakdown: on any error it falls back to speech spans."""
     src_s = str(source or "").strip()
     if not src_s:
         raise ValueError("source is required: a video URL or a local file path")
@@ -256,10 +340,36 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
     out.mkdir(parents=True, exist_ok=True)
     meta = {}
     if is_url:
-        video, meta = (downloader or download_video)(src_s, out)
+        try:
+            video, meta = (downloader or download_video)(src_s, out)
+        except Exception:
+            if not keep_video:
+                delete_downloads(out)
+            raise
     else:
         video = pathlib.Path(src_s).expanduser().resolve()
     video = pathlib.Path(video)
+    owned = is_url and video.resolve().parent == out   # we downloaded it: ours to delete
+    try:
+        res = _analyze(video, out, s, src_s, meta, threshold, transcribe, whisper_model, ad, transcribe_head_s,
+                       transcribe_tail_s, device, words_fn)
+    except Exception:
+        if owned and not keep_video:
+            delete_downloads(out)
+        raise
+    bd = res.pop("_bd")
+    if owned and not keep_video:
+        bd["video_deleted_mb"] = delete_downloads(out)
+        bd["video_deleted"] = True
+        res["video_deleted"] = True
+        res["video"] = None
+    (out / "breakdown.json").write_text(json.dumps(bd, indent=1))
+    (out / "BREAKDOWN.md").write_text(_md(bd), encoding="utf-8")
+    res["disk_mb"] = disk_mb(out)
+    return res
+
+
+def _analyze(video, out, s, src_s, meta, threshold, transcribe, whisper_model, ad, head_s, tail_s, device, words_fn):
     media.need("ffprobe")
     info = media.probe(video)
     vi = media.video_info(video)
@@ -280,24 +390,41 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
     media.ffmpeg("-t", f"{hook_len:.3f}", "-i", str(video), "-vf",
                  f"fps={8 / max(hook_len, 0.1):.4f},scale=200:-2,tile=8x1:padding=2:color=black", "-frames:v", "1",
                  "-q:v", "3", str(hook))
-    # transcript
+    # transcript: never fails the breakdown (whisper errors fall back to speech spans with a clear message)
     tmode = (transcribe or "auto").lower()
     tr, words, speech = {"mode": "none"}, None, None
-    if tmode in ("auto", "whisper") and media.has_audio(video):
-        if k_captions.has_whisper():
-            wp = out / "words.json"
-            k_captions.words(str(video), str(wp), whisper_model)
-            words = json.loads(wp.read_text()).get("words", [])
-            tr = {"mode": "faster-whisper", "path": str(wp), "lines": _lines(words)}
+    has_audio = media.has_audio(video)
+    failed = ""
+    if tmode in ("auto", "whisper") and has_audio:
+        if words_fn or k_captions.has_whisper():
+            model = pick_model(dur, whisper_model)
+            try:
+                words, note = _whisper(video, out, dur, model, device, head_s, tail_s, words_fn)
+                tr = {"mode": "faster-whisper", "path": str(out / "words.json"), "lines": _lines(words),
+                      "model": model}
+                if note:
+                    tr["note"] = note
+                if len(transcribe_windows(dur, head_s, tail_s)) > 1:
+                    tr["windows"] = [[a, (a + ln) if ln else round(dur, 3)]
+                                     for a, ln in transcribe_windows(dur, head_s, tail_s)]
+            except Exception as e:  # noqa: BLE001 - PyAV / model download / anything: keep going
+                words = None
+                err = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
+                failed = WHISPER_FAILED.format(err=err, fix=AV_FIX if "metadata_errors" in str(e) else "")
         elif tmode == "whisper":
             raise RuntimeError(WHISPER_HINT + "; or use transcribe=auto")
-    if tr["mode"] == "none" and tmode != "none" and media.has_audio(video):
+    if tr["mode"] == "none" and tmode != "none" and has_audio:
         sp = out / "speech.json"
         speech = k_captions.speech(str(video), str(sp)).get("spans", [])
         tr = {"mode": "silencedetect", "path": str(sp), "spans": speech,
-              "todo": ("no transcriber installed: transcribe source audio yourself (any transcriber, or read the "
-                       "captions on the frames) and paste the lines with timestamps here; or install faster-whisper "
-                       "and run breakdown_ad again"), "install": WHISPER_HINT}
+              "todo": (("transcription failed: " if failed else "no transcriber installed: ")
+                       + "transcribe source audio yourself (any transcriber, or read the captions on the frames) and "
+                       "paste the lines with timestamps here; or " + ("fix the install" if failed else
+                                                                      "install faster-whisper")
+                       + " and run breakdown_ad again"), "install": WHISPER_HINT}
+        if failed:
+            tr["whisper_error"] = failed
+            tr["note"] = failed
     elif tr["mode"] == "none":
         tr["todo"] = "no audio track (or transcribe=none): write what is on screen (text cards) here"
     for sh in shots:
@@ -310,7 +437,7 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
     text = " ".join(x["text"] for x in tr.get("lines", []))
     bd = {"slug": s, "source": src_s, "source_meta": meta, "video": str(video), "dir": str(out),
           "info": {"w": vi["w"], "h": vi["h"], "fps": round(vi["fps"], 3), "duration": round(dur, 3),
-                   "has_audio": media.has_audio(video),
+                   "has_audio": has_audio,
                    "streams": [x.get("codec_type") for x in info.get("streams", [])]},
           "scene_threshold": threshold, "shots": shots, "pacing": pacing(shots, dur, speech, words),
           "shots_sheet": str(sheet), "shots_sheets": sheets, "hook_strip": str(hook),
@@ -322,19 +449,22 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
           "engine": None,
           "fill_in": "Open shots_sheet, hook_strip and the pack sheets, read the transcript, then fill BREAKDOWN.md. "
                      "Optionally set beats {hook, setup, turn, product_entry, payoff, close} to [start, end] seconds "
-                     "and engine in this file: remix_plan uses them."}
-    (out / "breakdown.json").write_text(json.dumps(bd, indent=1))
+                     "and engine (one engine id) in this file: remix_plan uses them."}
     md = out / "BREAKDOWN.md"
-    md.write_text(_md(bd), encoding="utf-8")
-    return {"dir": str(out), "video": str(video), "breakdown_json": str(out / "breakdown.json"),
-            "breakdown_md": str(md), "shots_sheet": str(sheet), "shots_sheets": sheets, "hook_strip": str(hook),
-            "frames": [x["frame"] for x in shots],
-            "pack_sheets": pk["sheets"], "stats": bd["pacing"], "shots": len(shots), "transcript_mode": tr["mode"],
-            "transcript_text": text, "engine_hints": bd["engine_hints"], "source_meta": meta,
-            **({"ad": ad} if ad else {}), **({"install_hint": WHISPER_HINT} if tr["mode"] == "silencedetect" else {}),
-            "next": ("open shots_sheet, hook_strip and the pack sheets and LOOK; read the transcript; fill every <...> "
-                     "in BREAKDOWN.md; then remix_plan breakdown_path=<breakdown_json> with your FACTS"
-                     + ("" if tr.get("lines") else ". No transcript: write the lines yourself (see transcript.todo)"))}
+    res = {"dir": str(out), "video": str(video), "breakdown_json": str(out / "breakdown.json"),
+           "breakdown_md": str(md), "shots_sheet": str(sheet), "shots_sheets": sheets, "hook_strip": str(hook),
+           "frames": [x["frame"] for x in shots],
+           "pack_sheets": pk["sheets"], "stats": bd["pacing"], "shots": len(shots), "transcript_mode": tr["mode"],
+           "transcript_text": text, "transcript_lines": tr.get("lines") or [], "engine_hints": bd["engine_hints"],
+           "source_meta": meta, **({"ad": ad} if ad else {}),
+           **({"install_hint": WHISPER_HINT} if tr["mode"] == "silencedetect" and not failed else {}),
+           **({"transcription_failed": failed} if failed else {}),
+           **({"transcript_note": tr["note"]} if tr.get("note") and not failed else {}),
+           "next": ("open shots_sheet, hook_strip and the pack sheets and LOOK; read the transcript; fill every <...> "
+                    "in BREAKDOWN.md; then remix_plan breakdown_path=<breakdown_json> with your FACTS"
+                    + ("" if tr.get("lines") else ". No transcript: write the lines yourself (see transcript.todo)")),
+           "_bd": bd}
+    return res
 
 
 # ---------------------------------------------------------------- remix

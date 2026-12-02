@@ -114,8 +114,11 @@ ENGINES = {
         "typical_turn": "A sincere gesture breaks the guard, or the past repeats and closes the door.",
         "product_role": "The product is the gesture that proves the change is real.",
         "hook_types": ["a knock after years", "\"why are you here?\"", "an apology nobody expects"],
-        "keywords": ["reconnect", "estranged", "apologized", "forgive", "years later", "came back", "ex",
-                     "no contact", "reconcile", "make it right"],
+        "keywords": ["reconnect", "reconnected", "estranged", "estrangement", "apologized", "apology", "forgive",
+                     "forgave", "years later", "came back", "ex", "no contact", "reconcile", "reconciled",
+                     "reconciliation", "make it right", "made peace", "back in touch", "haven't spoken",
+                     "hadn't spoken", "first time in years", "reached out", "olive branch", "made up",
+                     "family repair", "back together"],
     },
     "protective_parent": {
         "name": "Protective parent",
@@ -215,6 +218,39 @@ def drama_score(title, body="", score=0, comments=0):
 
 
 # ---------------------------------------------------------------- Reddit
+
+THEMES = {   # member words -> what such stories actually say (Reddit posts rarely say "family repair")
+    "family repair": ["estranged", "reconciled", "no contact", "back in touch", "haven't spoken", "made peace",
+                      "reached out", "forgave"],
+    "estrangement": ["estranged", "no contact", "haven't spoken", "cut off", "disowned", "reached out"],
+    "reconciliation": ["reconciled", "made peace", "back in touch", "forgave", "apologized", "reconnected"],
+}
+THEME_ENGINES = {"family repair": ["second_chance"], "estrangement": ["second_chance"],
+                 "reconciliation": ["second_chance"]}
+_THEME_RX = {"family repair": re.compile(r"\b(?:family|sister|brother|mother|mom|dad|father|daughter|son)\w* "
+                                         r"(?:repair|reconcil\w*|reunion|healing|back together)\b|\brepair\w*\b", re.I),
+             "estrangement": re.compile(r"\bestrang\w*|\bno contact\b|\bcut (?:me |us |her |him )?off\b", re.I),
+             "reconciliation": re.compile(r"\breconcil\w*|\bmake up\b|\bmade up\b|\bmaking amends\b|"
+                                          r"\bforgiv\w*", re.I)}
+
+
+def themes_in(keywords):
+    """Themes (family repair, estrangement, reconciliation) named in the member's keywords."""
+    t = " ".join(keywords) if isinstance(keywords, (list, tuple)) else str(keywords or "")
+    return [k for k, rx in _THEME_RX.items() if rx.search(t)]
+
+
+def expand_keywords(keywords):
+    """'family repair' -> its OR terms (estranged, reconciled, no contact...) added as extra groups."""
+    th = themes_in(keywords)
+    if not th:
+        return keywords
+    gs = [" ".join(_term(t) for t in g) for g in keyword_groups(keywords)]
+    extra = [x for k in th for x in THEMES[k]]
+    return ", ".join(dict.fromkeys([g for g in gs if not any(_THEME_RX[k].fullmatch(g) or
+                                                              _THEME_RX[k].search(g) for k in th)] +
+                                   [f'"{x}"' if " " in x else x for x in extra]))
+
 
 def keyword_groups(keywords):
     """'husband secret necklace, other woman' -> [["husband", "secret", "necklace"], ["other", "woman"]]: commas
@@ -506,9 +542,15 @@ def find(keywords="", engines=None, subs=None, min_score=50, limit=10, timeframe
     bad = [e for e in (engines or []) if e not in ENGINES]
     if bad:
         raise ValueError(f"unknown engine(s) {bad}: pick from {', '.join(ENGINES)}")
+    th = themes_in(keywords)
+    if th:   # 'family repair' etc.: search the words such stories use, and prefer their engine (second_chance)
+        keywords = expand_keywords(keywords)
+        prefer = list(dict.fromkeys([e for k in th for e in THEME_ENGINES[k]] + list(prefer or ())))
     plan = build_queries(keywords, engines, subs, timeframe, limit=max(25, min(100, int(limit or 10) * 4)))
     base = {"query": plan["query"] or "(top posts)", "subs": plan["subs"], "timeframe": plan["timeframe"],
             "note": INSPIRATION}
+    if th:
+        base["themes"] = {k: {"searched_as": THEMES[k], "engines": THEME_ENGINES[k]} for k in th}
     if reddit_json:
         posts = posts_from_listing(reddit_json)
         res = rank(posts, keywords, engines, min_score, limit, allow_nsfw, prefer, prefer_words)

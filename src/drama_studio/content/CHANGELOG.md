@@ -2,6 +2,21 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.8.1
+- Transcription fixed: the `[transcribe]` extra now pins `av<18` (newer PyAV broke faster-whisper, so every fetch_top breakdown failed). If transcription still fails, the breakdown finishes anyway with speech spans and a clear note.
+- Faster on long ads: very long ads are transcribed for the first 6 min + the last 2 min (configurable, noted in BREAKDOWN.md), with the smaller base.en model over 10 min; device=auto uses a GPU when there is one.
+- Disk: downloaded videos are deleted after each breakdown (keep_video=true keeps them; frames, sheets and transcripts stay), a failed breakdown's download is deleted too, and fetch_top reports disk use.
+- fetch_top mixes ads by BRAND (one brand's persona pages count as one advertiser, using research/competitors.json) and fetches the drama ads with the most proof first (copies + days live).
+- Drama labels need story signals, not just length: pitch copy ("Looking to...", "take control of", health benefits, no dialogue) is labelled advertorial and listed after drama ads and candidates. After a fetch, the transcript decides: narrative / dialogue = drama, a single-speaker pitch = advertorial.
+- Brand lookup that finds no pages now says which searches it tried and what to do next (other spellings, the page id, or pasting Ad Library links).
+- Idea hooks must hit hard: hook 1 is a cold open in the middle of the conflict at its loudest, with a spoken line AND a physical action (a shout, an accusation, something slammed, thrown or grabbed, someone storming in), on screen with people. save_ideas rejects calm or establishing hooks (an envelope at a counter is not a hook); one of hooks 2-3 must also be a shout or action.
+- save_ideas keeps extra card fields (beats, outlines) and writes them into IDEAS.md; IDEAS.md and review_ideas show the buyer, the purchase trigger and whether the product is the plot.
+- The "product type not in FACTS" warning only fires when the item is presented as your product, not for props other characters own.
+- Research digest: buyer quotes with purchase signals come first (a secret message only she knows, gift reactions, "reminds me", "never take it off") ahead of generic praise; praise is kept out of pain points.
+- BREAKDOWN.md asks for one engine id from the list, and the digest reads engine ids from it (competitor_engines lists ids).
+- find_stories understands "family repair" / estrangement / reconciliation and finds second-chance stories for it.
+- Tulas pack: target length 90-150 s, always asked in the style interview; angles are a menu you pick from (memorial is on it, not pre-picked).
+
 ## 0.8.0
 - It finds the drama ads your competitors are running and breaks them down for inspo. scrape_ads has format=drama (the default): story/drama video ads first (60 s+, 3 min+ preferred, dialogue and story signals), then candidates whose length isn't known yet; short promos, sale graphics, image ads and text-only snapshots are counted, not shown (format=all shows every ad).
 - Better ranking for drama: long-form bonuses (60 s / 3 min / 10 min), story-signal bonus, penalties for very short promos, static graphics and sale copy. The video length is read from the scrape (Meta puts it in the video URL), so long story ads rank on top before anything is downloaded. The top of the board mixes advertisers.

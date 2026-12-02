@@ -1,0 +1,136 @@
+{
+"product": "Tulas Morse Code Necklace",
+"buyer_phrases": [
+"Eve was wonderful to work with... she responded promptly and kindly to our questions.",
+"The quality is amazing and I couldn't be happier with my purchase.",
+"Ordered this with my wedding date on it and I love it!!",
+"This was a great experience and my sister-in-law said it was a beautiful necklace.",
+"Great packaging and perfect for what I intended.",
+"Her communication in helping me before ordering was great and help me find the perfect wording.",
+"These were gifts for my mother and best friend for christmas.",
+"My Boyfriend bought me one for my birthday and it is so beautiful.",
+"very pretty necklace, my friend loved it",
+"I love mine I wear it everyday.",
+"Such a special and beautiful piece for my daughter's birthday!",
+"It says love ka and she can wear it without soon to be ex giving her any problems."
+],
+"pain_points": [
+"The loop is very small and hard to get the clasp on the loop.",
+"Let me start by saying the items them selves are great, love the necklaces my biggest problem was that they were suppose to be deliver on the 6th but didn't arrive till the 12th, thank god they got here when they did because I needed them for the 13th.",
+"My second problem was I ordered 5 bridesmaids 1 maid of honor 1 bride, the necklaces came out right however the bride bag had been engraved as a bridesmaid and I had to open each bag to make sure the Morse code was done right.",
+"It was a gift and she had no idea what it was until I called to see if she received it.",
+"I watched the tracking and worried as it seemed to take an awfully long time for shipping.",
+"I had an issue with shipping through no fault of the seller.",
+"I couldn't recommend this shop more!",
+"The quality is amazing and I couldn't be happier with my purchase.",
+"Customer service is outstanding and reached out to me to correct the issue.",
+"Also, because the parts are moveable, when I am anxious I can play with it and it clams me down."
+],
+"desires_outcomes": [
+"I am going through a difficult time and this is the perfect necklace to remind me that I can do it.",
+"Her communication in helping me before ordering was great and help me find the perfect wording.",
+"It says love ka and she can wear it without soon to be ex giving her any problems.",
+"I love mine I wear it everyday.",
+"I want to order some gift certificates for my friends so they can do the same.",
+"I continue to wear it though!",
+"I get to have my hubby of 40 years with me whenever I wear it.",
+"I LIVE IT AND I WEAR IT ALL THE TIME!",
+"Never takes it off"
+],
+"secret_message": [
+"Love the secret message in code ( which I checked and is accurate).",
+"It is inconspicuous so only I know what it means.",
+"It's a message only I know what it says.",
+"I love the look of surprised delight when I tell them that it has a hidden message and that the beads spell out my child's name in morse code.",
+"It's our little secret.",
+"I love that this has a secret message only known by me and the artist."
+],
+"gift_occasions": [
+{
+"occasion": "memorial",
+"mentions": 6,
+"example": "I bought one for my bestfriend too who also lost her daughter to cancer."
+},
+{
+"occasion": "birthday",
+"mentions": 5,
+"example": "Such a special and beautiful piece for my daughter's birthday!"
+},
+{
+"occasion": "christmas",
+"mentions": 4,
+"example": "The necklace is perfect for Christmas gift."
+},
+{
+"occasion": "wedding",
+"mentions": 2,
+"example": "My second problem was I ordered 5 bridesmaids 1 maid of honor 1 bride, the necklaces came out right however the bride bag had been engraved as a bridesmaid and I had to open each bag to make sure the Morse code was done right."
+},
+{
+"occasion": "anniversary",
+"mentions": 1,
+"example": "I ordered my boyfriend and I matching Morse code necklaces, one with my name and one with his, as an anniversary gift."
+},
+{
+"occasion": "mother's day",
+"mentions": 1,
+"example": "I got this for my mom for Mother's Day."
+},
+{
+"occasion": "graduation",
+"mentions": 1,
+"example": "great gift for family members, we used the morse code to honor a family saying passed down from my grandfather,damn Im good.made great graduation gift and birthday gift to my mother"
+}
+],
+"objections": [
+{
+"objection": "shipping / delivery",
+"mentions": 2,
+"quotes": [
+"Eve communicated throughout the entire process including the 2 week shipping debacle.",
+"I won't go into detail but I sent message to her explaining my impressions and advice on what may make the shipping part go more smoothly."
+]
+},
+{
+"objection": "quality",
+"mentions": 1,
+"quotes": [
+"I just got this necklace about a week ago, and i've worn it every day and it's already tarnishing.. it also gets caught in my hair like crazy, which isn't the seller's fault but just something to consider"
+]
+}
+],
+"style_angles": [
+{
+"angle": "gift giving and relationships",
+"mentions": 36,
+"engines": [
+"sacrifice_unnoticed",
+"second_chance",
+"betrayal"
+]
+},
+{
+"angle": "a hidden name / a secret",
+"mentions": 32,
+"engines": [
+"hidden_secret"
+]
+},
+{
+"angle": "a private calming message only she can read",
+"mentions": 22,
+"engines": [
+"hidden_secret",
+"sacrifice_unnoticed"
+]
+},
+{
+"angle": "family repair (estranged sister, mother, daughter coming back together)",
+"mentions": 32,
+"engines": [
+"in_law",
+"inheritance_fight"
+]
+}
+]
+}

@@ -1318,10 +1318,17 @@ async def research_product(ctx: Context, product: str = "", url: str = "", text:
           "turn, product entry, payoff, close, who/where, engine. Returns paths + pacing stats (shots/min, avg shot, "
           "length). A board ad (its Ad Library id, Ad Library link, or the video URL from a saved board) is saved "
           "under research/breakdowns/ad-<id>/ with its brand, days live, copies and Ad Library link. Long videos: "
-          "shots sheets in pages of 60, contact sheets sampled (max 36). Local mode only (runs on your machine, needs "
+          "shots sheets in pages of 60, contact sheets sampled (max 36); transcription covers the first "
+          "transcribe_head_s (360) + last transcribe_tail_s (120) seconds of very long ads (0 + 0 = all of it) with a "
+          "smaller model over 10 min (whisper_model=auto; device=auto uses a GPU when there is one). Transcription "
+          "never fails the breakdown: on any error it falls back to speech spans and says why. A DOWNLOADED video is "
+          "deleted after the breakdown (keep_video=true keeps it; frames, sheets and transcript stay; your own local "
+          "file is never deleted); disk_mb reports the folder size. Local mode only (runs on your machine, needs "
           "ffmpeg); hosted returns a plan.")
 async def breakdown_ad(ctx: Context, source: str, project_dir: str = "", slug: str = "", scene_threshold: float = 0.3,
-                       transcribe: str = "auto") -> dict[str, Any]:
+                       transcribe: str = "auto", keep_video: bool = False, transcribe_head_s: float = 360,
+                       transcribe_tail_s: float = 120, whisper_model: str = "auto",
+                       device: str = "auto") -> dict[str, Any]:
     def fn(member, h):
         if not is_local():
             return {"local_only": True, "source": source,
@@ -1338,6 +1345,11 @@ async def breakdown_ad(ctx: Context, source: str, project_dir: str = "", slug: s
         thr = float(scene_threshold or 0.3)
         if not 0.05 <= thr <= 0.9:
             raise ValueError("scene_threshold must be between 0.05 and 0.9")
+        if str(device or "auto").lower() not in ("auto", "cpu", "cuda"):
+            raise ValueError("device must be auto | cpu | cuda")
+        tkw = {"keep_video": bool(keep_video), "transcribe_head_s": float(transcribe_head_s or 0),
+               "transcribe_tail_s": float(transcribe_tail_s or 0), "whisper_model": whisper_model or "auto",
+               "device": device or "auto"}
         from . import research_v2
         row, rdir = research_v2.board_ad_for(member, project_dir, source)
         if row:
@@ -1349,10 +1361,10 @@ async def breakdown_ad(ctx: Context, source: str, project_dir: str = "", slug: s
             s_ = slug or f"ad-{row['id']}"
             src = source if pathlib.Path(str(source)).expanduser().is_file() else row["video_url"]
             out = bd_mod.run(src, project_dir, s_, thr, str(transcribe).lower(), out_dir=rdir / "breakdowns" /
-                             adlib.slug(s_), ad=adlib.ad_meta(row))
+                             adlib.slug(s_), ad=adlib.ad_meta(row), **tkw)
             out["board_ad"] = adlib.ad_meta(row)
             return out
-        return bd_mod.run(source, project_dir, slug, thr, str(transcribe).lower())
+        return bd_mod.run(source, project_dir, slug, thr, str(transcribe).lower(), **tkw)
     return await _call(ctx, "breakdown_ad", fn)
 
 

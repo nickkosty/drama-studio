@@ -60,8 +60,11 @@ def test_ranking(ok):
        "e2e ranking_duration_from_url: video length read from the Meta URL blob (632 s story ad)",
        str(by[STORY_AD]["duration_s"]))
     dk = adlib.rank(rows, fmt="drama")
-    ok(dk[0]["id"] == STORY_AD and dk[0]["format_class"] == "drama", "e2e ranking_story_ad_first: the 632 s story ad "
-       "ranks #1 on a format=drama board", str([(r["page"], r["id"], r["duration_s"]) for r in dk[:3]]))
+    # 0.8.1: its ad copy is a pure pitch ("Feeling bloated... Introducing..."), so by copy it is an advertorial (length
+    # alone never makes a drama ad); it still leads the board, and fetch_top's transcript check relabels it
+    ok(dk[0]["id"] == STORY_AD and dk[0]["format_class"] == "advertorial", "e2e ranking_story_ad_first: the 632 s ad "
+       "leads a format=drama board (labelled advertorial by its pitch copy until the transcript shows a story)",
+       str([(r["page"], r["id"], r["duration_s"], r["format_class"]) for r in dk[:3]]))
     al = adlib.rank(rows)
     ok(STORY_AD in [r["id"] for r in al[:3]], "e2e ranking_story_ad_top3_all: still top 3 with format=all",
        str([(r["page"], r["duration_s"]) for r in al[:3]]))
@@ -153,6 +156,8 @@ def test_boards_and_fetch(ok, tmp):
                         research_dir=rd)["fetched"][0]
     ok(not r["ok"] and r["downloaded"] and "downloaded fine" in r["fix"] and "expire" not in r["fix"],
        "e2e fetch_error_hint: a breakdown that fails after a good download says so (no 'URLs expire')", r["fix"][:80])
+    ok(r.get("download_deleted") and not (out / "source.mp4").exists(), "0.8.1 fetch_failed_cleanup: the downloaded "
+       "source.mp4 of a failed breakdown is deleted (keep_video=false default)", str(list(out.iterdir())))
 
 
 # 3) + 5) breakdown media fixes ----------------------------------------------------------------------------------
@@ -311,7 +316,7 @@ def test_style_pack(ok):
 def test_cards(ok, tmp):
     dg = {"evidence": [{"eid": "B1", "kind": "breakdown", "drama": True, "id": "ad-1", "cite": {"path": "x"}},
                        {"eid": "Q1", "kind": "buyer_quote", "id": "Q1", "cite": {"path": "y"}}]}
-    base = {"title": "T", "engine": "betrayal", "logline": "A wife finds a second receipt", "hooks": ["a", "b", "c"],
+    base = {"title": "T", "engine": "betrayal", "logline": "A wife finds a second receipt", "hooks": [{"line": "You KEPT her receipt?!", "action": "she throws the receipt at him"}, "He slams the door on the way out", "Who is she?"],
             "why": [{"point": "p", "cite": ["B1"]}], "product_role": "the answer", "cast": "wife 50s",
             "setting": "kitchen", "length_s": 120, "risk": "-", "buyer": "women 40-60 buying for their sisters",
             "purchase_trigger": "she gives her sisters matching ones", "who_it_is_for": "gift: sisters",

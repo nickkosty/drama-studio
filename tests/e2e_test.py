@@ -354,7 +354,7 @@ async def main():
             g = data(await c.call_tool("generate_ideas", {"n": 3}))
             e1 = g["evidence"][0]["id"]
             cards = [{"title": f"T{i}", "engine": eng, "logline": f"Original plot {i}: a ferry ticket and a lost "
-                      f"recipe card {i}", "hooks": [f"a{i} ferry", f"b{i} recipe", f"c{i} question"],
+                      f"recipe card {i}", "hooks": [{"line": f"Give it back, Mara{i}!", "action": f"she grabs the ferry ticket {i} from his hand"}, f"b{i} he slams the recipe box", f"c{i} who took it?"],
                       "why": [{"point": "proof", "cite": [e1]}], "product_role": "proof", "cast": "two friends",
                       "setting": "a ferry", "length_s": 60, "risk": "-", "buyer": "women 35-60 buying for a friend",
                       "purchase_trigger": "the friend opens the gift on the ferry", "who_it_is_for": "gift: a friend",

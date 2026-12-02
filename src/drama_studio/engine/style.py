@@ -66,7 +66,9 @@ QUESTIONS = [
     {"section": "volume", "ask": "How many ads a week do you want to make?", "choices": ["1", "2-3", "5+"]},
 ]
 
-ANGLE_ENGINES = {"gift": ["sacrifice_unnoticed", "second_chance"], "relationship": ["second_chance", "betrayal"],
+ANGLE_ENGINES = {"repair": ["second_chance"], "estrang": ["second_chance"], "reconcil": ["second_chance"],
+                 "coming back together": ["second_chance"],
+                 "gift": ["sacrifice_unnoticed", "second_chance"], "relationship": ["second_chance", "betrayal"],
                  "self-care": ["sacrifice_unnoticed", "humiliation_flipped"], "calm": ["sacrifice_unnoticed"],
                  "cheating": ["betrayal", "hidden_secret"], "betrayal": ["betrayal"], "grief": ["grief_loss"],
                  "protective parent": ["protective_parent"], "in-law": ["in_law"], "family": ["in_law",
@@ -224,13 +226,30 @@ def questions_to_ask(text, pack_sections=None):
                               "heavy, my own length (type it)"], target_length_now=tl)
         out.append(q)
     seen = set()
+    ps = pack_sections or {}
     for k in ("audience", "angles"):
-        pb = strip_edit_hints((pack_sections or {}).get(k, ""))
+        pb = strip_edit_hints(ps.get(k, ""))
         if pb and k not in todo and strip_edit_hints(secs.get(k, "")) == pb and k not in seen:
             seen.add(k)
+            menu = ps.get("_angle_menu") if k == "angles" else None
+            if menu:
+                picked = items(pb)
+                out.insert(0, {"section": k, "confirm": True, "multi_select": True, "menu": True,
+                               "ask": "Which angles do you want to run? Your brand pack's menu (a starting pick is "
+                                      "marked; choose any, add your own):",
+                               "choices": list(menu) + ["other (type it)"],
+                               "preselected": [a for a in menu if a in picked],
+                               "not_preselected": [a for a in menu if a not in picked]})
+                continue
             out.insert(0, {"section": k, "confirm": True,
                            "ask": f"Your brand pack set {HEADING[k]} to:\n{pb}\nKeep it, or change it?",
                            "choices": ["keep it", "change it (type yours)", "keep some (say which)"]})
+    # target length: a brand pack's length is a suggestion, always asked (even when the pace is already answered)
+    ptl = fields(ps.get("pacing", "")).get("target length", "")
+    if ptl and "pacing" not in todo and tl == ptl:
+        out.append({"section": "pacing", "confirm": True, "target_length_now": tl,
+                    "ask": f"Target length: your brand pack suggests {tl}. Keep it or give your own length?",
+                    "choices": [f"keep {tl}", "shorter (type it)", "longer (type it)"]})
     return out
 
 

@@ -306,6 +306,12 @@ then restart your client, or re-add it with the command above.
 | `task_status` | Poll a Kie task, settle the ledger, return the result URL | free |
 | `caption_cues` | Script text + word timings -> 2-4 word caption cues | free |
 | `words` | Word times per clip (faster-whisper when installed) or speech spans (ffmpeg silencedetect) | free |
+
+Optional transcription (word-level transcripts): install with the `[transcribe]` extra, which adds faster-whisper and
+pins `av<18` (PyAV 19 removed an argument faster-whisper uses):
+`uvx --refresh-package drama-studio --with "av<18" --from "drama-studio[transcribe] @ git+https://github.com/nickkosty/drama-studio" drama-studio`.
+If transcription fails at runtime, breakdowns still finish with speech spans and a clear note. Very long ads are
+transcribed for the first 6 min + last 2 min (configurable), with a smaller model over 10 min.
 | `frames` | PNG stills for your AI to look at: given times, every cut of a cut, or every in/out of an EDL | free |
 | `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS); `cover` inserts over a line; removes stray flash frames and fills dead silence with room tone | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |

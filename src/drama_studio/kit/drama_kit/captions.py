@@ -13,18 +13,44 @@ import difflib, json, os, pathlib, re, shutil, subprocess, sys, tempfile
 from . import media
 
 
-def words(src, out, model="small.en"):
+_MODELS = {}
+
+
+def _model(model, device="auto"):
+    """One WhisperModel per (model, device) per process. device: auto (cuda when available, else cpu) | cpu | cuda;
+    DRAMA_STUDIO_WHISPER_DEVICE overrides auto."""
+    from faster_whisper import WhisperModel  # optional dependency
+    dev = (device or "auto").lower()
+    if dev == "auto":
+        dev = (os.environ.get("DRAMA_STUDIO_WHISPER_DEVICE") or "auto").lower()
+    key = (model, dev)
+    if key not in _MODELS:
+        try:
+            _MODELS[key] = WhisperModel(model, device=dev, compute_type="int8" if dev == "cpu" else "default")
+        except Exception:  # noqa: BLE001 - auto/cuda not usable here: plain cpu int8 always works
+            if dev == "cpu":
+                raise
+            _MODELS[key] = WhisperModel(model, device="cpu", compute_type="int8")
+    return _MODELS[key]
+
+
+def words(src, out, model="small.en", start=0.0, length=None, device="auto"):
+    """faster-whisper word times -> out ({"words": [{w, s, e}]}). start/length: only that part of the audio (word
+    times stay relative to the whole file)."""
     try:
-        from faster_whisper import WhisperModel  # optional dependency
+        import faster_whisper  # noqa: F401  optional dependency
     except Exception:  # noqa: BLE001
-        raise RuntimeError("faster-whisper is not installed (pip install faster-whisper), or pass a words.json you made yourself")
+        raise RuntimeError("faster-whisper is not installed (pip install faster-whisper 'av<18'), or pass a words.json you made yourself")
     tmp = tempfile.mkdtemp(prefix="words-")
     wav = os.path.join(tmp, "a.wav")
-    media.ffmpeg("-i", str(src), "-ac", "1", "-ar", "16000", wav)
+    cut = (["-ss", f"{float(start):.3f}"] if start else []) + (["-t", f"{float(length):.3f}"] if length else [])
+    media.ffmpeg(*cut, "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", wav)
     try:
-        wm = WhisperModel(model, device="cpu", compute_type="int8")
+        wm = _model(model, device)
         segs, _ = wm.transcribe(wav, word_timestamps=True, vad_filter=False, beam_size=5, condition_on_previous_text=False)
-        ws = [{"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3)} for s in segs for w in (s.words or [])]
+        off = float(start or 0)
+        ws = [{"w": w.word.strip(), "s": round(w.start + off, 3), "e": round(w.end + off, 3)} for s in segs
+              for w in (s.words or [])]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     pathlib.Path(out).write_text(json.dumps({"words": ws}, indent=0))

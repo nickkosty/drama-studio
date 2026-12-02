@@ -145,7 +145,11 @@ def merge_style(existing, seed, pid):
 def seed_sections(pid):
     """The pack's STYLE seed as {section key: body} ('<edit: ...>' hints removed), for 'confirm or change' questions."""
     try:
-        return {k: style_mod.strip_edit_hints(v) for k, v in style_mod.parse(texts(pid)["style_seed"]).items()}
+        out = {k: style_mod.strip_edit_hints(v) for k, v in style_mod.parse(texts(pid)["style_seed"]).items()}
+        menu = meta(pid).get("angle_menu")
+        if menu:
+            out["_angle_menu"] = list(menu)   # angles are a menu: the member picks (questions_to_ask)
+        return out
     except ValueError:
         return {}
 
