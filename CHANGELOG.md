@@ -2,6 +2,9 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.7.1
+- voice_clip keeps the clip inside the speaker's time range (within=), so no other voice leaks in at the edges.
+
 ## 0.7.0
 - Research v2: find competitor ads that are working. scrape_ads pulls live video ads from the Meta Ad Library with your own optional ScrapeCreators key (cheap, ~1 credit per 30 ads, always shows the cost first), or gives your AI the free Ad Library and TikTok links to paste back. Every ad is ranked by days live and copies, with a "new and scaling" flag and the reason for each score.
 - scrape_ads fetch_top breaks the best ads down for you (shots, frames, transcript). competitors suggests search words and the brands to watch.

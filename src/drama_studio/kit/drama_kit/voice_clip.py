@@ -179,6 +179,12 @@ def extract(video, out, words=None, words_path=None, text=None, within=None, min
     if "spans" in mode:
         warn.append("cut on speech spans, not words (install faster-whisper for word boundaries); listen to the edges")
     a, b = best["start"], best["end"]
+    if within:  # never let the edge padding reach outside the speaker's time range
+        mid = (float(ws[best["i"]]["s"]) + float(ws[best["i"]]["e"])) / 2
+        for lo, hi in within:
+            if float(lo) <= mid <= float(hi):
+                a, b = max(a, float(lo)), min(b, float(hi))
+                break
     af = ["highpass=f=70"]
     if denoise:
         af.append("afftdn=nr=10:nf=-45")

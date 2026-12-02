@@ -150,7 +150,7 @@ async def production_checks(c, d):
                    for i, w in enumerate(ws))
     take = d / "take.mp4"
     ff("-f", "lavfi", "-i", "testsrc2=s=320x568:r=24:d=24", "-f", "lavfi", "-i", "sine=f=220:d=24", "-f", "lavfi",
-       "-i", "anoisesrc=color=pink:amplitude=0.003:d=24:sample_rate=48000", "-filter_complex",
+       "-i", "anoisesrc=color=pink:amplitude=0.003:d=24:sample_rate=48000:seed=7", "-filter_complex",
        f"[1:a]volume='{vol}':eval=frame[s];[s][2:a]amix=inputs=2:normalize=0[a]", "-map", "0:v", "-map", "[a]",
        "-c:v", "libx264", "-c:a", "aac", take)
     (d / "take.words.json").write_text(json.dumps({"words": ws}))
