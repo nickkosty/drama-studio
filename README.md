@@ -18,6 +18,9 @@ Follow SETUP_FOR_AI.md in that repo and guide me step by step.
 It checks what you already have, installs the rest, and tells you when you need to click or log in. Never paste your
 keys into the chat; it will have you type the Kie key into a hidden prompt.
 
+**Already have my old ad kit?** Paste the same thing. It finds your kit, keeps your scripts and research, reuses
+your Kie key and only adds what's new.
+
 Prefer doing it yourself? Follow the steps below.
 
 ## Setup by hand (about 10 minutes)

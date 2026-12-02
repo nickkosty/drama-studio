@@ -17,6 +17,20 @@ by the member into a hidden prompt (step 6).
 
 Ask once at the start: "Do you have Claude Pro/Max, ChatGPT, or both? Mac or Windows?"
 
+## If they already have the old ad kit
+Some members set up an earlier kit: an unzipped folder with `SETUP.md`, `skill/ai-video-production/`, `tools/`,
+`scripts/` and a `.env` holding `KIE_API_KEY`. To check, search their Desktop, Downloads and Documents for a folder
+containing `skill/ai-video-production`. If you find it:
+- **Keep the folder.** Their scripts, research and product photos are still useful. Don't delete anything.
+- ffmpeg, and often Hermes and Claude, are already installed, so those steps get skipped.
+- **Kie key:** use the same key. Have the member open `.env` themselves and copy it, then do step 6. Never print the
+  `.env` or read the key out.
+- **Old skill:** if `ai-video-production` is installed as a skill in Hermes (`~/.hermes/skills/`) or Claude
+  (`~/.claude/skills/`), ask the member whether to switch it off so the AI doesn't mix two workflows. Recommend
+  switching it off by renaming the folder to `ai-video-production.off`, not deleting it. drama-studio covers the same steps.
+- Once it's set up, tell them their old scripts can go straight into the new flow: "paste a script and say run
+  script_check".
+
 ## Steps
 
 1. **Hermes.** Check with `hermes --version`. If it's missing, have them download the app from
