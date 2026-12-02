@@ -3,33 +3,69 @@
 Make AI drama ads with your AI, step by step: idea, script, budget, characters, video, editing and captions.
 You talk to your AI like normal. It uses these tools and walks you through every step.
 
-**You need:** [Hermes](https://hermes-agent.nousresearch.com) (recommended) and a [Kie.ai](https://kie.ai) account
-with credits. That's it. Other AI apps work too (see [Other apps](#other-apps)).
+**You need:** a Mac or Windows PC, a **Claude** (Pro or Max) or **ChatGPT** subscription, and a
+[Kie.ai](https://kie.ai) account with credits ($10 is plenty to start). Other AI apps work too (see [Other apps](#other-apps)).
 
-## Setup (3 minutes)
+## Setup (about 10 minutes)
 
-Open **Terminal** and paste these one at a time.
+Do these in order. Every command goes in **Terminal** (Mac: press Cmd+Space, type Terminal). Paste one at a time
+and press Enter. Copy commands from this page, not from Discord (Discord breaks the links).
 
-**1. Install ffmpeg** (does the editing):
+### Step 1. Install Hermes
+Download the Hermes app from [hermes-agent.nousresearch.com](https://hermes-agent.nousresearch.com) (Windows: Microsoft
+Store), open it and click through the welcome screens. Then **close and reopen Terminal** so the `hermes` command works.
+
+### Step 2. Connect your AI (pick one)
+
+**A. Claude (what I use)**
+1. Install Claude Code:
+   ```bash
+   curl -fsSL https://claude.ai/install.sh | bash
+   ```
+   Windows (PowerShell): `irm https://claude.ai/install.ps1 | iex`
+2. Log in with your Claude account (a browser opens, click Authorize):
+   ```bash
+   ~/.local/bin/claude auth login
+   ```
+3. Add the Claude plugin to Hermes:
+   ```bash
+   hermes plugins install claude-subscription-directsdk
+   ```
+4. Pick Claude as your model:
+   ```bash
+   hermes model
+   ```
+   Choose **Claude Subscription DirectSDK (Experimental)**, then **opus** (best) or **sonnet** (faster).
+
+**B. ChatGPT (simplest)**
+```bash
+hermes model
+```
+Choose **ChatGPT or Codex Subscription**, open the link it shows and enter the code to sign in with your ChatGPT account.
+
+### Step 3. Install ffmpeg (does the editing)
 ```bash
 brew install ffmpeg
 ```
 No `brew`? Install it first from [brew.sh](https://brew.sh). Windows: `winget install ffmpeg`.
 
-**2. Add drama-studio to Hermes:**
+### Step 4. Add drama-studio
 ```bash
 hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 The first time takes up to a minute. When it lists the tools and asks to enable them, press **Enter**.
+It updates itself every time Hermes starts.
 
-**3. Save your Kie key** (get it at [kie.ai/api-key](https://kie.ai/api-key)):
+### Step 5. Save your Kie key
+Get your key at [kie.ai/api-key](https://kie.ai/api-key), then run:
 ```bash
 ~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
 ```
 Paste your key and press Enter. **The typing is hidden, so you won't see it.** Press Enter again to skip OpenAI
-(optional, only for OpenAI images). Your key stays on your computer. Never paste it in a chat.
+(optional). Your key stays on your computer. Never paste it in a chat.
 
-**4. Start.** Open a new Hermes chat and type:
+### Step 6. Start
+**Quit Hermes and open it again**, start a new chat and type:
 ```
 Call drama-studio start_here and walk me through making my first ad.
 ```
@@ -72,8 +108,11 @@ Ask your AI: "Do the research stage for my product." Guide: `drama://guide/resea
 
 ## Common questions
 
-- **"command not found: uvx"** in step 3: copy the command exactly as written, starting with `~/.hermes/bin/uvx`.
-- **"command not found: hermes":** install Hermes first, then reopen Terminal.
+- **"command not found: uvx"** in step 5: copy the command exactly as written, starting with `~/.hermes/bin/uvx`.
+- **"command not found: hermes":** install Hermes first, then close and reopen Terminal.
+- **"command not found: claude"** or `hermes model` says Claude Code is missing: run step 2A.1 again, close and reopen
+  Terminal, then `~/.local/bin/claude auth login`.
+- **Claude says "does not support this model":** run `~/.local/bin/claude update`.
 - **Check your key is saved:** `~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio keys`
 - **Change your key:** run step 3 again.
 - **Update to the newest version:** restart Hermes (or your app) and it updates itself. Installed before
@@ -273,7 +312,7 @@ OpenAI images served from `/files/<uuid>.png` for 48 h, and a usage log.
 - Deploy: the `Dockerfile` (python slim + ffmpeg) and `railway.json` work on Railway or any container host; mount a
   volume at `/data`, set `PUBLIC_BASE_URL=https://<your-domain>`, keep one replica.
 - Members connect over HTTP with headers, e.g. Claude Code:
-  `claude mcp add --transport http drama-studio https://<host>/mcp --header "Authorization: Bearer MEMBER_KEY" --header "X-Kie-Key: KIE_KEY"`
+  `claude mcp add --transport http drama-studio https://<host>/mcp --header "Authorization: Bearer ***" --header "X-Kie-Key: KIE_KEY"`
   (Cursor / Hermes: `url` + `headers`).
 
 ## Prices
