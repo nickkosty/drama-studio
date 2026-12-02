@@ -178,7 +178,8 @@ async def main():
             ok("script_check" in gp.messages[0].content.text, "get_prompt write_script")
 
             d = data(await c.call_tool("start_here", {}))
-            ok(d["next"]["stage"] == "research" and "method" in d, "start_here", f"workflow: {d['workflow']}")
+            ok(d["next"]["stage"] == "setup" and d["workflow"].startswith("setup -> research") and "method" in d,
+               "start_here: setup -> research", f"workflow: {d['workflow']}")
             ok(d["keys"] == {"kie": False, "openai": False}, "start_here sees no provider keys",
                d.get("note", ""))
             ok(any("make_image" in x for x in d["hard_rules"]), "start_here mentions make_image providers")
@@ -355,7 +356,9 @@ async def main():
             cards = [{"title": f"T{i}", "engine": eng, "logline": f"Original plot {i}: a ferry ticket and a lost "
                       f"recipe card {i}", "hooks": [f"a{i} ferry", f"b{i} recipe", f"c{i} question"],
                       "why": [{"point": "proof", "cite": [e1]}], "product_role": "proof", "cast": "two friends",
-                      "setting": "a ferry", "length_s": 60, "risk": "-"}
+                      "setting": "a ferry", "length_s": 60, "risk": "-", "buyer": "women 35-60 buying for a friend",
+                      "purchase_trigger": "the friend opens the gift on the ferry", "who_it_is_for": "gift: a friend",
+                      "product_is_plot": True}
                      for i, eng in enumerate(["rivalry", "betrayal", "grief_loss"])]
             d = data(await c.call_tool("save_ideas", {"cards": cards}))
             ok(d.get("ok") and len(d["saved"]) == 3, "hosted save_ideas", str(d)[:100])
@@ -366,7 +369,7 @@ async def main():
                "hosted review_ideas decide -> start_here script shows the approved idea")
         async with client(url, key, sc=FAKE_SC) as c:
             d = data(await c.call_tool("scrape_ads", {"query": "gift", "mode": "brand"}))
-            ok(d["key_present"] and d["plan"]["requests"][0]["params"].get("companyName") == "gift",
+            ok(d["key_present"] and d["plan"]["requests"][0]["params"].get("query") == "gift",
                "hosted scrape_ads sees X-ScrapeCreators-Key")
             d2 = data(await c.call_tool("scrape_ads", {"query": "gift", "dry_run": False}))
             sh = data(await c.call_tool("start_here", {}))

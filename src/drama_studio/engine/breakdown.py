@@ -14,6 +14,14 @@ from ..kit.drama_kit import captions as k_captions, frames as k_frames, media, r
 from .stories import ENGINES, tag_engines
 
 SCENE = 0.3
+SHEET_MAX_SHOTS = 60        # per shots sheet page (6 x 10, ~3.6k px tall at 200 px tiles)
+SHEET_COLS = 6
+SHEET_TILE_W = 200
+PACK_MAX_WINDOWS = 36       # contact sheets: long videos are sampled into at most this many windows
+WHISPER_HINT = ("faster-whisper is not installed, so there are speech spans but no words. Install it once (optional, "
+                "~150 MB model download on first use): restart drama-studio from `uvx --from "
+                "'drama-studio[transcribe] @ git+https://github.com/nickkosty/drama-studio' drama-studio`, or "
+                "`uv tool install --with faster-whisper ...` / `pip install faster-whisper` in the same environment")
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv")
 BEATS = [  # default proportions when the agent hasn't marked the beats yet
     ("hook", 0.0, 0.08, "Open on conflict mid-action; the first line or image must make a stranger stay."),
@@ -151,13 +159,28 @@ def _lines(words):
     return out
 
 
+def _is_expiring(u):
+    return bool(re.search(r"fbcdn\.net|cdninstagram|tiktokcdn|[?&](?:oe|expires?|x-expires)=", str(u or "")))
+
+
 def _md(bd):
     p, st = bd["pacing"], bd["shots"]
     tr = bd["transcript"]
-    L = [f"# Breakdown: {bd['source_meta'].get('title') or bd['slug']}", "",
-         f"Source: {bd['source']}  ", f"Video: `{bd['video']}`  ",
-         f"Shots sheet: `{bd['shots_sheet']}`  ", f"Hook strip (0-3 s): `{bd['hook_strip']}`  ",
-         f"Contact sheets: `{bd['pack']['out']}` ({bd['pack']['windows']} windows)", "",
+    ad = bd.get("ad") or {}
+    if ad:
+        title = f"{ad.get('page') or 'unknown advertiser'}, ad {ad.get('id')}"
+        src = [f"Ad Library: {ad.get('ad_library_url') or '?'}  ",
+               "Board: " + ", ".join(x for x in (ad.get("page"), f"{ad['days_live']} days live" if ad.get("days_live")
+                                                 is not None else "", f"{ad.get('copies', 1)} copies") if x) + "  "]
+    else:
+        title = bd["source_meta"].get("title") or bd["slug"]
+        src = [f"Source: {bd['source'] if not _is_expiring(bd['source']) else bd['source'][:80] + '... (expiring media URL)'}  "]
+    sheets = bd.get("shots_sheets") or [bd["shots_sheet"]]
+    L = [f"# Breakdown: {title}", "", *src, f"Video: `{bd['video']}`  ",
+         f"Shots sheet{'s' if len(sheets) > 1 else ''}: " + ", ".join(f"`{x}`" for x in sheets) + "  ",
+         f"Hook strip (0-3 s): `{bd['hook_strip']}`  ",
+         f"Contact sheets: `{bd['pack']['out']}` ({bd['pack']['windows']} windows"
+         + (f", sampled every {bd['pack'].get('window_s')} s" if bd["pack"].get("sampled") else "") + ")", "",
          "<!-- Fill every <...> by LOOKING at the frames (open the sheets) and reading the transcript. Describe what "
          "happens in neutral, generic terms. This is for learning structure, not for copying. -->", "",
          "## Pacing (measured)",
@@ -196,8 +219,28 @@ def _md(bd):
     return "\n".join(L)
 
 
+def shots_sheets(fd, n_shots, out, max_shots=SHEET_MAX_SHOTS, cols=SHEET_COLS, tile_w=SHEET_TILE_W):
+    """One frame per shot -> shots.jpg (+ shots-02.jpg ...): pages of at most max_shots so long videos stay readable
+    (each page <= ~4000 px tall for vertical video)."""
+    out = pathlib.Path(out)
+    for old in out.glob("shots-*.jpg"):
+        old.unlink()
+    pages = []
+    for pi, start in enumerate(range(0, max(n_shots, 1), max_shots)):
+        n = min(max_shots, n_shots - start) if n_shots else 1
+        c = min(cols, max(1, n))
+        r = (n + c - 1) // c
+        dest = out / ("shots.jpg" if pi == 0 else f"shots-{pi + 1:02d}.jpg")
+        media.ffmpeg("-framerate", "1", "-start_number", str(start + 1), "-i", str(fd / "shot%03d.png"), "-frames:v",
+                     "1", "-vf", f"scale={tile_w}:-2,tile={c}x{r}:padding=4:color=black", "-q:v", "3", str(dest))
+        pages.append(str(dest))
+    return pages
+
+
 def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whisper_model="small.en",
-        downloader=None, out_dir=None):
+        downloader=None, out_dir=None, ad=None):
+    """ad: the board row this video came from (id, page, days_live, copies, ad_library_url): the breakdown is titled
+    and cited by it instead of the (expiring) media URL."""
     src_s = str(source or "").strip()
     if not src_s:
         raise ValueError("source is required: a video URL or a local file path")
@@ -230,11 +273,8 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
     for sh in shots:
         t = sh["start"] + sh["len"] / 2
         sh["frame"] = k_frames._png(video, t, fd / f"shot{sh['n']:03d}.png", 360)
-    sheet = out / "shots.jpg"
-    cols = min(6, max(1, len(shots)))
-    rows = (len(shots) + cols - 1) // cols
-    media.ffmpeg("-framerate", "1", "-i", str(fd / "shot%03d.png"), "-vf",
-                 f"scale=240:-2,tile={cols}x{rows}:padding=4:color=black", "-frames:v", "1", "-q:v", "3", str(sheet))
+    sheets = shots_sheets(fd, len(shots), out)
+    sheet = pathlib.Path(sheets[0])
     hook = out / "hook-0-3s.jpg"
     hook_len = min(3.0, dur)
     media.ffmpeg("-t", f"{hook_len:.3f}", "-i", str(video), "-vf",
@@ -250,14 +290,14 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
             words = json.loads(wp.read_text()).get("words", [])
             tr = {"mode": "faster-whisper", "path": str(wp), "lines": _lines(words)}
         elif tmode == "whisper":
-            raise RuntimeError("faster-whisper is not installed (pip install faster-whisper) or use transcribe=auto")
+            raise RuntimeError(WHISPER_HINT + "; or use transcribe=auto")
     if tr["mode"] == "none" and tmode != "none" and media.has_audio(video):
         sp = out / "speech.json"
         speech = k_captions.speech(str(video), str(sp)).get("spans", [])
         tr = {"mode": "silencedetect", "path": str(sp), "spans": speech,
               "todo": ("no transcriber installed: transcribe source audio yourself (any transcriber, or read the "
-                       "captions on the frames) and paste the lines with timestamps here; or pip install "
-                       "faster-whisper and run breakdown_ad again")}
+                       "captions on the frames) and paste the lines with timestamps here; or install faster-whisper "
+                       "and run breakdown_ad again"), "install": WHISPER_HINT}
     elif tr["mode"] == "none":
         tr["todo"] = "no audio track (or transcribe=none): write what is on screen (text cards) here"
     for sh in shots:
@@ -265,17 +305,20 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
             sh["said"] = [x["text"] for x in tr["lines"] if x["s"] < sh["end"] and x["e"] > sh["start"]]
         elif speech:
             sh["speech_s"] = round(sum(max(0.0, min(x["e"], sh["end"]) - max(x["s"], sh["start"])) for x in speech), 2)
-    pk = k_pack.build(str(video), str(out / "pack"), 4.0, 5.0, None, tr.get("path") if words else None, None)
+    pk = k_pack.build(str(video), str(out / "pack"), 4.0, 5.0, None, tr.get("path") if words else None, None,
+                      max_windows=PACK_MAX_WINDOWS)
     text = " ".join(x["text"] for x in tr.get("lines", []))
     bd = {"slug": s, "source": src_s, "source_meta": meta, "video": str(video), "dir": str(out),
           "info": {"w": vi["w"], "h": vi["h"], "fps": round(vi["fps"], 3), "duration": round(dur, 3),
                    "has_audio": media.has_audio(video),
                    "streams": [x.get("codec_type") for x in info.get("streams", [])]},
           "scene_threshold": threshold, "shots": shots, "pacing": pacing(shots, dur, speech, words),
-          "shots_sheet": str(sheet), "hook_strip": str(hook),
-          "pack": {"out": pk["out"], "windows": pk["windows"], "sheets": pk["sheets"]},
+          "shots_sheet": str(sheet), "shots_sheets": sheets, "hook_strip": str(hook),
+          "pack": {"out": pk["out"], "windows": pk["windows"], "sheets": pk["sheets"], "sampled": pk.get("sampled"),
+                   "window_s": pk.get("window_s")},
           "transcript": tr, "engine_hints": [t["engine"] for t in tag_engines(text)][:3] if text else [],
           "beats": {k: None for k, *_ in BEATS},
+          **({"ad": ad} if ad else {}),
           "engine": None,
           "fill_in": "Open shots_sheet, hook_strip and the pack sheets, read the transcript, then fill BREAKDOWN.md. "
                      "Optionally set beats {hook, setup, turn, product_entry, payoff, close} to [start, end] seconds "
@@ -284,9 +327,11 @@ def run(source, project_dir="", slug="", threshold=SCENE, transcribe="auto", whi
     md = out / "BREAKDOWN.md"
     md.write_text(_md(bd), encoding="utf-8")
     return {"dir": str(out), "video": str(video), "breakdown_json": str(out / "breakdown.json"),
-            "breakdown_md": str(md), "shots_sheet": str(sheet), "hook_strip": str(hook), "frames": [x["frame"] for x in shots],
+            "breakdown_md": str(md), "shots_sheet": str(sheet), "shots_sheets": sheets, "hook_strip": str(hook),
+            "frames": [x["frame"] for x in shots],
             "pack_sheets": pk["sheets"], "stats": bd["pacing"], "shots": len(shots), "transcript_mode": tr["mode"],
-            "engine_hints": bd["engine_hints"], "source_meta": meta,
+            "transcript_text": text, "engine_hints": bd["engine_hints"], "source_meta": meta,
+            **({"ad": ad} if ad else {}), **({"install_hint": WHISPER_HINT} if tr["mode"] == "silencedetect" else {}),
             "next": ("open shots_sheet, hook_strip and the pack sheets and LOOK; read the transcript; fill every <...> "
                      "in BREAKDOWN.md; then remix_plan breakdown_path=<breakdown_json> with your FACTS"
                      + ("" if tr.get("lines") else ". No transcript: write the lines yourself (see transcript.todo)"))}

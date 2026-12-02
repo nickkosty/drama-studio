@@ -5,7 +5,7 @@ Registered on the same MCP server (imported at the end of server.py). Everything
 locally, or in the member's own data folder when hosted. Paid calls (ScrapeCreators) use the member's own key, show
 the credit estimate first (dry_run=true by default) and never print the key.
 """
-import json, pathlib, re
+import json, pathlib, re, urllib.parse
 from typing import Any
 
 from mcp.server.mcpserver import Context
@@ -116,33 +116,88 @@ def approved_for_script(member, project_dir=""):
 
 # ---------------------------------------------------------------- scrape_ads
 
-def _bd_runner(source, project_dir, slug, out_dir):
+def _bd_runner(source, project_dir, slug, out_dir, ad=None):
     from .engine import breakdown as bd_mod
-    return bd_mod.run(source, project_dir, slug, out_dir=out_dir)
+    return bd_mod.run(source, project_dir, slug, out_dir=out_dir, ad=ad)
 
 
-def _summ(rows, n):
-    return [{k: r.get(k) for k in ("rank", "id", "page", "score", "flags", "days_live", "copies", "media",
-                                   "duration_s", "ad_library_url", "video_url", "thumbnail", "why")}
-            | {"text": (r.get("body") or "")[:160]} for r in rows[:n]]
+def _summ(rows, n, fmt="all"):
+    return [{k: r.get(k) for k in ("rank", "id", "page", "score", "flags", "format_class", "format_reason",
+                                   "days_live", "copies", "media", "duration_s", "ad_library_url", "video_url",
+                                   "thumbnail", "why")}
+            | {"text": (r.get("body") or "")[:160]} for r in adlib.shown(rows, fmt)[:n]]
 
 
-def _do_fetch(rdir, saved_path, n, project_dir):
+def _do_fetch(rdir, saved_path, n, project_dir, fmt=None):
     doc = json.loads(pathlib.Path(saved_path).read_text())
     rows = doc["ads"]
-    res = adlib.fetch_top(rows, n, str(_project_root(rdir)), _bd_runner, research_dir=rdir)
-    by = {f["id"]: f for f in res["fetched"] if f["ok"]}
+    fmt = fmt or doc.get("format") or "all"
+    res = adlib.fetch_top(rows, n, str(_project_root(rdir)), _bd_runner, research_dir=rdir, fmt=fmt)
+    by = {f["id"]: f for f in res["fetched"]}
     for r in rows:
         f = by.get(r["id"])
-        if f:
+        if not f:
+            continue
+        if f["ok"]:
             if f.get("duration_s"):
                 r["duration_s"] = f["duration_s"]
+                r["duration_source"] = "measured"
             r["breakdown"] = f.get("breakdown_md")
-    out = adlib.save(rows, rdir, doc["source"], doc["name"], doc.get("meta"))
+            r.pop("breakdown_failed", None)
+            if f.get("format_checked"):
+                r["format_checked"] = f["format_checked"]
+        else:
+            r["breakdown_failed"] = f.get("error", "")[:200]
+    out = adlib.save(rows, rdir, doc["source"], doc["name"], doc.get("meta"), fmt=fmt)
+    res["board"] = f"{doc['source']}/{adlib.slug(doc['name'])}"
     res["board_md"] = out["board_md"]
+    res["format"] = fmt
     res["next"] = ("OPEN each shots_sheet + hook_strip and fill every <...> in each BREAKDOWN.md (hook, turn, product "
-                   "entry, engine), then find_stories, then research_digest")
+                   "entry, engine), then find_stories, then research_digest (drama-ad breakdowns are the primary "
+                   "inspo: every idea card cites one)")
     return res
+
+
+def _save_resolved(rdir, resolved):
+    """Brand lookups (page ids + landing domains found by brand_filter) -> research/competitors.json."""
+    if not resolved:
+        return None
+    cf = rdir / "competitors.json"
+    doc = ideas_mod._load(cf) or {"brands": [], "keywords": []}
+    by = {x["name"].lower(): x for x in doc.get("brands", []) if x.get("name")}
+    for name, info in resolved.items():
+        cur = by.get(name.lower(), {"name": name, "page_id": ""})
+        if info.get("page_ids"):
+            cur["page_ids"] = info["page_ids"][:10]
+            cur["page_id"] = cur.get("page_id") or info["page_ids"][0]
+        if info.get("domains"):
+            cur["domains"] = info["domains"]
+        cur["resolved"] = "auto (brand search)"
+        by[name.lower()] = cur
+    doc["brands"] = list(by.values())
+    cf.write_text(json.dumps(doc, indent=1))
+    return str(cf)
+
+
+def board_ad_for(member, project_dir, source):
+    """(board row, research dir) when source is a saved board ad: its Ad Library id, an Ad Library link with ?id=,
+    a local file named after it (ad-<id>.mp4) or the same video URL (path match: query strings expire)."""
+    try:
+        rdir = research_dir(member, project_dir, create=False)
+    except ValueError:
+        return None, None
+    src = str(source or "").strip()
+    m = re.search(r"[?&]id=(\d{6,20})", src) or re.fullmatch(r"(?:ad-)?(\d{6,20})", src) or \
+        re.search(r"(?:^|/)ad-(\d{6,20})(?:\.\w+)?$", src)
+    want = m.group(1) if m else None
+    path = urllib.parse.urlparse(src).path if src.startswith("http") else None
+    for f, doc in adlib.load_all(rdir):
+        for r in doc.get("ads", []):
+            if want and str(r.get("id")) == want:
+                return r, rdir
+            if path and r.get("video_url") and urllib.parse.urlparse(str(r["video_url"])).path == path:
+                return r, rdir
+    return None, rdir
 
 
 def _own_and_pack(member, project_dir):
@@ -181,15 +236,23 @@ ASK_BRANDS = ("Which brands are your real competitors? Give me 3-6 competitor br
           "...', 'N ads use this creative'), video URLs or exported JSON. Every ad is normalized (id, page, start, "
           "days live, copies, platforms, media, video/thumbnail, text, CTA, landing, Ad Library link) and ranked by a "
           "transparent proof score (days live + copies, a 'new_and_scaling' flag for ads launched in the last 14 "
-          "days with 5+ copies, a long-form bonus for 45 s+ video) with `why` per ad. Saved to "
-          "research/ads/<source>/<slug>/ads.json + board.md. fetch_top=N (local): downloads the top N videos and "
-          "runs breakdown_ad on each (research/breakdowns/ad-<id>/) for a swipe board. Learn structure only; never "
-          "copy an ad's story.")
+          "days with 5+ copies, long-form bonuses at 60 s / 3 min / 10 min, story-signal bonus; short promos, sale "
+          "graphics and media-less snapshots sink) with `why` per ad. format: 'drama' (default) = it finds the DRAMA "
+          "ads your competitors are running: the board lists story/drama video ads first (60 s+, 3 min+ preferred, "
+          "story signals), then candidates whose length is unknown, and only COUNTS the promos it filtered out; "
+          "'all' = every ad. Brand mode searches every ad that mentions the brand and keeps the ones on the brand's "
+          "own domain / pages (brands run story ads from persona pages); the page ids and domains it finds are saved "
+          "in research/competitors.json. Saved to research/ads/<source>/<slug>/ads.json + board.md. fetch_top=N "
+          "(local): downloads the top N drama ads round-robin across brands, runs breakdown_ad on each "
+          "(research/breakdowns/ad-<id>/), measures + reads the transcript and drops non-drama ones (replaced by the "
+          "next pick). fetch_top with no query/brands/pasted = fetch from the board you saved last (or name=<board>) "
+          "without scraping again (no credits; dry_run doesn't matter). Learn structure only; never copy an ad's "
+          "story.")
 async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", queries: list[str] | None = None,
                      brands: list[str] | None = None, mode: str = "brand", country: str = "US", pages: int = 2,
                      max_pages: int = 3, media_type: str = "video", active_only: bool = True, dry_run: bool = True,
                      include_own: bool = False, pasted: str = "", name: str = "", top: int = 15, fetch_top: int = 0,
-                     project_dir: str = "") -> dict[str, Any]:
+                     format: str = "drama", project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         src = (source or "meta").strip().lower()
         if src not in adlib.SOURCES:
@@ -197,21 +260,32 @@ async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", querie
         md = (mode or adlib.DEFAULT_MODE).strip().lower()
         if md not in adlib.MODES:
             raise ValueError(f"mode must be one of {', '.join(adlib.MODES)}")
+        fmt = (format or adlib.DEFAULT_FORMAT).strip().lower()
+        if fmt not in adlib.FORMATS:
+            raise ValueError(f"format must be one of {', '.join(adlib.FORMATS)} (drama = story/drama ads only)")
         bl = [str(b).strip() for b in (brands or []) if str(b or "").strip()]
         qs = [q.strip() for q in ([query] if query else []) + list(queries or []) + bl if str(q or "").strip()]
         qs = list(dict.fromkeys(qs))
         rdir = research_dir(member, project_dir)
         label = name or (("competitors" if len(bl) > 1 else "") or (qs[0] if qs else "")) or (
             "pasted" if src == "manual" else src)
-        # fetch on an already-saved board
+        # fetch on an already-saved board (no scrape, no credits): name=<board>, else the board saved last
         if fetch_top and not qs and not pasted and src != "tiktok":
-            saved = rdir / "ads" / src / adlib.slug(label) / "ads.json"
-            if not saved.is_file():
-                raise ValueError(f"no saved board {src}/{adlib.slug(label)}: scrape first (or pass name=<board>)")
+            if name:
+                saved = next((f for f in (rdir / "ads" / sv / adlib.slug(name) / "ads.json"
+                                          for sv in (src, *adlib.SOURCES)) if f.is_file()), None)
+            else:
+                saved = adlib.last_board(rdir) or adlib.last_board(rdir, src)
+            if not saved or not saved.is_file():
+                raise ValueError(f"no saved board{(' ' + adlib.slug(name)) if name else ''} yet: scrape first "
+                                 "(scrape_ads dry_run=false), then fetch_top=3 (it uses the board you saved last)")
             if not S.is_local():
                 return {"local_only": True, "plan": "fetch_top downloads and cuts video on your machine: run it in "
                         "local mode, or breakdown_ad each video URL from the board yourself"}
-            return _do_fetch(rdir, saved, fetch_top, project_dir)
+            out = _do_fetch(rdir, saved, fetch_top, project_dir, fmt)
+            out["from_board"] = _where(saved)
+            out["note"] = "fetched from the saved board: no new scrape, no credits"
+            return out
         if src == "tiktok":
             urls = [u for q in (qs or [""]) for u in adlib.tiktok_urls(q, country)]
             return {"source": "tiktok", "urls": urls, "credits": 0,
@@ -229,16 +303,17 @@ async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", querie
             if not rows:
                 raise ValueError("nothing usable in pasted: include an Ad Library link (…/ads/library/?id=…), a video "
                                  "URL, or JSON rows")
-            saved = adlib.save(rows, rdir, "manual", label, {"pasted_items": len(rows)}, top)
+            saved = adlib.save(rows, rdir, "manual", label, {"pasted_items": len(rows)}, top, fmt)
             doc = json.loads(pathlib.Path(saved["ads_json"]).read_text())
             out = {"source": "manual", "saved": {k: _where(v) if k != "count" else v for k, v in saved.items()},
-                   "count": saved["count"], "top": _summ(doc["ads"], top),
+                   "count": saved["count"], "format": fmt, "format_counts": doc.get("format_counts"),
+                   "top": _summ(doc["ads"], top, fmt),
                    "missing_info": [r["id"] for r in doc["ads"] if r.get("days_live") is None][:20],
                    "next": ("fetch_top on the best 3-5 (scrape_ads source=manual name=" + label + " fetch_top=3, local) "
                             "or breakdown_ad each video; ads missing a start date score lower: add 'Started running "
                             "on <date>' lines and paste again")}
             if fetch_top and S.is_local():
-                out["fetch"] = _do_fetch(rdir, saved["ads_json"], fetch_top, project_dir)
+                out["fetch"] = _do_fetch(rdir, saved["ads_json"], fetch_top, project_dir, fmt)
             return out
         # meta: brand-first
         st, own, pm = _own_and_pack(member, project_dir)
@@ -248,7 +323,8 @@ async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", querie
             inc = include_own or any(adlib.is_own(q, own) for q in qs)   # asking for your own brand = allowed
         else:
             plan_qs, from_ = adlib.default_brands(ideas_mod._load(rdir / "competitors.json"),
-                                                  pm.get("competitor_brands", []), st or "", own)
+                                                  pm.get("competitor_brands", []), st or "", own,
+                                                  pm.get("competitor_domains"))
             if not plan_qs:
                 return {"needs_competitors": True, "source": "meta", "credits": 0, "message": ASK_BRANDS,
                         "own_brand": own[:1], "next": ["competitors action=suggest", "competitors action=save "
@@ -288,6 +364,30 @@ async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", querie
         raw_dir = rdir / "ads" / "meta" / adlib.slug(label) / "raw"
         got = adlib.pull(key, pl, raw_dir)
         rows = adlib.normalize(got["raw"])
+        resolved, not_brand = {}, 0
+        if md == "brand" or any(isinstance(q, dict) and q.get("mode") == "brand" for q in plan_qs):
+            kept_rows = []
+            for q in plan_qs:
+                qd = q if isinstance(q, dict) else {"q": q, "name": q, "mode": md}
+                if qd.get("mode", md) != "brand":
+                    kept_rows += [r for r in rows if r.get("query") == str(qd["q"])]
+                    continue
+                bname, bdoms, bpids = adlib.parse_brand({"name": qd["name"], "domains": qd.get("domains"),
+                                                         "page_ids": qd.get("page_ids")})
+                mine = [r for r in rows if r.get("query") == str(qd["q"])]
+                k, info = adlib.brand_filter(mine, bname, bdoms, bpids)
+                not_brand += len(mine) - len(k)
+                kept_rows += k
+                resolved[bname] = info
+            rows = kept_rows
+            saved_c = (ideas_mod._load(rdir / "competitors.json") or {}).get("brands", [])
+            known = {str(x.get("name", "")).lower() for x in saved_c}
+            keep_res = {b: i for b, i in resolved.items() if defaulted or bl or b.lower() in known}
+            scope["brand_lookup"] = {b: {"page_ids": i["page_ids"][:5], "domains": i["domains"], "pages": i["pages"][:5]}
+                                     for b, i in resolved.items()}
+            if keep_res:
+                _save_resolved(rdir, keep_res)
+                scope["brand_lookup_saved"] = _where(rdir / "competitors.json")
         dropped = 0
         if not inc and own:
             kept = adlib.exclude_own(rows, own)
@@ -295,19 +395,22 @@ async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", querie
         saved = adlib.save(rows, rdir, "meta", label, {"queries": names, "mode": md, "country": country,
                                                        "credits_charged": got["credits_charged"], "calls": got["calls"],
                                                        "own_brand_excluded": scope["own_brand_excluded"]},
-                           top)
+                           top, fmt)
         doc = json.loads(pathlib.Path(saved["ads_json"]).read_text())
         out = {"source": "meta", "calls": got["calls"], "credits_charged": got["credits_charged"],
                "errors": [S._scrub(e, h) for e in got["errors"]], "count": saved["count"], **scope,
-               "own_ads_dropped": dropped,
-               "saved": {k: _where(v) if k != "count" else v for k, v in saved.items()}, "top": _summ(doc["ads"], top),
+               "own_ads_dropped": dropped, "other_advertisers_dropped": not_brand, "format": fmt,
+               "format_counts": doc.get("format_counts"),
+               "saved": {k: _where(v) if k != "count" else v for k, v in saved.items()},
+               "top": _summ(doc["ads"], top, fmt),
                "new_and_scaling": [r["id"] for r in doc["ads"] if "new_and_scaling" in r.get("flags", [])][:10],
                "_provider": "scrapecreators",
-               "next": ("show the member the top of board.md; fetch_top=3-5 (local) breaks the best videos down; "
-                        "media URLs expire in a few days, so fetch soon. Plug in their own inspo too: scrape_ads "
-                        "source=manual pasted=<links to ads they love>")}
+               "next": ("show the member the top of board.md (drama ads first); scrape_ads fetch_top=3 (local, no new "
+                        "scrape: it uses this board) breaks the best drama ads down across brands; media URLs expire "
+                        "in a few days, so fetch soon. Plug in their own inspo too: scrape_ads source=manual "
+                        "pasted=<links to ads they love>")}
         if fetch_top:
-            out["fetch"] = (_do_fetch(rdir, saved["ads_json"], fetch_top, project_dir) if S.is_local() else
+            out["fetch"] = (_do_fetch(rdir, saved["ads_json"], fetch_top, project_dir, fmt) if S.is_local() else
                             {"local_only": True, "plan": "breakdown_ad each video_url in local mode"})
         return out
     return await S._call(ctx, "scrape_ads", fn)
@@ -534,9 +637,11 @@ def _compact(dg):
 @mcp.tool(description="Ideas loop, step 1 (free): builds the evidence pack (research_digest, refreshed) + the member's "
           "STYLE.md + brand pack, and returns the idea-card schema and STRICT instructions for YOU to write n cards "
           "(default 10): title, engine, logline, 3 hook options, why it should work with cited evidence ids, product "
-          "role, cast + setting, est. length, risk/notes. Rules: at most 2 cards per engine, at least 2 cards outside "
-          "the member's usual engines, every card cites evidence, no card reuses a reference ad's or post's story "
-          "(structure only). Then save_ideas cards=[...] validates and saves them.")
+          "role, cast + setting, est. length, risk/notes, and the BUY: buyer, purchase_trigger, who_it_is_for, "
+          "product_is_plot. Rules: at most 2 cards per engine, at least 2 cards outside the member's usual engines, "
+          "every card cites evidence incl. a competitor drama-ad breakdown, cards ranked by buy strength first, no "
+          "card reuses a reference ad's or post's story (structure only). Then save_ideas cards=[...] validates and "
+          "saves them.")
 async def generate_ideas(ctx: Context, n: int = 10, project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         n_ = max(3, min(int(n or 10), 20))
@@ -554,7 +659,16 @@ async def generate_ideas(ctx: Context, n: int = 10, project_dir: str = "") -> di
                "member": {k: (d or {}).get(k) for k in ("brand", "product", "audience", "offer", "angles", "tone",
                                                         "target_s", "allowed_claims", "never_say")} if d else {},
                "instructions": [
-                   f"Write exactly {n_} cards as JSON objects in `schema` (all fields).",
+                   f"Write exactly {n_} cards as JSON objects in `schema` (all fields, including buyer, "
+                   "purchase_trigger, who_it_is_for and product_is_plot).",
+                   "Prove the BUY, not just the drama: each card names who in the audience buys after watching "
+                   "(broad, e.g. 'daughters 30-45 buying for their mom', never only a narrow situation), the story "
+                   "moment that makes her want it for herself or someone, and whether the product IS the plot (it "
+                   "causes the turn or the payoff). Order the cards by buy strength first, drama second.",
+                   "Let the story motivate the offer when it can (e.g. buy 2 get 1 free: she buys matching ones for "
+                   "her sisters / a set for mom and grandma), never a list of sales lines.",
+                   "Cite at least one competitor DRAMA-ad breakdown per card (B items marked DRAMA, or an A item with "
+                   "one): proven drama structure is the primary inspo.",
                    "Ground every card in the evidence: cite ids (A1, S2, Q3, R1...) in why[].cite. Lean on what the "
                    "member's results say worked (R items) and on proof patterns in top ads (A items: hook type, "
                    "length, structure).",
@@ -571,8 +685,11 @@ async def generate_ideas(ctx: Context, n: int = 10, project_dir: str = "") -> di
 
 
 @mcp.tool(description="Ideas loop, step 2 (free): validate and save idea cards from generate_ideas. Checks every card "
-          "against the schema, that every citation exists in the research digest, engine diversity (max 2 per "
-          "engine), at least 2 cards outside the member's usual engines, and originality_check against every "
+          "against the schema (buyer, purchase_trigger, who_it_is_for, product_is_plot required), that every citation "
+          "exists in the research digest and each card cites a competitor drama-ad breakdown (when the digest has "
+          "one), engine diversity (max 2 per engine), at least 2 cards outside the member's usual engines, warnings "
+          "for product_is_plot=false, a narrow buyer with no gift/self path, and claims not in FACTS / on the brand "
+          "pack's never-say list, and originality_check against every "
           "reference transcript (breakdowns) and saved competitor ad copy in research/. All cards must pass: nothing "
           "is saved until they do (errors say exactly what to fix). Saved to research/IDEAS.md + ideas.json with ids "
           "(I1, I2...). Then review_ideas.")
@@ -587,6 +704,10 @@ async def save_ideas(ctx: Context, cards: list[dict[str, Any]], n: int = 0, proj
             ideas_mod.save_digest(rdir, dg)
         refs = ideas_mod.reference_texts(rdir)
         v = ideas_mod.validate(cards, dg, refs, usual, n or None)
+        ft, _ = _facts(rdir)
+        pid = packs_mod.active(st) if st else None
+        rules = packs_mod.never_say(packs_mod.texts(pid)["rules"]) if pid else []
+        v["warnings"] += ideas_mod.claim_warnings(cards, ft, rules)
         if not v["ok"]:
             return {"error": "cards rejected", "problems": v["errors"], "warnings": v["warnings"],
                     "checked_against": len(refs), "next": "fix exactly these problems and call save_ideas again"}
@@ -618,9 +739,12 @@ async def review_ideas(ctx: Context, action: str = "show", decisions: list[dict[
                         "next": "no cards waiting: generate_ideas -> save_ideas first" if not doc["ideas"] else
                         "everything is decided: start_here stage=script"}
             return {"cards_md": "\n\n".join(ideas_mod.card_md(c) for c in cards),
-                    "cards": [{k: c.get(k) for k in ("id", "title", "engine", "logline", "hooks", "length_s", "status")}
-                              for c in cards],
-                    "ask": [{"id": c["id"], "question": f"{c['id']}. {c['title']}: approve, tweak or reject?",
+                    "cards": [{k: c.get(k) for k in ("id", "title", "engine", "logline", "hooks", "buyer",
+                                                     "purchase_trigger", "who_it_is_for", "product_is_plot", "length_s",
+                                                     "status")} for c in cards],
+                    "ask": [{"id": c["id"], "question": f"{c['id']}. {c['title']}: approve, tweak or reject?"
+                             + (f" (buyer: {c.get('buyer')}; buys when: {c.get('purchase_trigger')})"
+                                if c.get("buyer") else ""),
                              "choices": ["approve", "tweak (say what to change)", "reject"]} for c in cards],
                     "shortcut": {"question": "Or pick your top 3 (the rest are rejected)",
                                  "choices": [f"{c['id']}. {c['title']}" for c in cards], "multi_select": True, "max": 3},

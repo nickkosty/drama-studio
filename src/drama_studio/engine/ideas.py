@@ -13,7 +13,7 @@ research/
 import collections, datetime, json, pathlib, re
 
 from . import adlib, originality as orig_mod
-from .stories import ENGINES
+from .stories import ENGINES, story_text
 
 MAX_PER_ENGINE = 2
 MIN_OUTSIDE = 2
@@ -30,7 +30,25 @@ CARD_FIELDS = {
     "setting": "where it happens (your own places)",
     "length_s": "estimated length in seconds",
     "risk": "risks / notes (claims to check, hard shots, what could make it fall flat)",
+    "buyer": "who in the audience BUYS after watching (e.g. 'daughters 30-45 buying for their mom'): a broad group, "
+             "not a narrow situation",
+    "purchase_trigger": "the moment in the story that makes the viewer want to buy, for herself or someone (a gift "
+                        "that lands, a matching set, a message she'd want to wear)",
+    "who_it_is_for": "self, or gift: for whom (e.g. 'gift: mom', 'self + a matching one for her sister')",
+    "product_is_plot": "true only if the story cannot work without the product: it causes the turn or the payoff",
 }
+BOOL_FIELDS = ("product_is_plot",)
+NARROW = re.compile(r"\b(?:cheated on|been cheated|who (?:were|was|are|is|have been|got) |divorc\w*|widow\w*|"
+                    r"grieving|lost (?:a|her|his|their) |betrayed|abused|estranged|going through)\b", re.I)
+BUY_PATH = re.compile(r"\b(?:gift\w*|for (?:her|his|their|my) (?:mom|mother|daughter|sister|friend|wife|partner|"
+                      r"bestie|grandma)|herself|himself|self|treat|matching|set of|for both|buy (?:one|it|two|2))\b",
+                      re.I)
+PLACEHOLDER = re.compile(r"none in the pack|<[^>]*>|never invent|fill in|collect real ones", re.I)
+PRODUCT_TYPES = ("necklace", "bracelet", "ring", "earrings", "earring", "anklet", "pendant", "locket", "watch",
+                 "charm", "keychain", "brooch", "cufflinks", "choker")
+MATERIALS = ("14k", "18k", "24k", "gold-filled", "gold filled", "solid gold", "sterling", "platinum", "titanium",
+             "stainless steel", "copper", "leather", "diamond", "pearl", "crystal", "silver", "gold", "rose gold",
+             "brass", "wood", "resin")
 
 
 # ---------------------------------------------------------------- loaders
@@ -82,7 +100,8 @@ def bd_summary(f, d):
     hook = " ".join(x["text"] for x in lines if x.get("s", 99) < 3.5) or (lines[0]["text"] if lines else "")
     p = d.get("pacing") or {}
     filled = _bd_md_fields(f)
-    return {"path": str(f), "source": d.get("source"), "engine": d.get("engine") or filled.get("engine") or
+    ad = d.get("ad") or {}
+    return {"path": str(f), "source": d.get("source"), "ad": ad, "engine": d.get("engine") or filled.get("engine") or
             (d.get("engine_hints") or [None])[0], "hook_line": hook[:200], "beats_filled": filled,
             "beats": {k: v for k, v in (d.get("beats") or {}).items() if v},
             "pacing": {k: p.get(k) for k in ("total_s", "shots", "shots_per_min", "avg_shot_s", "first_cut_s",
@@ -105,12 +124,13 @@ def reference_texts(research_dir, min_words=12):
 
 
 def _facts_quotes(facts_text):
+    """Real buyer quotes from FACTS 'Buyer's own words' (pack placeholders like 'none in the pack' are skipped)."""
     out = []
     for line in (facts_text or "").splitlines():
         m = re.match(r"^\s*-\s*Buyer'?s own words\s*:\s*(.+)$", line, re.I)
-        if m and "<" not in m.group(1):
+        if m and not PLACEHOLDER.search(m.group(1)):
             out += [q.strip(" \"'“”") for q in re.split(r"\"\s*[,;|]\s*\"|\s\|\s|;\s", m.group(1)) if q.strip(" \"'“”")]
-    return out
+    return [q for q in out if not PLACEHOLDER.search(q) and len(q.split()) >= 2]
 
 
 def _style_lines(style_text, heading):
@@ -121,51 +141,107 @@ def _style_lines(style_text, heading):
 
 # ---------------------------------------------------------------- digest
 
+def _board_rows(root):
+    rows = {}
+    for f, doc in adlib.load_all(root):
+        for a in doc.get("ads", []):
+            rows.setdefault(str(a.get("id")), (a, f, doc.get("format") or "all"))
+    return rows
+
+
+def _bd_is_drama(d, row=None):
+    fc = (row or {}).get("format_checked") or {}
+    if fc.get("class"):
+        return fc["class"] == "drama"
+    tot = (d.get("pacing") or {}).get("total_s") or (d.get("info") or {}).get("duration") or 0
+    return float(tot or 0) >= adlib.DRAMA_MIN_S
+
+
+def _body_key(a):
+    return re.sub(r"[^a-z0-9]+", " ", (a.get("body") or "").lower()).strip()[:200]
+
+
 def build_digest(research_dir, style_text="", facts_text="", facts_path="", style_path="", top_ads=8, top_stories=8,
                  top_quotes=10):
+    """Breakdowns of competitor DRAMA ads come first (B items: the primary inspo), then the board's top ads (A; promos
+    filtered, copies of one creative / identical copy shown once, failed fetches dropped), stories, buyer words,
+    results."""
     root = pathlib.Path(research_dir)
     ev, gaps = [], []
     bds = breakdowns(root)
-    by_ad = {f.parent.name: (f, d) for f, d in bds}
-    used_bd = set()
-    # ads
-    ads = []
-    for f, doc in adlib.load_all(root):
-        for a in doc.get("ads", []):
-            ads.append((a, f))
-    ads.sort(key=lambda x: -(x[0].get("score") or 0))
-    seen = set()
-    for a, f in ads:
-        if a["id"] in seen or len([e for e in ev if e["kind"] == "ad"]) >= top_ads:
+    board = _board_rows(root)
+    by_ad = {}
+    # breakdowns (B): drama ones first, then the rest; cited by Ad Library link, never an expiring media URL
+    items = []
+    for f, d in bds:
+        aid = str((d.get("ad") or {}).get("id") or "") or (f.parent.name[3:] if f.parent.name.startswith("ad-") else "")
+        row = board.get(aid, (None,))[0] if aid else None
+        if not d.get("ad") and row:
+            d = {**d, "ad": adlib.ad_meta(row)}
+        items.append((not _bd_is_drama(d, row), -float((d.get("pacing") or {}).get("total_s") or 0), f, d, aid, row))
+    items.sort(key=lambda x: (x[0], x[1]))
+    for nd, _, f, d, aid, row in items:
+        s = bd_summary(f, d)
+        ad = s.get("ad") or {}
+        drama = not nd
+        url = ad.get("ad_library_url") or (None if _expiring(d.get("source")) else d.get("source"))
+        who = f"{ad.get('page') or 'reference'} ad {ad.get('id')}" if ad.get("id") else f"reference {f.parent.name}"
+        proof = ", ".join(x for x in (f"{ad['days_live']} days live" if ad.get("days_live") is not None else "",
+                                      f"{ad.get('copies')} copies" if ad.get("copies") else "") if x)
+        e = {"eid": f"B{len([x for x in ev if x['kind'] == 'breakdown']) + 1}", "kind": "breakdown",
+             "id": f.parent.name, "drama": drama,
+             "summary": f"{who}: {'DRAMA ad' if drama else 'not a drama ad'}, engine {s['engine'] or '?'}, "
+                        f"{s['pacing'].get('total_s', '?')} s, {s['pacing'].get('shots_per_min', '?')} shots/min"
+                        + (f" ({proof})" if proof else ""),
+             "breakdown": s, "cite": {"path": str(f), "url": url}}
+        ev.append(e)
+        by_ad[f.parent.name] = e
+    if not bds:
+        gaps.append("no breakdowns yet: scrape_ads fetch_top=3 (local; picks the top drama ads across brands) or "
+                    "breakdown_ad on 3-5 reference drama ads")
+    elif not any(e.get("drama") for e in ev if e["kind"] == "breakdown"):
+        gaps.append("no DRAMA-ad breakdown yet (every one is under 60 s or a promo): fetch_top=3 on a format=drama "
+                    "board, or breakdown_ad a story ad you love")
+    # ads (A)
+    ads = [(a, f, fmt) for a, f, fmt in board.values()]
+    has_story = any((a.get("format_class") or adlib.drama_class(a)[0]) != "promo" for a, _, _ in ads)
+    ads.sort(key=lambda x: (adlib.CLASS_ORDER.get(x[0].get("format_class") or adlib.drama_class(x[0])[0], 1)
+                            if has_story else 0, x[0].get("rank") or 10 ** 6, -(x[0].get("score") or 0)))
+    seen, filtered = set(), collections.Counter()
+    for a, f, fmt in ads:
+        if len([e for e in ev if e["kind"] == "ad"]) >= top_ads:
+            break
+        cls = a.get("format_class") or adlib.drama_class(a)[0]
+        key = adlib.slug(f"ad-{a['id']}")
+        if has_story and cls == "promo":
+            filtered["promo"] += 1
             continue
-        seen.add(a["id"])
+        if a.get("breakdown_failed") or ((root / "breakdowns" / key).is_dir() and key not in by_ad):
+            filtered["breakdown failed"] += 1
+            continue
+        dk = [k for k in (a.get("collation_id"), _body_key(a) and "b:" + _body_key(a)) if k]
+        if a["id"] in seen or any(k in seen for k in dk):
+            filtered["duplicate"] += 1
+            continue
+        seen.update([a["id"], *dk])
         e = {"eid": f"A{len([x for x in ev if x['kind'] == 'ad']) + 1}", "kind": "ad", "id": a["id"],
-             "summary": f"{a.get('page') or 'advertiser ?'}: {a.get('days_live')} days live, {a.get('copies', 1)} "
-                        f"copies, score {a.get('score')}" + (" (new and scaling)" if "new_and_scaling" in
-                                                             (a.get("flags") or []) else ""),
+             "format": cls,
+             "summary": f"{a.get('page') or 'advertiser ?'}: {cls} ad, {a.get('days_live')} days live, "
+                        f"{a.get('copies', 1)} copies" + (f", {float(a['duration_s']):.0f} s" if a.get("duration_s")
+                                                          else "") + f", score {a.get('score')}"
+                        + (" (new and scaling)" if "new_and_scaling" in (a.get("flags") or []) else ""),
              "score": a.get("score"), "why": a.get("why"), "flags": a.get("flags") or [],
              "text": (a.get("body") or "")[:240], "cite": {"path": str(f), "url": a.get("ad_library_url")}}
-        key = adlib.slug(f"ad-{a['id']}")
         if key in by_ad:
-            bf, bd = by_ad[key]
-            e["breakdown"] = bd_summary(bf, bd)
-            e["cite"]["breakdown"] = str(bf)
-            used_bd.add(str(bf))
+            b = by_ad[key]
+            e["breakdown"] = b["breakdown"]
+            e["breakdown_id"] = b["eid"]
+            e["drama"] = b.get("drama")
+            e["cite"]["breakdown"] = b["cite"]["path"]
         ev.append(e)
-    if not ads:
+    if not board:
         gaps.append("no competitor ads saved yet: scrape_ads (source=meta with a key, or the free URLs + "
                     "source=manual)")
-    # standalone breakdowns (breakdown_ad on any reference)
-    for f, d in bds:
-        if str(f) in used_bd:
-            continue
-        s = bd_summary(f, d)
-        ev.append({"eid": f"B{len([x for x in ev if x['kind'] == 'breakdown']) + 1}", "kind": "breakdown",
-                   "id": f.parent.name, "summary": f"reference {f.parent.name}: engine {s['engine'] or '?'}, "
-                   f"{s['pacing'].get('total_s', '?')} s, {s['pacing'].get('shots_per_min', '?')} shots/min",
-                   "breakdown": s, "cite": {"path": str(f), "url": d.get("source")}})
-    if not bds:
-        gaps.append("no breakdowns yet: scrape_ads fetch_top=3 (local) or breakdown_ad on 3-5 reference ads")
     # stories
     sj = root / "stories" / "stories.json"
     st = (_load(sj) or {}).get("stories", [])
@@ -173,7 +249,8 @@ def build_digest(research_dir, style_text="", facts_text="", facts_path="", styl
     for i, s in enumerate(st, 1):
         ev.append({"eid": f"S{i}", "kind": "story", "id": s.get("url"), "summary": s.get("title", "")[:160],
                    "engines": s.get("engines", []), "drama_score": s.get("drama_score"),
-                   "text": (s.get("excerpt") or "")[:240], "cite": {"path": str(sj), "url": s.get("url")}})
+                   "text": story_text(s.get("excerpt") or "")[:240] or (s.get("excerpt") or "")[:240],
+                   "cite": {"path": str(sj), "url": s.get("url")}})
     if not st:
         gaps.append("no stories saved yet: find_stories (pass project_dir so they are saved)")
     # buyer words
@@ -218,20 +295,28 @@ def build_digest(research_dir, style_text="", facts_text="", facts_path="", styl
     if not rn:
         gaps.append("no results yet: import_results with a pasted table from your ads/creator dashboard")
     counts = collections.Counter(e["kind"] for e in ev)
+    nd = sum(1 for e in ev if e["kind"] == "breakdown" and e.get("drama"))
+    if nd:
+        counts["drama_breakdown"] = nd
     eng = collections.Counter()
     for e in ev:
         if e.get("breakdown") and e["breakdown"].get("engine"):
             eng[e["breakdown"]["engine"]] += 1
     return {"built": datetime.datetime.now().isoformat(timespec="seconds"), "research_dir": str(root),
-            "counts": dict(counts), "evidence": ev, "gaps": gaps,
+            "counts": dict(counts), "evidence": ev, "gaps": gaps, "ads_filtered": dict(filtered),
             "competitor_engines": dict(eng), "rule": "every idea cites evidence ids from here (A=ad, B=breakdown, "
             "S=story, Q=buyer words, R=result)"}
+
+
+def _expiring(u):
+    return bool(re.search(r"fbcdn\.net|cdninstagram|tiktokcdn|[?&](?:oe|expires?|x-expires)=", str(u or "")))
 
 
 def digest_md(dg):
     L = ["# Research digest", "", f"Built {dg['built']}. Every item has a citation (file path / URL). Idea cards cite "
          "these ids.", ""]
-    titles = {"ad": "Top competitor ads (proof = days live + copies)", "breakdown": "Reference breakdowns",
+    titles = {"breakdown": "Drama-ad breakdowns (primary inspo: every idea cites one)",
+              "ad": "Top competitor ads (proof = days live + copies; drama first, promos filtered)",
               "story": "Top real stories (inspiration only)", "buyer_quote": "Buyer words",
               "objection": "Objections", "pain_point": "Pain points", "result": "Your results"}
     for kind, t in titles.items():
@@ -254,6 +339,8 @@ def digest_md(dg):
                 L.append(f"  - text: {e['text'][:200]}")
             L.append(f"  - source: {src}")
         L.append("")
+    if dg.get("ads_filtered"):
+        L += ["Left out of the ads list: " + ", ".join(f"{v} {k}" for k, v in dg["ads_filtered"].items()), ""]
     if dg["gaps"]:
         L += ["## Gaps (fill these for better ideas)", ""] + [f"- {g}" for g in dg["gaps"]] + [""]
     return "\n".join(L)
@@ -280,7 +367,15 @@ def rules(n, usual):
             "structure, pacing and proof patterns only. save_ideas runs originality_check against every reference "
             "transcript and ad copy in research/.",
             "Claims only from FACTS / the brand pack. Characters talk like the buyer quotes, not like an ad.",
-            "Hooks: 3 different kinds per card (a line, an image, a question/accusation...)."]
+            "Hooks: 3 different kinds per card (a line, an image, a question/accusation...).",
+            "Every card cites at least one competitor DRAMA-ad breakdown (a B id marked DRAMA, or an A id that has "
+            "one): structure from proven drama ads is the primary inspo.",
+            "Every card proves the BUY, not just the drama: buyer (a broad group who buys after watching), "
+            "purchase_trigger (the story moment that makes her want it, for herself or someone), who_it_is_for "
+            "(self / gift: whom), product_is_plot (true only if the story cannot work without the product).",
+            "Rank the cards by buy strength first, drama second (strongest purchase path on top).",
+            "Let the story motivate the offer when it can (e.g. buy 2 get 1: she buys matching ones for her "
+            "sisters), never a list of sales lines."]
 
 
 def schema():
@@ -289,7 +384,10 @@ def schema():
                         "hooks": ["<hook 1>", "<hook 2>", "<hook 3>"],
                         "why": [{"point": "<what the evidence shows>", "cite": ["A1", "Q2"]}],
                         "product_role": "<the job the product does>", "cast": "<roles, ages>",
-                        "setting": "<places>", "length_s": 60, "risk": "<what could go wrong>"}}
+                        "setting": "<places>", "length_s": 60, "risk": "<what could go wrong>",
+                        "buyer": "<who buys after watching, e.g. daughters 30-45 buying for their mom>",
+                        "purchase_trigger": "<the story moment that makes her want it>",
+                        "who_it_is_for": "<self | gift: for whom>", "product_is_plot": True}}
 
 
 def _cites(card):
@@ -319,12 +417,16 @@ def validate(cards, digest, refs=(), usual=(), n=None):
     raw = {str(e.get("id")): e["eid"] for e in ev if e.get("id")}
     raw.update({str(e["cite"].get("url")): e["eid"] for e in ev if e.get("cite", {}).get("url")})
     per_engine = collections.Counter()
+    drama_ids = {e["eid"] for e in ev if e.get("drama") and e["kind"] in ("breakdown", "ad")}
+    if not drama_ids and ev:
+        warns.append("no competitor DRAMA-ad breakdown in the digest yet: fetch_top=3 on a format=drama board (or "
+                     "breakdown_ad a story ad) so the cards stand on proven drama structure")
     for i, c in enumerate(cards, 1):
         p = []
         if not isinstance(c, dict):
             errors.append({"card": i, "problems": ["card must be an object"]})
             continue
-        miss = [k for k in CARD_FIELDS if c.get(k) in (None, "", [])]
+        miss = [k for k in CARD_FIELDS if c.get(k) is None or (k not in BOOL_FIELDS and c.get(k) in ("", []))]
         if miss:
             p.append(f"missing fields: {', '.join(miss)}")
         if c.get("engine") and c["engine"] not in ENGINES:
@@ -336,7 +438,20 @@ def validate(cards, digest, refs=(), usual=(), n=None):
             float(c.get("length_s"))
         except (TypeError, ValueError):
             p.append("length_s must be a number of seconds")
+        pip = c.get("product_is_plot")
+        if isinstance(pip, str):
+            pip = pip.strip().lower() in ("true", "yes", "1")
+        if c.get("product_is_plot") is not None and not pip:
+            warns.append(f"card {i} ({c.get('title')}): product_is_plot is false: the story works without the product, "
+                         "so the ad won't sell it; make the product cause the turn or the payoff")
+        buy = " ".join(str(c.get(k) or "") for k in ("buyer", "purchase_trigger", "who_it_is_for"))
+        if c.get("buyer") and NARROW.search(str(c["buyer"])) and not BUY_PATH.search(buy):
+            warns.append(f"card {i} ({c.get('title')}): buyer is a narrow situation (\"{c['buyer']}\") with no gift or "
+                         "self-purchase path: widen who buys (who gifts it, who wants it for herself)")
         cs = _cites(c)
+        if drama_ids and cs and not any(x in drama_ids for x in cs):
+            p.append("cite at least one competitor DRAMA-ad breakdown (" + ", ".join(sorted(drama_ids)[:6]) +
+                     "): drama-ad structure is the primary inspo")
         if not cs:
             p.append("missing citation: `why` needs at least one {point, cite} with evidence ids from the digest")
         bad = [x for x in cs if x not in known and x not in raw]
@@ -367,6 +482,31 @@ def validate(cards, digest, refs=(), usual=(), n=None):
         errors.append({"card": None, "problems": [f"only {len(outside)} card(s) outside your usual engines "
                                                   f"({', '.join(usual)}): need at least {need}"]})
     return {"ok": not errors, "errors": errors, "warnings": warns}
+
+
+def claim_warnings(cards, facts_text="", never_say=()):
+    """Warnings (never errors) for card text that claims a product type / material not in FACTS, or hits the brand
+    pack's never-say list. never_say: [(label, compiled regex)] (packs.never_say)."""
+    facts = (facts_text or "").lower()
+    out = []
+    for i, c in enumerate(cards or [], 1):
+        if not isinstance(c, dict):
+            continue
+        txt = " ".join(str(c.get(k) or "") for k in ("title", "logline", "product_role", "purchase_trigger",
+                                                       "who_it_is_for", "setting", "cast")) + " " + \
+            " ".join(map(str, c.get("hooks") or []))
+        low = txt.lower()
+        if facts.strip():
+            for w in PRODUCT_TYPES + MATERIALS:
+                if re.search(rf"\b{re.escape(w)}s?\b", low) and not re.search(rf"\b{re.escape(w)}", facts):
+                    kind = "product type" if w in PRODUCT_TYPES else "material"
+                    out.append(f"card {i} ({c.get('title')}): {kind} '{w}' is not in FACTS: claim only what FACTS "
+                               "says the product is")
+        for label, rx in never_say or ():
+            m = rx.search(txt)
+            if m:
+                out.append(f"card {i} ({c.get('title')}): never say {label.lower()} (\"{m.group(0)}\")")
+    return list(dict.fromkeys(out))
 
 
 def load_ideas(research_dir):
@@ -401,6 +541,10 @@ def card_md(c, short=False):
          (f"  [{c['status'].upper()}]" if c.get("status") and c["status"] != "new" else ""),
          f"{c.get('logline')}"]
     L += [f"- Hook {i}: {h}" for i, h in enumerate(c.get("hooks") or [], 1)]
+    if c.get("buyer") or c.get("purchase_trigger"):
+        L += [f"- Buyer: {c.get('buyer')} ({c.get('who_it_is_for') or '?'})",
+              f"- Purchase trigger: {c.get('purchase_trigger')}"
+              + ("" if c.get("product_is_plot") in (True, "true", "yes") else "  [product is NOT the plot]")]
     if not short:
         for w in c.get("why") or []:
             if isinstance(w, dict):

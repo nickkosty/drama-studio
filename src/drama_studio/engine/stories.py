@@ -175,10 +175,19 @@ def _count(text, words):
     return hits
 
 
-def tag_engines(text, min_hits=1):
-    """[{engine, name, hits:[keywords]}] for engines whose keywords appear in text, most hits first."""
+PARENT_CHILD = re.compile(r"\b(?:my|our|his|her|their)\s+(?:\d+\s*(?:yo|y/o|year[- ]old)\s+)?(?:son|daughter|kid|"
+                          r"kids|child|children|stepson|stepdaughter|boy|girl|baby|toddler|teen)\b|\bi'?m a (?:single )?"
+                          r"(?:mom|dad|mother|father|parent)\b|\bas a (?:mom|dad|mother|father|parent)\b", re.I)
+
+
+def tag_engines(text, min_hits=1, max_engines=None):
+    """[{engine, name, hits:[keywords]}] for engines whose keywords appear in text, most hits first. protective_parent
+    needs a parent-child role in the text (my son, our daughter, as a mom...). max_engines caps the list."""
     out = []
+    has_parent = bool(PARENT_CHILD.search(text or ""))
     for k, e in ENGINES.items():
+        if k == "protective_parent" and not has_parent:
+            continue
         h = _count(text, e["keywords"])
         if sum(h.values()) >= min_hits:
             out.append({"engine": k, "name": e["name"], "hits": sorted(h, key=lambda w: -h[w]),
@@ -186,7 +195,7 @@ def tag_engines(text, min_hits=1):
     out.sort(key=lambda x: -x["_n"])
     for x in out:
         x.pop("_n")
-    return out
+    return out[:max_engines] if max_engines else out
 
 
 def drama_score(title, body="", score=0, comments=0):
@@ -207,11 +216,40 @@ def drama_score(title, body="", score=0, comments=0):
 
 # ---------------------------------------------------------------- Reddit
 
-def _q(keywords):
+def keyword_groups(keywords):
+    """'husband secret necklace, other woman' -> [["husband", "secret", "necklace"], ["other", "woman"]]: commas
+    (or new lines) separate OR groups, spaces inside a group are AND. A "quoted phrase" stays one exact term."""
     if isinstance(keywords, str):
-        keywords = [k for k in re.split(r"[,\n]", keywords)]
-    ks = [k.strip() for k in (keywords or []) if str(k).strip()]
-    return " OR ".join(f'"{k}"' if " " in k else k for k in ks)
+        keywords = re.split(r"[,\n]", keywords)
+    out = []
+    for g in keywords or []:
+        g = str(g).strip()
+        if not g:
+            continue
+        terms = re.findall(r'"([^"]+)"|(\S+)', g)
+        out.append([a or b for a, b in terms if (a or b).strip()])
+    return [g for g in out if g]
+
+
+def _term(t):
+    return f'"{t}"' if " " in t else t
+
+
+def _q(keywords):
+    """Reddit search syntax: OR between groups, AND (space) inside a group: (husband secret necklace) OR affair."""
+    gs = keyword_groups(keywords)
+    parts = [(" ".join(_term(t) for t in g) if len(g) == 1 else "(" + " ".join(_term(t) for t in g) + ")") for g in gs]
+    return " OR ".join(parts)
+
+
+def _kw_hits(text, keywords):
+    """Groups whose every term appears in text -> their labels."""
+    t = f" {text.lower()} "
+    hits = []
+    for g in keyword_groups(keywords):
+        if all(re.search(r"(?<![a-z])" + re.escape(x.lower()) + r"(?![a-z])", t) for x in g):
+            hits.append(" ".join(g))
+    return sorted(hits)
 
 
 def build_queries(keywords="", engines=None, subs=None, timeframe="year", limit=25):
@@ -285,7 +323,8 @@ def archive_urls(keywords="", engines=None, subs=None, timeframe="year", per_sub
     """PullPush (free Reddit archive) URLs: one subreddit and one term per query (its OR syntax is unreliable). The
     fetch is capped and sequential (fetch_archive), so the first subs in the list matter most."""
     plan = build_queries(keywords, engines, subs, timeframe)
-    terms = [x.strip('"') for x in plan["query"].split(" OR ") if x.strip()][:max_terms] if plan["query"] else [""]
+    terms = ([" ".join(g) for g in keyword_groups(keywords)][:max_terms] if keywords else
+             [x.strip('"()') for x in plan["query"].split(" OR ") if x.strip()][:max_terms]) if plan["query"] else [""]
     span = SPAN_S.get(plan["timeframe"])
     out = []
     for sub in plan["subs"]:
@@ -350,8 +389,62 @@ def posts_from_listing(data):
     return out
 
 
+BOILER = re.compile(
+    r"^\W*(?:i am not (?:the )?o+p\b.*|i'?m not (?:the )?o+p\b.*|not (?:the )?o+p\b.*|o+p is u/.*|originally posted (?:to|in|by)"
+    r".*|original posts? by.*|editor'?s note.*|mod note.*|reminder:? .*(?:not oop|do not comment|don'?t comment).*|"
+    r"(?:trigger warnings?|tw|cw|content warnings?)\s*:.*|mood spoilers?\s*:.*|marking this concluded.*|"
+    r"thanks to u/.*|status:? (?:concluded|ongoing).*|(?:\*\*)?original post(?:\*\*)?\s*[-:]?\s*\**[a-z]+ \d.*|"
+    r"&nbsp;|-{3,}|\*{3,}|update\s*#?\d*\s*[-:]?\s*\**[a-z]+ \d{1,2}(?:st|nd|rd|th)?,? \d{4}\**\s*)\W*$", re.I)
+
+
+def story_text(body):
+    """The actual story: BestofRedditorUpdates-style boilerplate lines ('I am NOT OOP', 'Originally posted to',
+    'Mod note', trigger warnings, '&nbsp;', dividers) removed."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", body or "").replace("&amp;", "&").replace("&gt;", ">")
+    keep = []
+    for ln in re.split(r"\n+", text):
+        bits = [b for b in re.split(r"(?<=\*\*)\s+(?=\*\*)|(?<=[.!?])\s+(?=\*\*)", ln)]
+        for b in bits:
+            c = b.strip()
+            if not c or (len(c) < 200 and BOILER.match(c)) or re.fullmatch(r"[\W_]*", c):
+                continue
+            keep.append(c)
+    # leading header lines that only repeat bold titles are not story either
+    while keep and re.fullmatch(r"\*\*[^*]{0,200}\*\*", keep[0]) and len(keep) > 1:
+        keep.pop(0)
+    t = re.sub(r"\s+", " ", " ".join(keep)).strip()
+    for _ in range(12):   # one-line excerpts (already collapsed): peel the boilerplate off the front
+        new = LEAD.sub("", t, count=1).lstrip(" -,:;*")
+        if new == t:
+            break
+        t = new
+    t = re.sub(r"(?:>!|&gt;!)(.*?)(?:!<|!&lt;)", r"\1", t)
+    return t.replace("**", "").replace("&nbsp;", " ").strip()
+
+
+LEAD = re.compile(
+    r"^\s*\**\s*(?:"
+    r"(?:i\s+)?(?:am\s+|'m\s+)?not\s+(?:the\s+)?o+p\b[^*.]*(?:\*\*|\.|$)"
+    r"|(?:that is|oop is|op is)\s+u/\S+(?:\s+who posted (?:to|in) r/\S+)?[^*.]*?(?:\*\*|\.|(?=\s)|$)"
+    r"|original(?:ly)?\s+(?:posts?|posted)(?:\s+posted)?\s+(?:by|to|in)\b[^*]*?(?:\*\*|(?=\s(?:tw|cw|trigger|mood|content|"
+    r"original)\b)|\.\s|$)"
+    r"|(?:tw|cw|trigger warnings?|content warnings?|mood spoilers?)\s*:\s*\**\s*(?:(?:>!|&gt;!).*?(?:!<|!&lt;)[,\s]*)+"
+    r"|(?:tw|cw|trigger warnings?|content warnings?|mood spoilers?)\s*:[^.]*?(?=\s(?:original|mood|trigger|&nbsp;|---)"
+    r"|\.)"
+    r"|\(?\s*(?:special\s+)?thanks to u/[^)]*\)?"
+    r"|(?:(?:and\s+)?r/\w+,?\s+)+(?=trigger|tw\b|mood|content)"
+    r"|\\?\[deleted\\?\]\s*(?:\**\s*in\s*\**\s*r/\S+)?[^.]*\."
+    r"|&nbsp;|-{3,}|\*{3,}"
+    r"|(?:editor'?s note|mod note|reminder)\b[^*]*?(?:\*\*|\.\s)"
+    r"|\*?this one is[^*]*\*"
+    r"|original post\**\s*(?:\**\s*[a-z]+ \d{1,2}(?:st|nd|rd|th)?,? \d{4}\s*\**)?"
+    r"|thanks to u/\S+[^*]*?(?:\*\*|\.\s)"
+    r"|marking this concluded[^.]*\."
+    r")", re.I)
+
+
 def _excerpt(body, title, n=300):
-    s = re.sub(r"\s+", " ", re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", body or "")).strip() or title
+    s = story_text(body) or re.sub(r"\s+", " ", body or "").strip() or title
     return s if len(s) <= n else s[:n - 1].rsplit(" ", 1)[0] + "…"
 
 
@@ -369,11 +462,11 @@ def rank(posts, keywords="", engines=None, min_score=0, limit=10, allow_nsfw=Fal
             continue
         seen.add(p["id"])
         text = f"{p['title']}\n{p['body']}"
-        tags = (tag_engines(text, 2) or tag_engines(text))[:4]
+        tags = tag_engines(text, 2, 2)   # 2+ signals per engine, at most 2 engines per story
         if want and not any(t["engine"] in want for t in tags):
             continue
         ds = drama_score(p["title"], p["body"], p["score"], p["comments"])
-        kw_hits = sorted(_count(text, kws)) if kws else []
+        kw_hits = _kw_hits(text, keywords) if kws else []
         fit = ds["score"] + 6 * len(kw_hits) + (8 if want else 0)
         pw = sorted(_count(text, [w.lower() for w in prefer_words])) if prefer_words else []
         mine = bool(prefer) and any(t["engine"] in prefer for t in tags)

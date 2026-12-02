@@ -101,8 +101,9 @@ Call drama-studio start_here and walk me through making my first ad.
 
 ## How it works
 
-1. **Research and idea:** your AI reads real reviews of your product, finds competitor ads that are working and
-   breaks them down, finds real stories, then writes idea cards with the proof behind each one. You pick.
+1. **Research and idea:** your AI reads real reviews of your product, finds the drama ads your competitors are
+   running and breaks them down for inspo, finds real stories, then writes idea cards with the proof behind each one
+   (including who buys and why). You pick.
 2. **Script:** it writes the script with you and checks it.
 3. **Stop 1, budget:** it shows every line and what the ad will cost. **Nothing is spent until you say yes.**
 4. **Characters and rooms:** it makes the reference images (on your ChatGPT plan through Hermes, on Kie, or in any image app).
@@ -121,7 +122,7 @@ then on the tools follow it, always adding one idea outside your usual so you st
 ## Brand packs
 
 Make ads for Tulas? Say: **Set me up with the Tulas pack.** It loads the product facts, offer, rules and real product
-photos, plus the competitor brands to scrape. You still pick your own story.
+photos, plus the competitor brands whose drama ads to scrape. You still pick your own story.
 
 (`list_packs` shows the packs; `use_pack` loads one into your project folder: it never overwrites your files and keeps
 every STYLE.md answer you already gave.)
@@ -131,20 +132,26 @@ every STYLE.md answer you already gave.)
 Free. One optional key makes one step faster and costs very little. The point: every ad gets its own story, built
 on proof, not a copy of someone else's ad. Everything is saved in your project's `research/` folder.
 
+**It finds the drama ads your competitors are running and breaks them down for inspo.**
+
 Best results: scrape your competitors by brand name, and plug in your own inspo (paste links to ads you love; breakdown_ad / scrape_ads source=manual). The tool learns structure from them, you keep your own story.
 
 1. **Your buyers' words:** `research_product` gives your AI the links to collect real reviews and comments, then pulls
    out the words buyers use, their complaints, the occasions they buy for, and drafts your FACTS.
-2. **Competitor ads that are working:** `competitors` suggests the brands to watch (and search words). `scrape_ads`
-   searches by brand name by default (your saved competitor list, or a brand pack's) and finds their live video ads in the Meta Ad Library and ranks them: an ad that has run for weeks, or that the brand
-   copied many times, is making money. It flags ads that are **new and scaling** (launched in the last 2 weeks and
-   already copied a lot) and explains every score.
+2. **Competitor drama ads that are working:** `competitors` suggests the brands to watch (and search words).
+   `scrape_ads` searches by brand name by default (your saved competitor list, or a brand pack's), finds every live
+   ad the brand runs in the Meta Ad Library (persona pages too: it matches the brand's own landing domain and saves the
+   page ids it finds) and keeps the story/drama video ads (`format=drama`, the default: 60 s+, 3 min+ preferred,
+   story signals; short promos, sale graphics and image ads are counted, not shown; `format=all` shows everything).
+   It ranks them: an ad that has run for weeks, or that the brand copied many times, is making money. It flags ads
+   that are **new and scaling** (launched in the last 2 weeks and already copied a lot) and explains every score.
    - **Free:** your AI opens the Ad Library links it gets and pastes what it finds back (`source=manual`).
    - **Faster, optional:** add a [ScrapeCreators](https://scrapecreators.com) key in `drama-studio setup` and it pulls
      the ads for you (about 1 credit per 30 ads; it always shows the cost first).
    - TikTok: it gives your AI the TikTok Creative Center and search links to look through.
-3. **Break the best ones down:** `scrape_ads fetch_top=3` (or `breakdown_ad` with any ad link) downloads the video,
-   splits it into shots, saves frames and a transcript, and measures the pacing. Your AI looks at it and writes down
+3. **Break the best ones down:** `scrape_ads fetch_top=3` (the board you saved last, no new scrape; or
+   `breakdown_ad` with any ad link) downloads the top drama ads across brands, splits each into shots, saves frames
+   and a transcript, measures the pacing, and drops any that turn out not to be a story. Your AI looks at it and writes down
    the hook, the turn, where the product comes in, and the close.
 4. **Real stories:** `find_stories` searches Reddit (or a free Reddit archive when Reddit blocks it) for real drama
    stories that fit your product. Inspiration only: new names, new details, new setting.
@@ -277,7 +284,7 @@ then restart your client, or re-add it with the command above.
 | `research_product` | Links to collect reviews, then buyer words, complaints, occasions, angles + a FACTS draft | free |
 | `find_stories` | Real Reddit drama stories ranked by drama score and fit to your product | free |
 | `competitors` | Competitor brands to scrape (pack brands first) + search keywords; saves your competitor list (the `scrape_ads` default) | free |
-| `scrape_ads` | Competitor ads by brand name (default; your own brand left out): Meta Ad Library (your optional ScrapeCreators key, dry run + cost first; or free links + paste), TikTok links, or pasted links/JSON -> ranked board with reasons; `fetch_top` breaks the best down | free / ScrapeCreators credits (your key) |
+| `scrape_ads` | Competitor DRAMA ads by brand name (format=drama default, format=all for every ad; your own brand left out): Meta Ad Library (your optional ScrapeCreators key, dry run + cost first; or free links + paste), TikTok links, or pasted links/JSON -> ranked board with reasons; `fetch_top` breaks the best down | free / ScrapeCreators credits (your key) |
 | `breakdown_ad` | Any ad link or file -> shots, frames, transcript, pacing + a breakdown to fill (runs locally) | free |
 | `research_digest` | One evidence brief from your research folder (top ads, breakdowns, stories, buyer words, your results), every item cited | free |
 | `import_results` | Paste a results table from any platform -> per-ad metrics, ranking, links to your ads, optional log to STYLE.md | free |

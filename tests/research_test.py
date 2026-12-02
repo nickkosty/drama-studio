@@ -339,8 +339,9 @@ def test_packs():
     blob = " ".join(f.read_text(errors="ignore") for f in pdir.rglob("*") if f.is_file() and f.suffix in (".md", ".json"))
     names = " ".join(str(f.relative_to(pdir)) for f in pdir.rglob("*"))
     ok("carol" not in (blob + names).lower(), "no 'Carol' anywhere in packs")
-    ok(m.get("competitor_brands") == ["Resilia", "Lymphoria", "Ryze", "Vera's Copper"]
-       and len(m.get("competitor_keywords", [])) == 4, "tulas pack: 4 competitor brands + 4 keywords (secondary)")
+    ok(m.get("competitor_brands") == ["Resilia", "Lymphoria", "Avera", "Ryze", "Vera's Copper"]
+       and len(m.get("competitor_keywords", [])) == 4 and m["competitor_domains"]["Avera"] == "avera-paris.com",
+       "tulas pack: 5 competitor brands (+ their domains) + 4 keywords (secondary)")
     claim = re.compile(r"\b14\s?k(?:t|arat)?\b|\bgold[- ]filled\b", re.I)
     tdir = pdir / "tulas"
     rules = (tdir / "RULES.md").read_text()
@@ -422,8 +423,8 @@ def test_adlib():
        and pl["requests"][0]["endpoint"].endswith("/search/ads"), "plan: pages capped by max_pages, credits = pages",
        str(pl["est_credits"]))
     ok(adlib.plan(["x"], pages=99, max_pages=99)["pages_per_query"] == adlib.MAX_PAGES_CAP, "plan: hard cap 20 pages")
-    ok(adlib.DEFAULT_MODE == "brand" and adlib.plan(["Some Brand"])["requests"][0]["params"].get("companyName")
-       == "Some Brand", "plan: brand (page name) is the default mode")
+    ok(adlib.DEFAULT_MODE == "brand" and adlib.plan(["Some Brand"])["requests"][0]["params"].get("query")
+       == "Some Brand", "plan: brand is the default mode (search every ad naming the brand, filtered after)")
     plb = adlib.plan(["A", "B", "C", "D"], pages=2, max_pages=3)
     ok(plb["est_credits"] == 8 and len(plb["requests"]) == 4, "plan: brands list -> one query per brand, cost = pages x "
        "brands", str(plb["est_credits"]))
@@ -441,8 +442,9 @@ def test_adlib():
     ok([r["id"] for r in adlib.exclude_own(rows, ["Tulas"])] == ["2", "3"], "own brand excluded from results (whole word)")
     pb = adlib.plan(["Some Brand"], "brand")["requests"][0]
     pp = adlib.plan(["12345"], "page_id")["requests"][0]
-    ok(pb["params"].get("companyName") == "Some Brand" and pp["params"].get("pageId") == "12345"
-       and pb["endpoint"].endswith("/company/ads"), "plan: brand -> companyName, page_id -> pageId")
+    ok(pb["params"].get("query") == "Some Brand" and pp["params"].get("pageId") == "12345"
+       and pb["endpoint"].endswith("/search/ads") and pp["endpoint"].endswith("/company/ads"),
+       "plan: brand -> ad search by name (brand_filter after), page_id -> company ads by pageId")
     # no key -> refused before any call
     calls = []
     try:
@@ -485,7 +487,7 @@ def test_adlib():
     ok(ids[0] == "1002" and rk[0]["rank"] == 1, "rank: new + scaling beats an old single-copy ad", str(ids))
     s_long, why_long, fl = adlib.score({"days_live": 30, "copies": 2, "media": "video", "duration_s": 80})
     s_short, _, _ = adlib.score({"days_live": 30, "copies": 2, "media": "video", "duration_s": 20})
-    ok("long_form" in fl and s_long == s_short + 10, "rank: long-form video bonus (+10 at 45 s+)", str(why_long[-1]))
+    ok("long_form" in fl and s_long == s_short + 25, "rank: long-form video bonus (+25 at 60 s+)", str(why_long))
     # search shape + save + board
     srows = adlib.normalize(fx.SEARCH_PAGE["searchResults"], query="gift")
     saved = adlib.save(srows, TMP / "research", "meta", "gift necklace")
@@ -623,13 +625,16 @@ def _ideas_ws():
 
 def good_cards():
     base = {"product_role": "the proof in the turn", "cast": "two sisters, 30s", "setting": "a garage sale",
-            "length_s": 60, "risk": "keep claims to FACTS"}
+            "length_s": 60, "risk": "keep claims to FACTS", "buyer": "daughters 30-45 buying for their mom",
+            "purchase_trigger": "mom reads the message and goes quiet", "who_it_is_for": "gift: mom",
+            "product_is_plot": True}
     specs = [("second_chance", "A1"), ("second_chance", "S1"), ("grief_loss", "Q1"), ("class_clash", "R1"),
              ("protective_parent", "A2")]
     return [{**base, "title": f"Idea {i}", "engine": e,
              "logline": f"Unique plot number {i} where a neighbor finds a box of letters under the stairs {i}",
              "hooks": [f"Hook a{i} about the garage", f"Hook b{i} about the stairs", f"Hook c{i} question"],
-             "why": [{"point": "proof", "cite": [c]}]} for i, (e, c) in enumerate(specs, 1)]
+             "why": [{"point": "proof", "cite": [c]}, {"point": "drama-ad structure", "cite": ["B1"]}]}
+            for i, (e, c) in enumerate(specs, 1)]
 
 
 def test_digest_and_ideas():
@@ -711,7 +716,15 @@ def test_v2_generic():
        "tulas pack: competitor search keywords (no brand names)")
 
 
+def test_e2e_regressions():
+    """0.8.0: the bugs found in the end-to-end member test, on real saved data (tests/fixtures)."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import e2e_regressions
+    e2e_regressions.run(ok, TMP)
+
+
 if __name__ == "__main__":
+    test_e2e_regressions()
     test_adlib()
     test_results()
     test_digest_and_ideas()

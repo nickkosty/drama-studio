@@ -268,9 +268,12 @@ RESEARCH_TIP = ("Best results: scrape your competitors by brand name, and plug i
                 "story.")
 
 STAGES = [
+    {"stage": "setup", "do": "Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
+     "(start from the research_product draft), install the local kit once. " + "{STYLE}",
+     "tools": ["my_style", "list_packs", "use_pack", "local_kit"], "member_stop": False},
     {"stage": "research", "do": "Research flow (free; the optional ScrapeCreators key only speeds up step 3; "
-     "drama://guide/research): 1) setup first if not done: use_pack (brand pack) + the STYLE.md interview (my_style). "
-     "2) research_product: real buyer words -> FACTS draft. 3) competitors (brands to watch first; pack brands come "
+     "drama://guide/research). Setup comes first (the stage before this one: use_pack + the STYLE.md interview); "
+     "then: 1) (setup done) 2) research_product: real buyer words -> FACTS draft. 3) competitors (brands to watch first; pack brands come "
      "first) -> scrape_ads by brand name (the default; no query = the saved/pack competitor brands; none = ask the "
      "member for 3-6 competitor brand names) source=meta (dry_run first: show the member the credit estimate, then dry_run=false) or, without a key, the free "
      "Meta Ad Library URLs in your browser -> scrape_ads source=manual pasted=...; TikTok: source=tiktok. 4) Fetch + "
@@ -278,14 +281,13 @@ STAGES = [
      "looking at the frames. 5) find_stories (pass project_dir so they are saved). 6) research_digest (one cited "
      "evidence brief; import_results first if the member has past results). 7) generate_ideas -> write the cards -> "
      "save_ideas (validates citations, engine spread, originality). 8) review_ideas: the member approves / tweaks / "
-     "rejects with buttons. Approved ideas feed the script stage. Keep structure and pacing only; every story, person, "
+     "rejects with buttons. It finds the drama ads your competitors are running and breaks them down for inspo "
+     "(scrape_ads format=drama, the default). Approved ideas feed the script stage. Keep structure and pacing only; "
+     "every story, person, "
      "setting and line is the member's own. " + RESEARCH_TIP,
      "tools": ["research_product", "competitors", "scrape_ads", "breakdown_ad", "find_stories", "research_digest",
                "import_results", "generate_ideas", "save_ideas", "review_ideas"], "member_stop": False,
      "read": ["drama://guide/research", "drama://guide/ideation", "drama://story-engines"]},
-    {"stage": "setup", "do": "Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
-     "(start from the research_product draft), install the local kit once. " + "{STYLE}",
-     "tools": ["my_style", "list_packs", "use_pack", "local_kit"], "member_stop": False},
     {"stage": "concept", "do": "Start from the approved idea cards (start_here shows approved_ideas; review_ideas if "
      "none yet). remix_plan on the closest breakdown gives the beat skeleton and pacing; keep your own people, setting "
      "and evidence object. No approved idea? Shortlist 3 concepts from remix_plan's 3 directions; member picks one.",
@@ -357,6 +359,7 @@ def _stages():
                                                                  "phone_insert", "deflash", "roomtone"],
                 "review": ["review_pack", "frames", "words", "sync_check", "cut", "final_check"],
                 "captions": ["words", "captions"]}.get(st["stage"], [])
+            st["tools"] = list(dict.fromkeys(st["tools"]))
         if st["stage"] == "setup":
             st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
                         "(start from the research_product draft), check ffmpeg is installed (ffmpeg -version). "
@@ -388,7 +391,7 @@ async def list_models(ctx: Context) -> dict[str, Any]:
     return await _call(ctx, "list_models", lambda m, h: prices.catalog())
 
 
-@mcp.tool(description="START HERE. Returns the drama-ad workflow (research -> concept -> script -> Stop 1 budget -> refs "
+@mcp.tool(description="START HERE. Returns the drama-ad workflow (setup -> research -> concept -> script -> Stop 1 budget -> refs "
           "-> pilot -> Stop 2 -> render -> edit -> review -> captions -> final), the rules that matter, and which tool to "
           "call next. Pass `stage` (e.g. 'script', 'stop1', 'pilot') to get that stage plus the next one. `pack` (e.g. "
           "'tulas'): the member makes ads for a brand with a brand pack: returns the pack and how to load it "
@@ -472,6 +475,13 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
         upd = updates.check(db.data_dir(), VERSION, local=is_local())
         if upd:
             out["update"] = upd
+        if is_local():
+            from .kit.drama_kit import captions as _kc
+            if not _kc.has_whisper():
+                from .engine.breakdown import WHISPER_HINT
+                out["transcription"] = {"faster_whisper": False, "note": WHISPER_HINT + ". Without it breakdown_ad "
+                                        "and words give speech spans (where sound is), not the words: you read the "
+                                        "frames' captions or transcribe yourself."}
         missing = [k for k, v in out["keys"].items() if not v]
         if missing and is_local():
             out["note"] = (f"no {' / '.join(ENV_KEY[k] for k in missing)} set: free tools, the edit tools and "
@@ -487,11 +497,15 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
     return await _call(ctx, "start_here", fn)
 
 
+MY_STYLE_ACTIONS = ("get", "show", "questions", "template", "set", "update", "log_result")
+UPDATE_KEYS = {k: h for k, h in style_mod.HEADING.items()}
+
+
 @mcp.tool(description="Your STYLE.md: your own taste, so the workflow fits you (any product, any angle). The tools "
           "are the workflow; STYLE.md is your taste: brand + product, audience, offer and allowed claims, angles you "
           "run, engines you prefer/avoid, tone, pacing, visual look, music, captions, hooks that worked / failed FOR "
           "YOU, reference ads, weekly volume. The other tools read it (start_here, script_check, build_video_prompt, "
-          "music, remix_plan, find_stories). action: get (summary + text; template + interview when empty) | "
+          "music, remix_plan, find_stories). action: get (= show; summary + text; template + interview when empty) | "
           "questions (short setup interview, multiple choice where possible) | template | set (text = the whole "
           "file; or fields on the template) | update (fields={section: text | {Key: value}}) | log_result (ad, hook, "
           "result, worked true/false/omit to infer: appends to 'Hooks that worked FOR ME' or 'What failed FOR ME'). "
@@ -501,14 +515,17 @@ async def my_style(ctx: Context, action: str = "get", project_dir: str = "", tex
                    worked: bool | None = None) -> dict[str, Any]:
     def fn(member, h):
         a = (action or "get").strip().lower()
+        a = {"show": "get", "view": "get", "read": "get", "ask": "questions", "interview": "questions",
+             "log": "log_result"}.get(a, a)
         if project_dir and not is_local():
             raise ValueError("project_dir only works locally (stdio); hosted STYLE.md lives in your member data")
         f = _style_file(member, project_dir)
         where = str(f) if is_local() else "your member data on this server"
         cur = f.read_text(encoding="utf-8") if f.is_file() else ""
         if a == "questions":
-            todo = style_mod.questions_to_ask(cur)
-            return {"questions": todo, "sections": style_mod.KEYS,
+            pid = packs_mod.active(cur) if cur else ""
+            todo = style_mod.questions_to_ask(cur, packs_mod.seed_sections(pid) if pid else None)
+            return {"questions": todo, "sections": style_mod.KEYS, "update_keys": UPDATE_KEYS,
                     "still_empty": [style_mod.HEADING[k] for k in style_mod.empty_sections(cur)] if cur.strip()
                     else [style_mod.HEADING[k] for k in style_mod.KEYS if k not in style_mod.NOT_ASKED],
                     "how": ("Ask only these questions (what STYLE.md still leaves empty), one at a time (buttons if your client has them), skip what the member doesn't "
@@ -523,7 +540,8 @@ async def my_style(ctx: Context, action: str = "get", project_dir: str = "", tex
                         "questions": style_mod.QUESTIONS,
                         "next": "run the setup interview (questions), then my_style action=set"}
             out = {"exists": True, "where": where, "text": cur, "summary": style_mod.summary(cur)}
-            todo = style_mod.questions_to_ask(cur)
+            pid = packs_mod.active(cur)
+            todo = style_mod.questions_to_ask(cur, packs_mod.seed_sections(pid) if pid else None)
             if todo:
                 out["still_to_ask"] = todo
                 out["next"] = "ask the member only still_to_ask (one at a time), then my_style action=update"
@@ -534,8 +552,8 @@ async def my_style(ctx: Context, action: str = "get", project_dir: str = "", tex
                 new = style_mod.update(new, fields)
         elif a == "update":
             if not fields:
-                raise ValueError("update needs fields={section: text | {Key: value}} (sections: "
-                                 + ", ".join(style_mod.KEYS) + ")")
+                raise ValueError("update needs fields={section: text | {Key: value}} (section keys: "
+                                 + ", ".join(f"{k} ({style_mod.HEADING[k]})" for k in style_mod.KEYS) + ")")
             new = style_mod.update(cur or style_mod.template(), fields)
         elif a == "log_result":
             new, sec, line = style_mod.log_result(cur or style_mod.template(), ad, hook, result, worked)
@@ -544,7 +562,9 @@ async def my_style(ctx: Context, action: str = "get", project_dir: str = "", tex
                     "summary": style_mod.summary(new),
                     "next": "next ads: reuse what worked, drop what failed (remix_plan and find_stories read it)"}
         else:
-            raise ValueError("action must be get | questions | template | set | update | log_result")
+            raise ValueError(f"unknown action '{action}': use one of {', '.join(MY_STYLE_ACTIONS)} (show = get). "
+                             f"update takes fields={{section: text | {{Key: value}}}} with these section keys: "
+                             + ", ".join(f"{k} ({style_mod.HEADING[k]})" for k in style_mod.KEYS))
         _style_save(member, project_dir, new)
         return {"ok": True, "where": where, "summary": style_mod.summary(new), "text": new}
     return await _call(ctx, "my_style", fn)
@@ -592,15 +612,20 @@ async def use_pack(ctx: Context, pack: str, project_dir: str = "") -> dict[str, 
         cur = sf.read_text(encoding="utf-8") if sf.is_file() else ""
         new, filled, kept = packs_mod.merge_style(cur, t["style_seed"], pid)
         _style_save(member, project_dir, new)
+        empty_now = packs_mod.empty_sections(new)
+        partly = [k for k in filled if k in empty_now]
         style_out = {"where": str(sf) if is_local() else "your member data on this server",
-                     "filled_from_pack": [style_mod.HEADING.get(k, k) for k in filled],
+                     "filled_from_pack": [style_mod.HEADING.get(k, k) for k in filled if k not in partly],
+                     "partly_filled": [f"{style_mod.HEADING.get(k, k)}: {style_mod.still_to_ask_note(k, new)}"
+                                       for k in partly],
                      "kept_your_answers": [style_mod.HEADING.get(k, k) for k in kept],
-                     "still_empty": [style_mod.HEADING[k] for k in packs_mod.empty_sections(new)], "brand_pack": pid}
+                     "still_empty": [style_mod.HEADING[k] for k in empty_now if k not in partly], "brand_pack": pid,
+                     "confirm": [style_mod.HEADING[k] for k in ("audience", "angles") if k in filled]}
         nxt = [f"Tell the member what the {m['name']} pack loaded (facts, offer, rules, photos) and that the story is "
                "still theirs.",
-               "Style interview only for what's left: my_style action=questions, ask only about still_empty "
-               "(tone, pace, look, music, captions, engines...), skip anything the pack filled, then my_style "
-               "action=update.",
+               "Style interview only for what's left: my_style action=questions, ask only about still_empty and "
+               "partly_filled (tone, pace, look, music, captions, engines...); for the pack's audience and angles "
+               "ask the member to confirm or change them; then my_style action=update.",
                "Then the research stage: start_here stage=research (find_stories with the pack's angles as keywords; "
                "research_product for real buyer words)."]
         out = {"ok": True, "pack": info, "style": style_out, "rules_md": t["rules"]}
@@ -1242,8 +1267,10 @@ async def find_stories(ctx: Context, keywords: str = "", engines: list[str] | No
 
 @mcp.tool(description="Build your FACTS draft from real buyer text (free, local text processing, no AI calls). "
           "With text (pasted reviews, Q&A, comments): verbatim buyer phrases, pain points, objections (from negative "
-          "reviews), desires/outcomes, gift occasions, proof claims ONLY if present in the text, words buyers repeat, "
-          "and story angles mapped to engines; plus a FACTS.md draft (local mode with project_dir: written to "
+          "reviews, 1-3 stars), desires/outcomes, gift occasions, proof claims ONLY if present in the text, words "
+          "buyers repeat, the 'secret message' signal, and story angles mapped to engines (your STYLE.md angles "
+          "first); text may also be review-app JSON (Judge.me, Loox, Okendo, Yotpo, Stamped...). The FACTS draft is "
+          "prefilled from your active brand pack (brand, offer, rules); plus a FACTS.md draft (local mode with project_dir: written to "
           "<project_dir>/FACTS.md, or FACTS.draft.md when FACTS.md exists). Without text: a research plan with exact "
           "URLs (Amazon critical/recent reviews, Reddit, TikTok, YouTube) for your own browser/web tool; then call "
           "again with the text.")
@@ -1252,10 +1279,15 @@ async def research_product(ctx: Context, product: str = "", url: str = "", text:
     def fn(member, h):
         if not (text or "").strip():
             out = prod_mod.plan(product, url)
-            out["next"] = "collect the text from these urls, then research_product again with text=..."
+            out["next"] = ("collect the text from these urls (or the reviews app JSON: reviews_json), then "
+                           "research_product again with text=...")
             return out
-        a = prod_mod.analyze(text, product)
-        md = prod_mod.facts_md(a, product, url)
+        st_text = _style(member, project_dir if is_local() else "")
+        d_ = style_mod.defaults(st_text) if st_text else None
+        a = prod_mod.analyze(text, product, (d_ or {}).get("angles"))
+        pid = packs_mod.active(st_text) if st_text else ""
+        from .engine.scriptfmt import parse_facts
+        md = prod_mod.facts_md(a, product, url, parse_facts(packs_mod.texts(pid)["facts"]) if pid else None, pid)
         out = {**a, "facts_md": md}
         if project_dir:
             if not is_local():
@@ -1284,7 +1316,10 @@ async def research_product(ctx: Context, product: str = "", url: str = "", text:
           "shots sheet + hook strip (first 3 s), contact sheets, transcript (faster-whisper word times when installed, "
           "else speech spans), breakdown.json and BREAKDOWN.md for YOU to fill by looking at the frames: hook, setup, "
           "turn, product entry, payoff, close, who/where, engine. Returns paths + pacing stats (shots/min, avg shot, "
-          "length). Local mode only (runs on your machine, needs ffmpeg); hosted returns a plan.")
+          "length). A board ad (its Ad Library id, Ad Library link, or the video URL from a saved board) is saved "
+          "under research/breakdowns/ad-<id>/ with its brand, days live, copies and Ad Library link. Long videos: "
+          "shots sheets in pages of 60, contact sheets sampled (max 36). Local mode only (runs on your machine, needs "
+          "ffmpeg); hosted returns a plan.")
 async def breakdown_ad(ctx: Context, source: str, project_dir: str = "", slug: str = "", scene_threshold: float = 0.3,
                        transcribe: str = "auto") -> dict[str, Any]:
     def fn(member, h):
@@ -1303,6 +1338,20 @@ async def breakdown_ad(ctx: Context, source: str, project_dir: str = "", slug: s
         thr = float(scene_threshold or 0.3)
         if not 0.05 <= thr <= 0.9:
             raise ValueError("scene_threshold must be between 0.05 and 0.9")
+        from . import research_v2
+        row, rdir = research_v2.board_ad_for(member, project_dir, source)
+        if row:
+            if not row.get("video_url") or row.get("no_media"):
+                raise ValueError(f"board ad {row['id']} ({row.get('page')}) has no video in the scrape: open "
+                                 f"{row.get('ad_library_url')}, download the video yourself and pass the file path "
+                                 f"with slug=ad-{row['id']}")
+            from .engine import adlib
+            s_ = slug or f"ad-{row['id']}"
+            src = source if pathlib.Path(str(source)).expanduser().is_file() else row["video_url"]
+            out = bd_mod.run(src, project_dir, s_, thr, str(transcribe).lower(), out_dir=rdir / "breakdowns" /
+                             adlib.slug(s_), ad=adlib.ad_meta(row))
+            out["board_ad"] = adlib.ad_meta(row)
+            return out
         return bd_mod.run(source, project_dir, slug, thr, str(transcribe).lower())
     return await _call(ctx, "breakdown_ad", fn)
 

@@ -2,7 +2,7 @@
   "id": "tulas",
   "name": "Tulas",
   "product": "Tulas Morse Code Necklace",
-  "summary": "Tulas Morse Code Necklace: a name, initials or a date in tiny Morse code beads on a thin chain. Loads the product facts, the offer, brand rules (never-say list), pronunciation and 6 real product photos, plus the competitor brands to scrape (Resilia, Lymphoria, Ryze, Vera's Copper). You still pick your own story.",
+  "summary": "Tulas Morse Code Necklace: a name, initials or a date in tiny Morse code beads on a thin chain. Loads the product facts, the offer, brand rules (never-say list), pronunciation and 6 real product photos, plus the competitor brands whose drama ads to scrape (Resilia, Lymphoria, Avera, Ryze, Vera's Copper). You still pick your own story.",
   "version": "1.0",
   "photos": [
     {
@@ -50,6 +50,7 @@
   "competitor_brands": [
     "Resilia",
     "Lymphoria",
+    "Avera",
     "Ryze",
     "Vera's Copper"
   ],
@@ -58,5 +59,12 @@
     "name necklace",
     "memorial necklace",
     "personalized necklace"
-  ]
+  ],
+  "competitor_domains": {
+    "Resilia": "resilia.shop",
+    "Lymphoria": "lymphoria.co",
+    "Avera": "avera-paris.com",
+    "Ryze": "ryzesuperfoods.com",
+    "Vera's Copper": "veras-copper.com"
+  }
 }

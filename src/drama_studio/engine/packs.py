@@ -134,12 +134,20 @@ def merge_style(existing, seed, pid):
         if not body.strip():
             continue
         if section_empty(k, cur.get(k, "")):
-            cur[k] = body
+            cur[k] = style_mod.strip_edit_hints(body)
             filled.append(k)
         else:
             kept.append(k)
     text = style_mod.update(style_mod.render(cur), {"brand_product": {"Brand pack": pid}})
     return text, filled, kept
+
+
+def seed_sections(pid):
+    """The pack's STYLE seed as {section key: body} ('<edit: ...>' hints removed), for 'confirm or change' questions."""
+    try:
+        return {k: style_mod.strip_edit_hints(v) for k, v in style_mod.parse(texts(pid)["style_seed"]).items()}
+    except ValueError:
+        return {}
 
 
 # ---------------------------------------------------------------- local install into a project folder

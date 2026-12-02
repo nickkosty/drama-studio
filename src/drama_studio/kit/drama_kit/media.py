@@ -22,7 +22,12 @@ def run(cmd, **kw):
 
 
 def ffmpeg(*args, check=True):
-    r = run(["ffmpeg", "-nostdin", "-v", "error", "-y", *map(str, args)])
+    args = [str(a) for a in args]
+    if args and args[-1].lower().endswith((".jpg", ".jpeg")) and "-pix_fmt" not in args and "-c:v" not in args:
+        # full-range YUV for the mjpeg encoder: without it some inputs (or a window that decodes no frame) fail to
+        # open the encoder ("Non full-range YUV is non-standard")
+        args = args[:-1] + ["-pix_fmt", "yuvj420p", args[-1]]
+    r = run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args])
     if check and r.returncode:
         err = r.stderr.decode("utf-8", "replace") if isinstance(r.stderr, bytes) else r.stderr
         raise MediaError(f"ffmpeg failed: {err[-800:]}")

@@ -2,6 +2,20 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.8.0
+- It finds the drama ads your competitors are running and breaks them down for inspo. scrape_ads has format=drama (the default): story/drama video ads first (60 s+, 3 min+ preferred, dialogue and story signals), then candidates whose length isn't known yet; short promos, sale graphics, image ads and text-only snapshots are counted, not shown (format=all shows every ad).
+- Better ranking for drama: long-form bonuses (60 s / 3 min / 10 min), story-signal bonus, penalties for very short promos, static graphics and sale copy. The video length is read from the scrape (Meta puts it in the video URL), so long story ads rank on top before anything is downloaded. The top of the board mixes advertisers.
+- Brand lookup finds a brand's persona pages too: it searches every ad naming the brand and keeps the ones on the brand's own site, then saves the page ids and domains in research/competitors.json.
+- fetch_top picks the top drama ads across brands (1-2 per brand), measures each one, reads the transcript and skips the ones that turn out to be a pitch. With no search it uses the board you saved last: no new scrape, no credits.
+- breakdown_ad on a board ad (its id or Ad Library link) saves to research/breakdowns/ad-<id>/ with the brand, days live, copies and Ad Library link. Fixed a breakdown crash on short videos (a sliver at the end of the contact sheets). Long videos get shots sheets in pages and at most 36 contact sheets.
+- Idea cards must prove the BUY: who buys after watching, the moment that makes her want it, self or gift, and whether the product is the plot. Each card cites a competitor drama-ad breakdown, and cards are ranked by buy strength first. save_ideas also warns about product types or materials not in your FACTS and your brand pack's never-say list. review_ideas shows the buyer and trigger on every card.
+- research_product: counts 1-3 star reviews correctly, reads review-app JSON (Judge.me, Loox, Okendo, Yotpo, Stamped), keeps rating tokens out of quotes and proof, sorts happy benefits into desires (not pain points), spots the "only I know what it says" angle, uses your STYLE.md angles, and prefills the FACTS draft from your brand pack.
+- Research digest: drama-ad breakdowns come first (cited by the Ad Library link), duplicates and failed fetches are left out, pack placeholder text is never a buyer quote, and Reddit excerpts skip the "I am not OOP" headers.
+- find_stories: commas = OR, spaces = AND in keywords; engine tags need 2+ signals (max 2 per story).
+- Setup comes first in start_here; use_pack reports partly filled sections; my_style accepts action=show and asks you to keep or change the pack's audience and angles; your own target length is welcome.
+- Optional transcription: install with the drama-studio[transcribe] extra (start_here tells you when it's missing).
+- Tulas pack: competitor brands Resilia, Lymphoria, Avera, Ryze and Vera's Copper, with their sites.
+
 ## 0.7.2
 - Competitor research is brand-first: scrape_ads searches by brand name by default (keyword search mostly returned one brand's own ads with 1 copy each). Pass brands=[...] for one search per brand; the cost estimate is pages x brands.
 - scrape_ads with no search uses your saved competitor list (competitors action=save), or your brand pack's competitor brands; with none it asks you for 3-6 competitor brand names. Your own brand is left out of the results unless you ask for it.

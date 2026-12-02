@@ -187,20 +187,50 @@ def filled(text):
     return {k: not unanswered(k, s.get(k, "")) for k in KEYS}
 
 
-def questions_to_ask(text):
-    """The interview, only for what is still empty (all of it when there is no STYLE.md yet)."""
+_EDIT_LINE = re.compile(r"(?m)^\s*<edit:[^>]*>\s*$\n?")
+
+
+def strip_edit_hints(body):
+    """'<edit: ...>' helper lines are for a hand-edited template; a filled section doesn't keep them."""
+    return _EDIT_LINE.sub("", body or "").strip()
+
+
+def still_to_ask_note(key, text):
+    if key == "pacing":
+        tl = fields(parse(text).get("pacing", "")).get("target length", "")
+        return "default pace still to ask" + (f" (target length {tl} is a suggestion: the member may set their own)"
+                                               if tl else "")
+    return "still to ask"
+
+
+def questions_to_ask(text, pack_sections=None):
+    """The interview, only for what is still empty (all of it when there is no STYLE.md yet). pack_sections: the
+    active brand pack's seed ({key: body}); audience / angles still exactly as the pack set them get a 'confirm or
+    change' question."""
     if not (text or "").strip():
         return [dict(q) for q in QUESTIONS]
     todo = set(empty_sections(text))
-    tl = fields(parse(text).get("pacing", "")).get("target length", "")
+    secs = parse(text)
+    tl = fields(secs.get("pacing", "")).get("target length", "")
     out = []
     for q in QUESTIONS:
         if q["section"] not in todo:
             continue
         q = dict(q)
         if q["section"] == "pacing" and tl:
-            q.update(ask=f"Default pace? (target length is already set: {tl})", choices=["brisk", "heavy (slow, held)"])
+            q.update(ask=f"Default pace? And the target length: {tl} is set now (from your brand pack or earlier): "
+                         "keep it or give your own length.",
+                     choices=[f"brisk, keep {tl}", f"heavy (slow, held), keep {tl}", "brisk, my own length (type it)",
+                              "heavy, my own length (type it)"], target_length_now=tl)
         out.append(q)
+    seen = set()
+    for k in ("audience", "angles"):
+        pb = strip_edit_hints((pack_sections or {}).get(k, ""))
+        if pb and k not in todo and strip_edit_hints(secs.get(k, "")) == pb and k not in seen:
+            seen.add(k)
+            out.insert(0, {"section": k, "confirm": True,
+                           "ask": f"Your brand pack set {HEADING[k]} to:\n{pb}\nKeep it, or change it?",
+                           "choices": ["keep it", "change it (type yours)", "keep some (say which)"]})
     return out
 
 

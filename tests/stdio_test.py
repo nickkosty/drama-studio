@@ -343,8 +343,9 @@ async def research_v2_checks(tmp):
            "for 3-6 brands (no keyword search)", d.get("message", "")[:60])
         d = data(await c.call_tool("scrape_ads", {"query": "memorial gift", "project_dir": str(proj), "pages": 3,
                                                   "max_pages": 2}))
-        ok(d["mode"] == "brand" and d["plan"]["requests"][0]["params"].get("companyName") == "memorial gift",
-           "scrape_ads: brand (page name) search is the default mode")
+        ok(d["mode"] == "brand" and d["plan"]["requests"][0]["params"].get("query") == "memorial gift"
+           and d["plan"]["requests"][0]["endpoint"].endswith("/search/ads"),
+           "scrape_ads: brand search is the default mode (ad search by name, filtered to the brand)")
         ok(d["dry_run"] and d["plan"]["est_credits"] == 2 and not d["key_present"] and "fallback" in d
            and "facebook.com/ads/library" in d["fallback"]["urls"][0]["url"] and "credits" in d["note"],
            "scrape_ads meta: dry run by default, credit estimate, no key -> free Ad Library URLs",
@@ -375,16 +376,16 @@ async def research_v2_checks(tmp):
         d = data(await c.call_tool("scrape_ads", {"project_dir": str(proj)}))
         rq = d["plan"]["requests"]
         ok(d["dry_run"] and d.get("brands_from") == "research/competitors.json"
-           and d["queries"] == ["Other Gift Shop", "Third Store"] and rq[0]["params"].get("companyName") == "Other Gift Shop"
+           and d["queries"] == ["Other Gift Shop", "Third Store"] and rq[0]["params"].get("query") == "Other Gift Shop"
            and rq[1]["params"].get("pageId") == "333" and d["plan"]["est_credits"] == 4,
            "scrape_ads no query: scrapes the saved competitor brands (page_id when saved), cost = pages x brands")
         projp = tmp / "v2-pack"
         await c.call_tool("use_pack", {"pack": "tulas", "project_dir": str(projp)})
-        tb = ["Resilia", "Lymphoria", "Ryze", "Vera's Copper"]
+        tb = ["Resilia", "Lymphoria", "Avera", "Ryze", "Vera's Copper"]
         d = data(await c.call_tool("scrape_ads", {"project_dir": str(projp)}))
         ok(d.get("brands_from") == "brand pack" and d["queries"] == tb and d["mode"] == "brand"
-           and d["own_brand_excluded"] == ["Tulas"] and d["plan"]["est_credits"] == 8 and "2 pages x 4 brands" in d["note"],
-           "scrape_ads no query + tulas pack: the 4 pack competitor brands, own brand excluded", d.get("note", "")[:90])
+           and d["own_brand_excluded"] == ["Tulas"] and d["plan"]["est_credits"] == 10 and "2 pages x 5 brands" in d["note"],
+           "scrape_ads no query + tulas pack: the 5 pack competitor brands, own brand excluded", d.get("note", "")[:90])
         d = data(await c.call_tool("scrape_ads", {"brands": ["A Co", "B Co", "C Co"], "pages": 3, "max_pages": 3,
                                                   "project_dir": str(projp)}))
         ok(len(d["plan"]["requests"]) == 3 and d["plan"]["est_credits"] == 9 and d["queries"] == ["A Co", "B Co", "C Co"],
@@ -392,7 +393,7 @@ async def research_v2_checks(tmp):
         d = data(await c.call_tool("scrape_ads", {"query": "Tulas", "project_dir": str(projp)}))
         ok(d["own_brand_excluded"] == [] and d["queries"] == ["Tulas"], "scrape_ads query=<own brand>: allowed explicitly")
         d = data(await c.call_tool("competitors", {"project_dir": str(projp)}))
-        ok(d["brands"][:4] == tb and d["from_pack"]["brands"] == tb and "morse code necklace" in d["keywords"]
+        ok(d["brands"][:5] == tb and d["from_pack"]["brands"] == tb and "morse code necklace" in d["keywords"]
            and "brand" in d["how"][0].lower(), "competitors suggest: pack brands first, keywords secondary")
         lst = {"kind": "Listing", "data": {"children": [{"kind": "t3", "data": {
             "id": "s1", "title": "My sister called my gift cheap at the family dinner and then read the note",
@@ -426,7 +427,9 @@ async def research_v2_checks(tmp):
            and "save_ideas" in " ".join(g["instructions"]), "generate_ideas: evidence + schema + strict rules")
         eids = [e["id"] for e in g["evidence"]]
         base = {"product_role": "the proof", "cast": "two cousins, 40s", "setting": "a moving day", "length_s": 70,
-                "risk": "none"}
+                "risk": "none", "buyer": "women 35-55 buying for a cousin or herself",
+                "purchase_trigger": "she gives the matching one away", "who_it_is_for": "self + gift: a cousin",
+                "product_is_plot": True}
         cards = [{**base, "title": f"Card {i}", "engine": e, "logline": f"Fresh plot {i} about a borrowed coat and a "
                   f"missing photo album {i}", "hooks": [f"h1 {i} coat", f"h2 {i} album", f"h3 {i} question"],
                   "why": [{"point": "proof", "cite": [eids[i % len(eids)]]}]}
@@ -442,6 +445,33 @@ async def research_v2_checks(tmp):
         rv = data(await c.call_tool("review_ideas", {"project_dir": str(proj)}))
         ok(len(rv["ask"]) == 5 and rv["ask"][0]["choices"][0] == "approve" and rv["shortcut"]["max"] == 3
            and "clarify" in rv["how"], "review_ideas show: cards + buttons per card + top-3 shortcut")
+        ok(rv["cards"][0]["buyer"] and rv["cards"][0]["purchase_trigger"] and "buys when:" in rv["ask"][0]["question"]
+           and "- Buyer:" in rv["cards_md"], "review_ideas show: buyer + purchase trigger on every card")
+        # 0.8.0 e2e fixes through the MCP server
+        ms = data(await c.call_tool("my_style", {"action": "show", "project_dir": str(proj)}))
+        ok(ms.get("exists") is not None and "error" not in ms, "my_style action=show = get")
+        me = await c.call_tool("my_style", {"action": "explode", "project_dir": str(proj)})
+        etxt = json.dumps([x.text for x in me.content])
+        ok("show" in etxt and "questions" in etxt and "audience" in etxt and "pacing" in etxt,
+           "my_style unknown action: error lists the actions and the section keys for update", etxt[:120])
+        vsrc = tmp / "board-ad.mp4"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=360x640:r=24:d=3",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(vsrc)], check=True)
+        d = data(await c.call_tool("scrape_ads", {"source": "manual", "name": "inspo", "project_dir": str(proj),
+                                                  "pasted": json.dumps([{"id": "7777001", "page": "Story Brand",
+                                                                         "days": 40, "copies": 3, "video_url": str(vsrc),
+                                                                         "duration_s": 3}])}))
+        d = data(await c.call_tool("scrape_ads", {"source": "meta", "fetch_top": 1, "format": "all",
+                                                  "project_dir": str(proj)}))
+        ok(d.get("from_board", "").endswith("manual/inspo/ads.json") and d["note"].startswith("fetched from the saved")
+           and d["fetched"][0]["id"] == "7777001", "scrape_ads fetch_top without name: uses the board saved last, no "
+           "scrape", str(d)[:160])
+        bdx = data(await c.call_tool("breakdown_ad", {"source": "https://www.facebook.com/ads/library/?id=7777001",
+                                                       "project_dir": str(proj), "transcribe": "none"}))
+        bmd = pathlib.Path(bdx["breakdown_md"]).read_text()
+        ok("/research/breakdowns/ad-7777001/" in bdx["breakdown_md"] and bmd.startswith("# Breakdown: Story Brand, ad "
+           "7777001") and "40 days live" in bmd, "breakdown_ad on a board ad: research/breakdowns/ad-<id>/ + board "
+           "metadata", bdx["breakdown_md"])
         rv = data(await c.call_tool("review_ideas", {"action": "decide", "project_dir": str(proj), "decisions": [
             {"id": "I3", "decision": "approve", "note": "yes, this one"}, {"id": "I1", "decision": "reject"}]}))
         ok([x["id"] for x in rv["approved"]] == ["I3"] and "Decision: **approve**: yes, this one" in
@@ -490,7 +520,10 @@ async def main():
             "originality_check", "phone_insert", "deflash", "voice_clip", "roomtone", "final_check"} <= set(tools),
            f"stdio list_tools ({len(tools)}) incl. local edit + research tools")
         d = data(await c.call_tool("start_here", {}))
-        ok(d["mode"] == "local" and d["member"] == "local" and d["next"]["stage"] == "research", "start_here (local mode)",
+        ok(d["mode"] == "local" and d["member"] == "local" and d["next"]["stage"] == "setup"
+           and d["workflow"].startswith("setup -> research")
+           and len(d["stages"][0]["tools"]) == len(set(d["stages"][0]["tools"])), "start_here (local mode): setup -> "
+           "research, no duplicate tools",
            d["workflow"])
         ok(d["keys"] == {"kie": False, "openai": False} and "KIE_API_KEY" in d["note"],
            "start_here sees no keys, points at the env block", d["note"][:80])
@@ -524,7 +557,7 @@ async def main():
         ok(rs["current"]["tools"][:3] == ["research_product", "competitors", "scrape_ads"]
            and {"breakdown_ad", "find_stories", "research_digest", "generate_ideas", "save_ideas", "review_ideas",
                 "import_results"} <= set(rs["current"]["tools"])
-           and rs["next"]["stage"] == "setup" and rs["workflow"].startswith("research -> setup")
+           and rs["next"]["stage"] == "concept" and rs["workflow"].startswith("setup -> research")
            and "use_pack" in rs["current"]["do"] and "review_ideas" in rs["current"]["do"]
            and "drama://guide/ideation" in rs["current"]["read"],
            "start_here: research stage = the v2 flow (pack -> product -> ads -> breakdowns -> stories -> digest -> "
@@ -954,7 +987,11 @@ async def main():
         q3 = data(await c.call_tool("my_style", {"action": "questions", "project_dir": str(proj3)}))
         s3 = data(await c.call_tool("start_here", {}))
         asked3 = {x["section"] for x in q3["questions"]}
-        ok("Pacing" in up["style"]["still_empty"] and "pacing" in asked3 and "tone" not in asked3
+        ok("Pacing" not in up["style"]["still_empty"] and "Pacing" not in up["style"]["filled_from_pack"]
+           and any(x.startswith("Pacing: default pace still to ask") for x in up["style"]["partly_filled"])
+           and any(x.get("confirm") and x["section"] == "angles" for x in q3["questions"])
+           and "audience" in q3["update_keys"]
+           and "pacing" in asked3 and "tone" not in asked3
            and "audience" not in asked3 and "brand_product" not in asked3 and "look" in asked3
            and {x["section"] for x in g3["still_to_ask"]} == asked3 and "pacing" in g3["summary"]["empty"]
            and "pacing" in s3["style"]["summary"]["empty"] and "angles" in s3["style"]["summary"]["filled"],
