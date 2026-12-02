@@ -4,7 +4,7 @@ downloader, remix_plan. No network (DRAMA_STUDIO_OFFLINE=1).
 
   uv run python tests/research_test.py
 """
-import json, os, pathlib, shutil, subprocess, sys, tempfile
+import json, os, pathlib, re, shutil, subprocess, sys, tempfile
 
 os.environ["DRAMA_STUDIO_OFFLINE"] = "1"
 from drama_studio.engine import breakdown as bd, originality as orig, packs, product, stories, style  # noqa: E402
@@ -339,6 +339,17 @@ def test_packs():
     blob = " ".join(f.read_text(errors="ignore") for f in pdir.rglob("*") if f.is_file() and f.suffix in (".md", ".json"))
     names = " ".join(str(f.relative_to(pdir)) for f in pdir.rglob("*"))
     ok("carol" not in (blob + names).lower(), "no 'Carol' anywhere in packs")
+    ok(m.get("competitor_brands") == ["Resilia", "Lymphoria", "Ryze", "Vera's Copper"]
+       and len(m.get("competitor_keywords", [])) == 4, "tulas pack: 4 competitor brands + 4 keywords (secondary)")
+    claim = re.compile(r"\b14\s?k(?:t|arat)?\b|\bgold[- ]filled\b", re.I)
+    tdir = pdir / "tulas"
+    rules = (tdir / "RULES.md").read_text()
+    never = rules[rules.index("## Never say"):]
+    rest = rules[:rules.index("## Never say")] + " ".join(
+        f.read_text(errors="ignore") for f in tdir.rglob("*") if f.is_file() and f.suffix in (".md", ".json", ".html")
+        and f.name != "RULES.md")
+    ok(not claim.search(rest) and re.search(r"gold\[- \]filled", never) and "14" in never,
+       "tulas pack: no '14K' / 'gold filled' claim outside the RULES never-say list", str(claim.findall(rest)))
     ok("TOO-lus" in t["style_seed"] and "$" not in t["facts"] and "Brand pack: tulas" in t["style_seed"],
        "tulas: pronunciation in the seed, no dollar price in the facts")
     d = style.defaults(t["style_seed"])
@@ -411,6 +422,23 @@ def test_adlib():
        and pl["requests"][0]["endpoint"].endswith("/search/ads"), "plan: pages capped by max_pages, credits = pages",
        str(pl["est_credits"]))
     ok(adlib.plan(["x"], pages=99, max_pages=99)["pages_per_query"] == adlib.MAX_PAGES_CAP, "plan: hard cap 20 pages")
+    ok(adlib.DEFAULT_MODE == "brand" and adlib.plan(["Some Brand"])["requests"][0]["params"].get("companyName")
+       == "Some Brand", "plan: brand (page name) is the default mode")
+    plb = adlib.plan(["A", "B", "C", "D"], pages=2, max_pages=3)
+    ok(plb["est_credits"] == 8 and len(plb["requests"]) == 4, "plan: brands list -> one query per brand, cost = pages x "
+       "brands", str(plb["est_credits"]))
+    # brand-first defaults: saved list > pack > STYLE line; own brand never in it; none -> []
+    tb = packs.meta("tulas")["competitor_brands"]
+    q, src = adlib.default_brands(None, tb + ["Tulas"], "", ["Tulas"])
+    ok([x["q"] for x in q] == tb and src == "brand pack", "default brands: pack brands, own brand dropped")
+    q, src = adlib.default_brands({"brands": [{"name": "X Shop", "page_id": "77"}]}, tb, "", ["Tulas"])
+    ok(q == [{"q": "77", "mode": "page_id", "name": "X Shop"}] and src == "research/competitors.json",
+       "default brands: the saved competitor list wins (page_id kept)")
+    q, src = adlib.default_brands({}, [], "## My reference ads\n- Competitors to watch: Alpha, Beta; Tulas\n", ["tulas"])
+    ok([x["q"] for x in q] == ["Alpha", "Beta"] and src == "STYLE.md", "default brands: STYLE.md 'Competitors to watch'")
+    ok(adlib.default_brands(None, [], "", ["Tulas"]) == ([], ""), "default brands: none -> empty (tool asks the member)")
+    rows = [{"id": "1", "page": "Tulas Jewelry"}, {"id": "2", "page": "Resilia"}, {"id": "3", "page": "Tulasi Shop"}]
+    ok([r["id"] for r in adlib.exclude_own(rows, ["Tulas"])] == ["2", "3"], "own brand excluded from results (whole word)")
     pb = adlib.plan(["Some Brand"], "brand")["requests"][0]
     pp = adlib.plan(["12345"], "page_id")["requests"][0]
     ok(pb["params"].get("companyName") == "Some Brand" and pp["params"].get("pageId") == "12345"

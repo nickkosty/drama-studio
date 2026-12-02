@@ -145,34 +145,64 @@ def _do_fetch(rdir, saved_path, n, project_dir):
     return res
 
 
-@mcp.tool(description="Find competitor ads that are WORKING and save a ranked board (research). source: 'meta' = "
-          "Meta Ad Library via ScrapeCreators with the member's OWN key (optional, cheap: ~1 credit per page of ~30 "
-          "ads; local: `drama-studio setup`, hosted: X-ScrapeCreators-Key header). mode: keyword (default) | brand "
-          "(page/brand name) | page_id. Filters: country, active only, media_type video. dry_run=true (default) shows "
-          "the credit estimate and makes no call; max_pages caps pages per query (hard cap 20). No key: returns the "
-          "exact Meta Ad Library URLs for your own browser; paste what you find back with source='manual'. "
-          "'tiktok' = TikTok Creative Center top-ads + TikTok search URLs (no scraping). 'manual' = pasted Ad Library "
-          "links, copied ad cards ('Started running on ...', 'N ads use this creative'), video URLs or exported JSON. "
-          "Every ad is normalized (id, page, start, days live, copies, platforms, media, video/thumbnail, text, CTA, "
-          "landing, Ad Library link) and ranked by a transparent proof score (days live + copies, a 'new_and_scaling' "
-          "flag for ads launched in the last 14 days with 5+ copies, a long-form bonus for 45 s+ video) with `why` per "
-          "ad. Saved to research/ads/<source>/<slug>/ads.json + board.md. fetch_top=N (local): downloads the top N "
-          "videos and runs breakdown_ad on each (research/breakdowns/ad-<id>/) for a swipe board. Learn structure "
-          "only; never copy an ad's story.")
+def _own_and_pack(member, project_dir):
+    """(STYLE text, own brand names, active pack meta) for brand-first scraping."""
+    st, d, _ = _style_info(member, project_dir)
+    pid = packs_mod.active(st) if st else None
+    try:
+        pm = packs_mod.meta(pid) if pid else {}
+    except ValueError:
+        pm = {}
+    own = [x for x in ((d or {}).get("brand", ""), pm.get("brand", ""),
+                       ((pm.get("phone_page") or {}).get("defaults") or {}).get("brand", ""), pm.get("name", "")) if x]
+    return st, list(dict.fromkeys(own)), pm
+
+
+ASK_BRANDS = ("Which brands are your real competitors? Give me 3-6 competitor brand names (their Facebook page "
+              "names). Not sure? Run `competitors` (action=suggest) for ideas, then save them with competitors "
+              "action=save brands=[...]; scrape_ads uses that list by default. Brand search beats keyword search: a "
+              "keyword search mostly returns one brand's own ads with 1 copy each.")
+
+
+@mcp.tool(description="Find competitor ads that are WORKING and save a ranked board (research). Best results: scrape "
+          "your competitors by BRAND name (the default), and plug in your own inspo (paste links to ads you love: "
+          "source=manual, or breakdown_ad). source: 'meta' = Meta Ad Library via ScrapeCreators with the member's OWN "
+          "key (optional, cheap: ~1 credit per page of ~30 ads; local: `drama-studio setup`, hosted: "
+          "X-ScrapeCreators-Key header). mode: brand (default: page/brand name; one query per brand) | page_id | "
+          "keyword (secondary: keyword search mostly returns one brand's own ads with 1 copy each). brands=[...] = "
+          "one query per brand; cost = pages x brands. No query/brands: uses the saved competitor list "
+          "(competitors action=save), else the brand pack's competitor brands, else STYLE.md 'Competitors to watch'; "
+          "with none it asks the member for 3-6 competitor brand names (no keyword fallback). The member's own brand "
+          "is left out of results (include_own=true, or query=<own brand> explicitly, to see it). Filters: country, "
+          "active only, media_type video. dry_run=true (default) shows the credit estimate and makes no call; "
+          "max_pages caps pages per query (hard cap 20). No key: returns the exact Meta Ad Library URLs for your own "
+          "browser; paste what you find back with source='manual'. 'tiktok' = TikTok Creative Center top-ads + "
+          "TikTok search URLs (no scraping). 'manual' = pasted Ad Library links, copied ad cards ('Started running on "
+          "...', 'N ads use this creative'), video URLs or exported JSON. Every ad is normalized (id, page, start, "
+          "days live, copies, platforms, media, video/thumbnail, text, CTA, landing, Ad Library link) and ranked by a "
+          "transparent proof score (days live + copies, a 'new_and_scaling' flag for ads launched in the last 14 "
+          "days with 5+ copies, a long-form bonus for 45 s+ video) with `why` per ad. Saved to "
+          "research/ads/<source>/<slug>/ads.json + board.md. fetch_top=N (local): downloads the top N videos and "
+          "runs breakdown_ad on each (research/breakdowns/ad-<id>/) for a swipe board. Learn structure only; never "
+          "copy an ad's story.")
 async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", queries: list[str] | None = None,
-                     mode: str = "keyword", country: str = "US", pages: int = 2, max_pages: int = 3,
-                     media_type: str = "video", active_only: bool = True, dry_run: bool = True, pasted: str = "",
-                     name: str = "", top: int = 15, fetch_top: int = 0, project_dir: str = "") -> dict[str, Any]:
+                     brands: list[str] | None = None, mode: str = "brand", country: str = "US", pages: int = 2,
+                     max_pages: int = 3, media_type: str = "video", active_only: bool = True, dry_run: bool = True,
+                     include_own: bool = False, pasted: str = "", name: str = "", top: int = 15, fetch_top: int = 0,
+                     project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         src = (source or "meta").strip().lower()
         if src not in adlib.SOURCES:
             raise ValueError(f"source must be one of {', '.join(adlib.SOURCES)}")
-        md = (mode or "keyword").strip().lower()
+        md = (mode or adlib.DEFAULT_MODE).strip().lower()
         if md not in adlib.MODES:
             raise ValueError(f"mode must be one of {', '.join(adlib.MODES)}")
-        qs = [q.strip() for q in ([query] if query else []) + list(queries or []) if str(q or "").strip()]
+        bl = [str(b).strip() for b in (brands or []) if str(b or "").strip()]
+        qs = [q.strip() for q in ([query] if query else []) + list(queries or []) + bl if str(q or "").strip()]
+        qs = list(dict.fromkeys(qs))
         rdir = research_dir(member, project_dir)
-        label = name or (qs[0] if qs else "") or ("pasted" if src == "manual" else src)
+        label = name or (("competitors" if len(bl) > 1 else "") or (qs[0] if qs else "")) or (
+            "pasted" if src == "manual" else src)
         # fetch on an already-saved board
         if fetch_top and not qs and not pasted and src != "tiktok":
             saved = rdir / "ads" / src / adlib.slug(label) / "ads.json"
@@ -210,17 +240,42 @@ async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", querie
             if fetch_top and S.is_local():
                 out["fetch"] = _do_fetch(rdir, saved["ads_json"], fetch_top, project_dir)
             return out
-        # meta
-        if not qs:
-            raise ValueError("pass query (a keyword, brand/page name or page id) or queries=[...]")
+        # meta: brand-first
+        st, own, pm = _own_and_pack(member, project_dir)
+        defaulted, from_ = False, ""
+        if qs:
+            plan_qs = qs
+            inc = include_own or any(adlib.is_own(q, own) for q in qs)   # asking for your own brand = allowed
+        else:
+            plan_qs, from_ = adlib.default_brands(ideas_mod._load(rdir / "competitors.json"),
+                                                  pm.get("competitor_brands", []), st or "", own)
+            if not plan_qs:
+                return {"needs_competitors": True, "source": "meta", "credits": 0, "message": ASK_BRANDS,
+                        "own_brand": own[:1], "next": ["competitors action=suggest", "competitors action=save "
+                                                       "brands=[...]", "scrape_ads (uses the saved brands)"],
+                        "inspo": "Have ads you love? Paste their links: scrape_ads source=manual pasted=... "
+                                 "(or breakdown_ad <link>)."}
+            defaulted, inc, md = True, include_own, "brand"
+            label = name or "competitors"
         mt = "ALL" if str(media_type or "").lower() in ("", "all") else str(media_type).upper()
-        pl = adlib.plan(qs, md, country, pages, max_pages, mt, active_only)
+        pl = adlib.plan(plan_qs, md, country, pages, max_pages, mt, active_only)
         key = (h.get(SC_HEADER) or "").strip()
-        fb = adlib.fallback(qs, md, country, media_type)
+        fb = adlib.fallback(plan_qs, md, country, media_type)
+        names = [q["name"] if isinstance(q, dict) else q for q in plan_qs]
+        scope = {"mode": md, "queries": names, "own_brand_excluded": [] if inc else own[:1]}
+        if defaulted:
+            scope["brands_from"] = from_
+        if md == "keyword":
+            scope["tip"] = ("keyword search mostly returns one brand's own ads with 1 copy each; scrape competitors by "
+                            "brand name for proof (mode=brand, brands=[...])")
+        unit = ("query" if len(plan_qs) == 1 else "queries") if md == "keyword" else (
+            ("brand" if len(plan_qs) == 1 else "brands") if md == "brand" else ("page" if len(plan_qs) == 1 else "pages"))
         if S._dry(dry_run):
             out = {"dry_run": True, "source": "meta", "plan": pl, "key_present": bool(key), "_provider": "scrapecreators",
-                   "note": (f"No call made. Live run: ~{pl['est_credits']} ScrapeCreators credits for up to "
-                            f"~{pl['est_ads']} ads. Show this to the member, then dry_run=false.")}
+                   **scope,
+                   "note": (f"No call made. Live run: ~{pl['est_credits']} ScrapeCreators credits ({pl['pages_per_query']}"
+                            f" pages x {len(plan_qs)} {unit}) for up to ~{pl['est_ads']} ads. Show this to the member, "
+                            "then dry_run=false.")}
             if not key:
                 out["no_key"] = ("no ScrapeCreators key: free path below (your own browser + paste), or the member adds "
                                  "the optional key (" + (f"run once: {__import__('drama_studio.keys', fromlist=['x']).SETUP_CMD}"
@@ -229,21 +284,28 @@ async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", querie
             return out
         if not key:
             return {"error": "refused", "reason": S._missing("scrapecreators") + " Or use the free path in `fallback`.",
-                    "fallback": fb, "plan": pl, "_provider": "scrapecreators"}
+                    "fallback": fb, "plan": pl, "_provider": "scrapecreators", **scope}
         raw_dir = rdir / "ads" / "meta" / adlib.slug(label) / "raw"
         got = adlib.pull(key, pl, raw_dir)
         rows = adlib.normalize(got["raw"])
-        saved = adlib.save(rows, rdir, "meta", label, {"queries": qs, "mode": md, "country": country,
-                                                       "credits_charged": got["credits_charged"], "calls": got["calls"]},
+        dropped = 0
+        if not inc and own:
+            kept = adlib.exclude_own(rows, own)
+            dropped, rows = len(rows) - len(kept), kept
+        saved = adlib.save(rows, rdir, "meta", label, {"queries": names, "mode": md, "country": country,
+                                                       "credits_charged": got["credits_charged"], "calls": got["calls"],
+                                                       "own_brand_excluded": scope["own_brand_excluded"]},
                            top)
         doc = json.loads(pathlib.Path(saved["ads_json"]).read_text())
         out = {"source": "meta", "calls": got["calls"], "credits_charged": got["credits_charged"],
-               "errors": [S._scrub(e, h) for e in got["errors"]], "count": saved["count"],
+               "errors": [S._scrub(e, h) for e in got["errors"]], "count": saved["count"], **scope,
+               "own_ads_dropped": dropped,
                "saved": {k: _where(v) if k != "count" else v for k, v in saved.items()}, "top": _summ(doc["ads"], top),
                "new_and_scaling": [r["id"] for r in doc["ads"] if "new_and_scaling" in r.get("flags", [])][:10],
                "_provider": "scrapecreators",
                "next": ("show the member the top of board.md; fetch_top=3-5 (local) breaks the best videos down; "
-                        "media URLs expire in a few days, so fetch soon")}
+                        "media URLs expire in a few days, so fetch soon. Plug in their own inspo too: scrape_ads "
+                        "source=manual pasted=<links to ads they love>")}
         if fetch_top:
             out["fetch"] = (_do_fetch(rdir, saved["ads_json"], fetch_top, project_dir) if S.is_local() else
                             {"local_only": True, "plan": "breakdown_ad each video_url in local mode"})
@@ -266,12 +328,13 @@ def _keywords(product, category, extra, pack_kw, occasions):
     return list(dict.fromkeys(out))[:16]
 
 
-@mcp.tool(description="Competitor list helper (research). action=suggest: give product and/or category; returns "
-          "search keywords (product + category + generic buyer modifiers + occasions from your research_product + "
-          "a brand pack's competitor keywords) and advertisers to check: the pages that show up most in the ads you "
-          "already saved with scrape_ads (run keyword searches first, then call again). action=save: brands=[names or "
-          "{name, page_id}] + keywords -> research/competitors.json and a 'Competitors to watch' line in STYLE.md "
-          "(My reference ads). Then scrape_ads mode=brand / page_id per competitor. Free.")
+@mcp.tool(description="Competitor list helper (research). action=suggest: returns competitor BRANDS to scrape first "
+          "(the brand pack's competitor brands, then your saved list, then the advertisers that show up most in ads "
+          "you already saved), plus secondary search keywords (product + category + buyer modifiers + occasions from "
+          "research_product + a pack's competitor keywords). action=save: brands=[names or {name, page_id}] + "
+          "keywords -> research/competitors.json and a 'Competitors to watch' line in STYLE.md (My reference ads); "
+          "scrape_ads with no query then scrapes exactly these brands. Best results: scrape competitors by brand "
+          "name, and plug in your own inspo (scrape_ads source=manual / breakdown_ad). Free.")
 async def competitors(ctx: Context, action: str = "suggest", product: str = "", category: str = "",
                       brands: list[Any] | None = None, keywords: list[str] | None = None,
                       project_dir: str = "") -> dict[str, Any]:
@@ -279,27 +342,38 @@ async def competitors(ctx: Context, action: str = "suggest", product: str = "", 
         a = (action or "suggest").strip().lower()
         rdir = research_dir(member, project_dir)
         st, d, _ = _style_info(member, project_dir)
-        own = {x.lower() for x in ((d or {}).get("brand", ""),) if x}
-        pid = packs_mod.active(st) if st else None
-        pack_kw = packs_mod.meta(pid).get("competitor_keywords", []) if pid else []
+        _, own_l, pm = _own_and_pack(member, project_dir)
+        own = {x.lower() for x in own_l}
+        pack_kw = pm.get("competitor_keywords", [])
+        pack_br = [b for b in pm.get("competitor_brands", []) if not adlib.is_own(b, own_l)]
         cf = rdir / "competitors.json"
         if a == "suggest":
             pr = ideas_mod._load(rdir / "product.json") or {}
             occ = [o["occasion"] for o in pr.get("gift_occasions", [])]
             prod = product or (d or {}).get("product", "") or pr.get("product", "")
             kws = _keywords(prod, category, keywords, pack_kw, occ)
-            if not kws:
-                raise ValueError("pass product and/or category (or keywords)")
-            pages = [p for p in adlib.page_counts(rdir) if p["page"].lower() not in own]
-            return {"keywords": kws, "from_pack": pack_kw, "advertisers_seen": pages,
-                    "saved": ideas_mod._load(cf),
-                    "how": ["Run scrape_ads mode=keyword for 3-6 of these keywords (dry_run first; or the free URLs + "
-                            "source=manual).",
-                            "advertisers_seen then lists the pages that show up most: those are the brands to watch "
-                            "(check each is really a competitor, not a marketplace or a media page).",
-                            "Save them: competitors action=save brands=[...] keywords=[...]; then scrape_ads "
-                            "mode=page_id (exact) or mode=brand per competitor."],
-                    "free_urls": [u for k in kws[:4] for u in adlib.meta_urls(k)]}
+            saved = ideas_mod._load(cf)
+            pages = [p for p in adlib.page_counts(rdir) if p["page"].lower() not in own
+                     and not adlib.is_own(p["page"], own_l)]
+            br = list(dict.fromkeys(pack_br + [x["name"] for x in (saved or {}).get("brands", [])
+                                               if not adlib.is_own(x["name"], own_l)]))
+            if not kws and not br:
+                raise ValueError("pass product and/or category (or keywords), or name 3-6 competitor brands and save "
+                                 "them: competitors action=save brands=[...]")
+            how = ["Scrape by BRAND first: scrape_ads brands=[...] (dry_run first; or the free URLs + source=manual). "
+                   "Brand search shows what each competitor keeps running and copies; keyword search mostly returns "
+                   "one brand's own ads with 1 copy each.",
+                   "Save the real competitors: competitors action=save brands=[...]; scrape_ads with no query then "
+                   "uses that list.",
+                   "Plug in your own inspo too: paste links to ads you love (scrape_ads source=manual pasted=..., or "
+                   "breakdown_ad <link>). The tool learns structure from them, you keep your own story."]
+            if not br:
+                how.insert(0, "No competitor brands yet: ask the member for 3-6 competitor brand names (or run 1-2 "
+                              "keyword searches, mode=keyword, and pick real brands from advertisers_seen).")
+            return {"brands": br, "from_pack": {"brands": pack_br, "keywords": pack_kw}, "keywords": kws,
+                    "advertisers_seen": pages, "saved": saved, "how": how,
+                    "free_urls": [u for b in br[:4] for u in adlib.meta_urls(b, "brand")] or
+                                 [u for k in kws[:4] for u in adlib.meta_urls(k, "keyword")]}
         if a == "save":
             bl = []
             for b in brands or []:
@@ -324,7 +398,8 @@ async def competitors(ctx: Context, action: str = "suggest", product: str = "", 
             new = style_mod.update(st or style_mod.template(), {"references": fields})
             S._style_save(member, project_dir if S.is_local() else "", new)
             return {"ok": True, "saved": _where(cf), "competitors": doc, "style": "My reference ads: Competitors to "
-                    "watch + search keywords", "next": [f"scrape_ads mode={'page_id' if x['page_id'] else 'brand'} "
+                    "watch + search keywords", "scrape_default": "scrape_ads with no query now scrapes these brands",
+                    "next": [f"scrape_ads mode={'page_id' if x['page_id'] else 'brand'} "
                                                         f"query='{x['page_id'] or x['name']}' (dry_run first)"
                                                         for x in doc["brands"][:6]]}
         raise ValueError("action must be suggest | save")

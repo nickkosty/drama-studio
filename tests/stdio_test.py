@@ -337,8 +337,14 @@ async def research_v2_checks(tmp):
         tools = {t.name for t in (await c.list_tools()).tools}
         ok({"scrape_ads", "competitors", "research_digest", "import_results", "generate_ideas", "save_ideas",
             "review_ideas"} <= tools, "stdio list_tools has the research v2 tools")
+        d = data(await c.call_tool("scrape_ads", {"project_dir": str(proj)}))
+        ok(d.get("needs_competitors") and "3-6 competitor brand names" in d["message"] and "competitors" in d["message"]
+           and d["credits"] == 0 and "plan" not in d, "scrape_ads no query + no competitor brands: asks the member "
+           "for 3-6 brands (no keyword search)", d.get("message", "")[:60])
         d = data(await c.call_tool("scrape_ads", {"query": "memorial gift", "project_dir": str(proj), "pages": 3,
                                                   "max_pages": 2}))
+        ok(d["mode"] == "brand" and d["plan"]["requests"][0]["params"].get("companyName") == "memorial gift",
+           "scrape_ads: brand (page name) search is the default mode")
         ok(d["dry_run"] and d["plan"]["est_credits"] == 2 and not d["key_present"] and "fallback" in d
            and "facebook.com/ads/library" in d["fallback"]["urls"][0]["url"] and "credits" in d["note"],
            "scrape_ads meta: dry run by default, credit estimate, no key -> free Ad Library URLs",
@@ -366,6 +372,28 @@ async def research_v2_checks(tmp):
         ok(d["ok"] and (proj / "research" / "competitors.json").is_file() and "Competitors to watch: Other Gift Shop, "
            "Third Store" in st and "mode=page_id query='333'" in " ".join(d["next"]),
            "competitors save: research/competitors.json + STYLE.md line")
+        d = data(await c.call_tool("scrape_ads", {"project_dir": str(proj)}))
+        rq = d["plan"]["requests"]
+        ok(d["dry_run"] and d.get("brands_from") == "research/competitors.json"
+           and d["queries"] == ["Other Gift Shop", "Third Store"] and rq[0]["params"].get("companyName") == "Other Gift Shop"
+           and rq[1]["params"].get("pageId") == "333" and d["plan"]["est_credits"] == 4,
+           "scrape_ads no query: scrapes the saved competitor brands (page_id when saved), cost = pages x brands")
+        projp = tmp / "v2-pack"
+        await c.call_tool("use_pack", {"pack": "tulas", "project_dir": str(projp)})
+        tb = ["Resilia", "Lymphoria", "Ryze", "Vera's Copper"]
+        d = data(await c.call_tool("scrape_ads", {"project_dir": str(projp)}))
+        ok(d.get("brands_from") == "brand pack" and d["queries"] == tb and d["mode"] == "brand"
+           and d["own_brand_excluded"] == ["Tulas"] and d["plan"]["est_credits"] == 8 and "2 pages x 4 brands" in d["note"],
+           "scrape_ads no query + tulas pack: the 4 pack competitor brands, own brand excluded", d.get("note", "")[:90])
+        d = data(await c.call_tool("scrape_ads", {"brands": ["A Co", "B Co", "C Co"], "pages": 3, "max_pages": 3,
+                                                  "project_dir": str(projp)}))
+        ok(len(d["plan"]["requests"]) == 3 and d["plan"]["est_credits"] == 9 and d["queries"] == ["A Co", "B Co", "C Co"],
+           "scrape_ads brands=[3]: one query per brand, cost = 3 pages x 3 brands")
+        d = data(await c.call_tool("scrape_ads", {"query": "Tulas", "project_dir": str(projp)}))
+        ok(d["own_brand_excluded"] == [] and d["queries"] == ["Tulas"], "scrape_ads query=<own brand>: allowed explicitly")
+        d = data(await c.call_tool("competitors", {"project_dir": str(projp)}))
+        ok(d["brands"][:4] == tb and d["from_pack"]["brands"] == tb and "morse code necklace" in d["keywords"]
+           and "brand" in d["how"][0].lower(), "competitors suggest: pack brands first, keywords secondary")
         lst = {"kind": "Listing", "data": {"children": [{"kind": "t3", "data": {
             "id": "s1", "title": "My sister called my gift cheap at the family dinner and then read the note",
             "selftext": "Turns out she had been jealous for years.", "score": 900, "num_comments": 400,

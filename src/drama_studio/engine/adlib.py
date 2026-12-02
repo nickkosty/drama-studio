@@ -6,6 +6,9 @@ Sources
   manual   the member pastes Ad Library links / URLs / exported JSON / copied Ad Library cards -> normalized.
 No key: exact Meta Ad Library URLs for the agent's browser tools, then paste the results back as `manual`.
 
+Search by BRAND (page name) first: a keyword search mostly returns one brand's own ads with 1 copy each, which says
+little about what competitors scale. Keyword mode stays available as a secondary probe.
+
 Ranking (Meta hides spend for commercial ads, so proof comes from what is public):
   days live   an ad still running after weeks is paying for itself
   copies      collation_count: how many ads share this creative + text (brands duplicate what scales)
@@ -26,7 +29,8 @@ DEFAULT_PAGES = 2
 NEW_DAYS, NEW_COPIES = 14, 5
 LONG_FORM_S = 45
 SOURCES = ("meta", "tiktok", "manual")
-MODES = ("keyword", "page_id", "brand")
+MODES = ("brand", "page_id", "keyword")   # brand (page/brand name) is the default
+DEFAULT_MODE = "brand"
 
 
 class NoKey(Exception):
@@ -68,7 +72,7 @@ def ad_library_link(ad_id):
 
 # ---------------------------------------------------------------- free URLs (no key)
 
-def meta_urls(query="", mode="keyword", country="US", media_type="video", active=True):
+def meta_urls(query="", mode=DEFAULT_MODE, country="US", media_type="video", active=True):
     """Exact Meta Ad Library URLs for the agent's own browser tools."""
     q = str(query or "").strip()
     base = "https://www.facebook.com/ads/library/?"
@@ -101,8 +105,9 @@ def tiktok_urls(query="", country="US"):
     ]
 
 
-def fallback(queries, mode="keyword", country="US", media_type="video"):
-    urls = [u for q in queries for u in meta_urls(q, mode, country, media_type)]
+def fallback(queries, mode=DEFAULT_MODE, country="US", media_type="video"):
+    urls = [u for q in queries for u in (meta_urls(q.get("q"), q.get("mode") or mode, country, media_type)
+                                         if isinstance(q, dict) else meta_urls(q, mode, country, media_type))]
     return {"urls": urls, "how": [
         "Open each url with your own browser tool (the member's logged-in browser works best).",
         "For each promising video ad copy: the ad's Library ID or 'See ad details' link, the advertiser, the "
@@ -113,14 +118,19 @@ def fallback(queries, mode="keyword", country="US", media_type="video"):
 
 # ---------------------------------------------------------------- ScrapeCreators (paid, member's key)
 
-def plan(queries, mode="keyword", country="US", pages=DEFAULT_PAGES, max_pages=DEFAULT_PAGES, media_type="VIDEO",
+def plan(queries, mode=DEFAULT_MODE, country="US", pages=DEFAULT_PAGES, max_pages=DEFAULT_PAGES, media_type="VIDEO",
          active=True):
+    """One request per query (a query may be {"q", "mode"} to override the mode, e.g. a saved page_id).
+    Cost = pages x queries."""
     pages = max(1, min(int(pages or 1), int(max_pages or 1), MAX_PAGES_CAP))
     reqs = []
     for q in queries:
-        if mode == "page_id":
+        md = mode
+        if isinstance(q, dict):
+            q, md = q.get("q"), (q.get("mode") or mode)
+        if md == "page_id":
             ep, p = EP_COMPANY_ADS, {"pageId": q}
-        elif mode == "brand":
+        elif md == "brand":
             ep, p = EP_COMPANY_ADS, {"companyName": q}
         else:
             ep, p = EP_SEARCH_ADS, {"query": q, "search_type": "keyword_unordered"}
@@ -499,7 +509,7 @@ def load_all(research_dir):
 
 
 def page_counts(research_dir):
-    """Advertisers that show up most across saved keyword results (for competitor suggestions)."""
+    """Advertisers that show up most across saved results (for competitor suggestions)."""
     c, best = collections.Counter(), {}
     for f, doc in load_all(research_dir):
         for a in doc.get("ads", []):
@@ -509,6 +519,53 @@ def page_counts(research_dir):
                 if a.get("page_id"):
                     best[p] = a["page_id"]
     return [{"page": p, "ads_seen": n, "page_id": best.get(p, "")} for p, n in c.most_common(15)]
+
+
+# ---------------------------------------------------------------- competitor brands (brand-first default)
+
+def _norm(s):
+    return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
+
+
+def is_own(page, own):
+    """True when an advertiser/page name is the member's own brand (whole-word match, case-insensitive)."""
+    p = f" {_norm(page)} "
+    return any(o and f" {o} " in p for o in (_norm(x) for x in (own or [])))
+
+
+def exclude_own(rows, own):
+    return [r for r in rows if not is_own(r.get("page") or r.get("query"), own)]
+
+
+def brands_from_style(style_text):
+    """STYLE.md 'My reference ads' -> 'Competitors to watch: A, B, C' line -> [A, B, C]."""
+    for line in (style_text or "").splitlines():
+        m = re.match(r"^\s*[-*]?\s*competitors to watch\s*:\s*(.+)$", line, re.I)
+        if m:
+            return [x.strip() for x in re.split(r"[,;]", re.sub(r"<[^>]*>", "", m.group(1))) if x.strip()]
+    return []
+
+
+def default_brands(saved=None, pack_brands=None, style_text="", own=None):
+    """Competitor brands for a no-query scrape: saved competitors.json, else the active pack, else the STYLE.md line.
+    -> ([{"q", "mode"}], from). The member's own brand is never in the list."""
+    cands = []
+    for b in (saved or {}).get("brands", []) if isinstance(saved, dict) else []:
+        if isinstance(b, dict) and b.get("name"):
+            cands.append(({"q": b["page_id"], "mode": "page_id", "name": b["name"]} if b.get("page_id") else
+                          {"q": b["name"], "mode": "brand", "name": b["name"]}))
+    src = "research/competitors.json"
+    if not cands:
+        cands, src = [{"q": b, "mode": "brand", "name": b} for b in pack_brands or [] if str(b).strip()], "brand pack"
+    if not cands:
+        cands, src = [{"q": b, "mode": "brand", "name": b} for b in brands_from_style(style_text)], "STYLE.md"
+    out, seen = [], set()
+    for c in cands:
+        k = _norm(c["name"])
+        if k and k not in seen and not is_own(c["name"], own):
+            seen.add(k)
+            out.append(c)
+    return out, (src if out else "")
 
 
 # ---------------------------------------------------------------- fetch_top: download + breakdown

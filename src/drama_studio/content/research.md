@@ -11,6 +11,8 @@ script_check -> Stop 1
 Everything lands in `<project>/research/` (ads, breakdowns, stories, product, results, DIGEST.md, IDEAS.md). The
 ideas part is its own guide: `drama://guide/ideation`.
 
+Best results: scrape your competitors by brand name, and plug in your own inspo (paste links to ads you love; breakdown_ad / scrape_ads source=manual). The tool learns structure from them, you keep your own story.
+
 ## 0. Setup first
 Brand pack if there is one (`use_pack`), then the STYLE.md interview (`my_style`). The research reads both.
 
@@ -54,11 +56,15 @@ the plot, hook idea types). Pick the engine where the product can do a real job 
 gift that turns the room, the answer to the objection. Prefer an engine your competitors are not already using.
 
 ## 5. Competitor ads that are working (competitors + scrape_ads)
-1. `competitors product="<product>" category="<category>"` returns search keywords (and a brand pack's competitor
-   keywords). After a first keyword search it also lists the advertisers that show up most: check them and save the
-   real competitors with `competitors action=save brands=[...] keywords=[...]`.
+1. **Scrape by brand, not keyword.** A keyword search mostly returns one brand's own ads with 1 copy each, which says
+   little. `competitors` (action=suggest) lists competitor brands first (a brand pack's competitor brands, your saved
+   list, the advertisers seen in boards you already saved) plus secondary keywords. No brands yet? Ask the member for
+   3-6 competitor brand names. Save them with `competitors action=save brands=[...]`: `scrape_ads` with no query then
+   scrapes exactly those brands (one query per brand; cost = pages x brands). Your own brand is left out of the
+   results (`include_own=true`, or query your own brand explicitly, to see it).
 2. **With the optional ScrapeCreators key** (`drama-studio setup` locally, `X-ScrapeCreators-Key` hosted):
-   `scrape_ads source=meta query="<keyword>"` (or `mode=brand query="<page name>"`, `mode=page_id query=<id>`).
+   `scrape_ads brands=["<brand>", ...]` (mode=brand is the default; `mode=page_id query=<id>` is exact;
+   `mode=keyword query="<keyword>"` is a secondary probe).
    It is a dry run first: show the member the credit estimate (~1 credit per page of ~30 ads; `max_pages` caps it),
    then `dry_run=false`. Active ads, video only, country US by default.
 3. **Free path, no key:** the same call returns the exact Meta Ad Library URLs. Open them with your own browser

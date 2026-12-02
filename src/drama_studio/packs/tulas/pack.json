@@ -2,7 +2,7 @@
   "id": "tulas",
   "name": "Tulas",
   "product": "Tulas Morse Code Necklace",
-  "summary": "Tulas Morse Code Necklace: a name, initials or a date in tiny Morse code beads on a thin chain. Loads the product facts, the offer, brand rules (never-say list), pronunciation and 6 real product photos. You still pick your own story.",
+  "summary": "Tulas Morse Code Necklace: a name, initials or a date in tiny Morse code beads on a thin chain. Loads the product facts, the offer, brand rules (never-say list), pronunciation and 6 real product photos, plus the competitor brands to scrape (Resilia, Lymphoria, Ryze, Vera's Copper). You still pick your own story.",
   "version": "1.0",
   "photos": [
     {
@@ -47,6 +47,12 @@
       "color3": "Silver"
     }
   },
+  "competitor_brands": [
+    "Resilia",
+    "Lymphoria",
+    "Ryze",
+    "Vera's Copper"
+  ],
   "competitor_keywords": [
     "morse code necklace",
     "name necklace",

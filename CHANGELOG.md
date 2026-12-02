@@ -2,6 +2,13 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.7.2
+- Competitor research is brand-first: scrape_ads searches by brand name by default (keyword search mostly returned one brand's own ads with 1 copy each). Pass brands=[...] for one search per brand; the cost estimate is pages x brands.
+- scrape_ads with no search uses your saved competitor list (competitors action=save), or your brand pack's competitor brands; with none it asks you for 3-6 competitor brand names. Your own brand is left out of the results unless you ask for it.
+- competitors suggests brands first (a brand pack's brands on top); keywords are secondary.
+- Tulas pack: adds 4 competitor brands to scrape.
+- Best results: scrape your competitors by brand name, and plug in your own inspo (paste links to ads you love; breakdown_ad / scrape_ads source=manual). The tool learns structure from them, you keep your own story.
+
 ## 0.7.1
 - voice_clip keeps the clip inside the speaker's time range (within=), so no other voice leaks in at the edges.
 

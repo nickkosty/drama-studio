@@ -45,7 +45,7 @@ def is_local():
 INSTRUCTIONS = """drama-studio teaches the drama-ad method and gives production tools so the member builds their OWN ad.
 Call `start_here` first (it returns the workflow and which tool to call next). The tools are the workflow; the
 member's STYLE.md is their taste (my_style: fill it with them at setup, log their results so it grows). Research
-first (free): research_product, competitors + scrape_ads (competitor ads: Meta Ad Library with the member's optional
+first (free): research_product, competitors + scrape_ads (competitor ads by brand name: Meta Ad Library with the member's optional
 X-ScrapeCreators-Key, or free URLs + paste), find_stories, breakdown_ad (runs locally), research_digest, then the ideas
 loop (generate_ideas -> save_ideas -> review_ideas: the member picks with buttons), import_results for their past
 results, remix_plan, originality_check; every member ends up with their own story. Brand packs (list_packs, use_pack) load a brand's facts, offer, rules and real product
@@ -63,7 +63,7 @@ LOCAL_INSTRUCTIONS = """drama-studio (local) teaches the drama-ad method and giv
 OWN ad, on their own machine. Call `start_here` first (it returns the workflow and which tool to call next). The tools
 are the workflow; the member's STYLE.md is their taste (my_style: fill it with them at setup, log their results so it
 grows; the tools read it for pace, look, music, claims and preferred angles). Research first (free; drama://guide/research):
-research_product, competitors + scrape_ads (competitor ads: Meta Ad Library via the member's optional ScrapeCreators key
+research_product, competitors + scrape_ads (competitor ads by brand name: Meta Ad Library via the member's optional ScrapeCreators key
 from `drama-studio setup`, or free Ad Library URLs + paste; fetch_top breaks the best down), find_stories,
 breakdown_ad, research_digest (one cited evidence brief in <project>/research/), then the ideas loop: generate_ideas ->
 save_ideas -> review_ideas (the member approves / tweaks / rejects with buttons; approved ideas feed the script),
@@ -263,18 +263,23 @@ def _style_save(member, project_dir, text):
 
 # ---------------------------------------------------------------- method / start here
 
+RESEARCH_TIP = ("Best results: scrape your competitors by brand name, and plug in your own inspo (paste links to ads you "
+                "love; breakdown_ad / scrape_ads source=manual). The tool learns structure from them, you keep your own "
+                "story.")
+
 STAGES = [
     {"stage": "research", "do": "Research flow (free; the optional ScrapeCreators key only speeds up step 3; "
      "drama://guide/research): 1) setup first if not done: use_pack (brand pack) + the STYLE.md interview (my_style). "
-     "2) research_product: real buyer words -> FACTS draft. 3) competitors (keywords + brands to watch) -> scrape_ads "
-     "source=meta (dry_run first: show the member the credit estimate, then dry_run=false) or, without a key, the free "
+     "2) research_product: real buyer words -> FACTS draft. 3) competitors (brands to watch first; pack brands come "
+     "first) -> scrape_ads by brand name (the default; no query = the saved/pack competitor brands; none = ask the "
+     "member for 3-6 competitor brand names) source=meta (dry_run first: show the member the credit estimate, then dry_run=false) or, without a key, the free "
      "Meta Ad Library URLs in your browser -> scrape_ads source=manual pasted=...; TikTok: source=tiktok. 4) Fetch + "
      "break down the top 3-5 (scrape_ads fetch_top=3 locally, or breakdown_ad each) and fill each BREAKDOWN.md by "
      "looking at the frames. 5) find_stories (pass project_dir so they are saved). 6) research_digest (one cited "
      "evidence brief; import_results first if the member has past results). 7) generate_ideas -> write the cards -> "
      "save_ideas (validates citations, engine spread, originality). 8) review_ideas: the member approves / tweaks / "
      "rejects with buttons. Approved ideas feed the script stage. Keep structure and pacing only; every story, person, "
-     "setting and line is the member's own.",
+     "setting and line is the member's own. " + RESEARCH_TIP,
      "tools": ["research_product", "competitors", "scrape_ads", "breakdown_ad", "find_stories", "research_digest",
                "import_results", "generate_ideas", "save_ideas", "review_ideas"], "member_stop": False,
      "read": ["drama://guide/research", "drama://guide/ideation", "drama://story-engines"]},
