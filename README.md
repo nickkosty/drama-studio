@@ -6,7 +6,21 @@ You talk to your AI like normal. It uses these tools and walks you through every
 **You need:** a Mac or Windows PC, a **Claude** (Pro or Max) or **ChatGPT** subscription, and a
 [Kie.ai](https://kie.ai) account with credits ($10 is plenty to start). Other AI apps work too (see [Other apps](#other-apps)).
 
-## Setup (about 10 minutes)
+## Easiest setup: let your AI do it
+
+Open **Claude Code** (or ChatGPT/Codex, or any AI that can use your Terminal) and paste this:
+
+```
+Set me up with drama-studio: https://github.com/nickkosty/drama-studio
+Follow SETUP_FOR_AI.md in that repo and guide me step by step.
+```
+
+It checks what you already have, installs the rest, and tells you when you need to click or log in. Never paste your
+keys into the chat; it will have you type the Kie key into a hidden prompt.
+
+Prefer doing it yourself? Follow the steps below.
+
+## Setup by hand (about 10 minutes)
 
 Do these in order. Every command goes in **Terminal** (Mac: press Cmd+Space, type Terminal). Paste one at a time
 and press Enter. Copy commands from this page, not from Discord (Discord breaks the links).
