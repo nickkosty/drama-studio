@@ -336,8 +336,8 @@ def test_packs():
     ok(all(t[k].strip() for k in ("facts", "style_seed", "rules")), "FACTS.md, STYLE.seed.md, RULES.md present")
     ph = packs.photos("tulas")
     size = sum(p["path"].stat().st_size for p in ph)
-    ok(len(ph) == 6 and all(p["shows"] and p["path"].suffix == ".jpg" for p in ph) and size < 3e6,
-       "6 described JPEG photos, total under 3 MB", f"{size / 1e6:.2f} MB")
+    ok(len(ph) == 8 and all(p["shows"] and p["path"].suffix == ".jpg" for p in ph) and size < 3e6,
+       "8 described JPEG photos, total under 3 MB", f"{size / 1e6:.2f} MB")
     from PIL import Image
     ok(all(max(Image.open(p["path"]).size) <= 1600 and not Image.open(p["path"]).getexif() for p in ph),
        "photos max 1600 px, no EXIF metadata")

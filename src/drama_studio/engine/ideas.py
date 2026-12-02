@@ -344,7 +344,7 @@ def _expiring(u):
 def digest_md(dg):
     L = ["# Research digest", "", f"Built {dg['built']}. Every item has a citation (file path / URL). Idea cards cite "
          "these ids.", ""]
-    titles = {"breakdown": "Drama-ad breakdowns (primary inspo: every idea cites one)",
+    titles = {"breakdown": "Drama-ad breakdowns (primary inspo)",
               "ad": "Top competitor ads (proof = days live + copies; drama first, promos filtered)",
               "story": "Top real stories (inspiration only)", "buyer_quote": "Buyer words",
               "objection": "Objections", "pain_point": "Pain points", "result": "Your results"}

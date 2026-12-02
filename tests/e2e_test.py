@@ -143,7 +143,7 @@ async def main():
             ok(any(p["id"] == "tulas" for p in lp["packs"]), "list_packs (hosted) has tulas")
             up = data(await c.call_tool("use_pack", {"pack": "tulas"}))
             ok(up.get("ok") and "- Brand: Tulas" in up["facts_md"] and "Brand pack: tulas" in up["style_seed_md"]
-               and "## Never say" in up["rules_md"] and len(up["photos"]) == 6
+               and "## Never say" in up["rules_md"] and len(up["photos"]) == 8
                and all(p["url"].startswith(f"{base}/packs/tulas/photos/") and p["shows"] for p in up["photos"]),
                "use_pack (hosted): texts + photo download URLs", up.get("error", ""))
             r = httpx2.get(up["photos"][0]["url"])

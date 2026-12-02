@@ -2,6 +2,26 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.8.3
+
+- Phone order is now the whole order: `[phone]` makes one screen recording (pick the color you asked for, type the
+  name on the keyboard, set the quantity, Add to cart, cart, Checkout, Place order, Order confirmed) with touch dots.
+  Free, ~7-8 s. No price or review count unless you ask.
+- `[phone in-hand]`: the order on her own phone. build_phone_hold_prompt gives one green-screen take (paid, in the
+  estimate); the new free phone_composite keys the green screen and lays the order in.
+- Estimate shows the approved budget next to a new estimate when they differ.
+- Video prompts: one shot per speaker, a silent reaction shot for actions after the last line, no "two-shot" for one
+  person, no gesture ban that fights the action, start positions that allow standing up, packaging described when
+  the script mentions a pouch or box, a split point when a beat is too long for the model.
+- render_clip: pad_ref auto/true/false, uploads retry on SSL errors, a re-submit says "already submitted" with the
+  task id; failed tool calls are marked as errors. task_status shows Kie's state and time since submit.
+- Character prompts drop role words (wife, Mark's mother) and "flat stomach / not pregnant" (a long loose top
+  instead).
+- Tulas pack: clean necklace and pouch photos, labeled photos never used as refs, pouch description.
+- Captions: never two speakers in one cue, no cue under 0.7 s, plain-list cues files work, posting-size encode.
+  sync_check passes at 1 frame. voice_clip goes down to 1 s and can join short lines. words drops whisper's
+  invented "Thank you" on silence. script_check honors [Ns] tags.
+
 ## 0.8.2
 
 - Ideas: one short brief instead of long rule lists. A good idea = a stranger gets the hook in 2 seconds, the product

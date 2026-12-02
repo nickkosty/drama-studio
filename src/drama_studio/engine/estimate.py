@@ -4,11 +4,12 @@ Clip length per beat = spoken lines x line_s (or words / 2.4 + 0.5 s for long li
 + VO words at 2.4 words/s + ~1 s per real action line + 1.5 s per text card, min 4 s. Beats longer than
 max_take split into several takes. Model per beat: [tag] on the BEAT header wins; otherwise two or more
 speakers -> dialogue model, no speech -> insert model, one speaker in the last beat -> close model. Beats tagged
-[phone] (or titled 'Insert, phone screen') are free: phone_insert makes them, 0 credits.
+[phone] (or titled 'Insert, phone screen') are free: phone_insert makes them, 0 credits. [phone in-hand] = one paid
+green-screen take of the character holding the phone (insert model) + the free flow composited in (phone_composite).
 Models are the member's choice: any id works. Ids outside the price table need credits_per_second={model: rate};
 without it those takes show cost unknown and the budget excludes them (cost_unknown lists them).
 """
-import math
+import math, re
 from . import prices
 from .script_check import is_event
 from .scriptfmt import parse_script
@@ -56,7 +57,21 @@ def estimate(script_text, **opts):
         spoken_total += len(say)
         forced = next((int(t[:-1]) for t in b["tags"] if t.endswith("s") and t[:-1].isdigit()), None)
         res = next((t for t in b["tags"] if t in ("480p", "720p", "1080p")), o["resolution"])
-        if "phone" in b["tags"] or b["title"].strip().lower().startswith("insert, phone screen"):
+        ptag = next((t for t in b["tags"] if t.startswith("phone")), None)
+        in_hand = bool(ptag and re.search(r"in[- ]?hand", ptag))
+        if in_hand:   # one paid green-screen take of her holding the phone + the free flow composited in
+            model = _tag_model(b["tags"]) or _norm(o["insert_model"])
+            lim = prices.KIE_VIDEO.get(model, GENERIC_LIMITS)
+            dur = min(lim["max_s"], max(lim["min_s"], forced or 5))
+            cr, note = prices.clip_credits(model, res, dur, pad_ref_video=o["pad_ref_video"],
+                                           credits_per_second=cps.get(model))
+            story_s += dur
+            takes.append({"take": f"T{len(takes) + 1}", "beat": b["name"], "title": b["title"][:28], "model": model,
+                          "resolution": res, "seconds": dur, "credits": cr,
+                          "billing": f"phone in-hand: green-screen take ({note}) + free phone_composite",
+                          "lines": len(say), "pilot": False})
+            continue
+        if ptag or b["title"].strip().lower().startswith("insert, phone screen"):
             total = forced or max(o["min_take"], secs)
             story_s += total
             takes.append({"take": f"T{len(takes) + 1}", "beat": b["name"], "title": b["title"][:28],

@@ -81,6 +81,14 @@ h1{font-weight:500;font-size:25px;margin:6px 0 8px;line-height:1.15}
 .pill{display:inline-block;background:{{accent}};color:#fff;font-weight:700;font-size:13px;padding:6px 11px;border-radius:14px;margin-bottom:2px}
 .opt{display:flex;justify-content:space-between;font-size:15px;padding:9px 0;border-bottom:1px solid #eee}
 .opt b{font-weight:600}
+.cg{margin-top:12px}.cl{font-size:14px;color:#555;margin-bottom:6px}.cl b{color:#1d1d1f}
+.opts{display:flex;gap:8px;flex-wrap:wrap}
+.sw{font-size:14px;border:1px solid #ccc;border-radius:16px;padding:6px 13px;color:#333}
+.sw.on{border:2px solid {{accent}};font-weight:700}
+.qty{display:flex;align-items:center;justify-content:space-between;margin-top:14px;font-size:15px;color:#444}
+.qs{display:flex;align-items:center;border:1px solid #ccc;border-radius:10px;height:40px}
+.qs span{width:44px;text-align:center;font-size:21px;color:#333;line-height:40px}
+.qs b{min-width:30px;text-align:center;font-size:17px}
 .lbl{font-size:15px;color:#444;margin:14px 0 7px}
 .field{border:2px solid {{accent}};border-radius:10px;height:52px;display:flex;align-items:center;padding:0 16px;font-size:21px}
 .field i{display:inline-block;width:2px;height:25px;background:{{accent}};margin-left:2px}
@@ -101,10 +109,11 @@ h1{font-weight:500;font-size:25px;margin:6px 0 8px;line-height:1.15}
   {{note_html}}
   <h1>{{product}}</h1>
   {{price_html}}{{badge_html}}
-  {{options_html}}
+  {{choices_html}}
   <div class="lbl">{{field_label}}</div>
-  <div class="field">{{typed}}{{caret}}</div>
-  <div class="btn">{{button}}</div>
+  <div class="field" data-tap="field">{{typed}}{{caret}}</div>
+  {{qty_html}}
+  <div class="btn" data-tap="add">{{button}}</div>
   {{sub_html}}
  </div>
 </div>
@@ -118,12 +127,40 @@ def _data_uri(path):
     return f"data:{mt};base64," + base64.b64encode(p.read_bytes()).decode()
 
 
+def _choices_html(options, choices, e):
+    """Option groups: a group with a choices list -> tappable pills (the picked one selected, data-tap=opt-<i>);
+    a plain 'Label: value' -> a row."""
+    picked = {str(k).strip().lower(): str(v) for k, v in _pairs(options)}
+    out, seen = [], set()
+    for gi, (g, vals) in enumerate((choices or {}).items()):
+        sel = picked.get(str(g).lower(), str(vals[0]) if vals else "")
+        seen.add(str(g).lower())
+        pills = "".join(f'<span class="sw{" on" if str(v) == sel else ""}" data-tap="opt-{gi}-{vi}">{e(str(v))}</span>'
+                        for vi, v in enumerate(vals))
+        out.append(f'<div class="cg"><div class="cl">{e(str(g))}: <b>{e(sel)}</b></div><div class="opts">{pills}</div></div>')
+    out += [f'<div class="opt"><span>{e(str(k))}</span><b>{e(str(val))}</b></div>' for k, val in _pairs(options)
+            if str(k).strip().lower() not in seen]
+    return "".join(out)
+
+
+def picked_photo(options, photos, default=None):
+    """The photo for the picked option value (photos = {value: path}), else default."""
+    for _, val in _pairs(options):
+        for k, p in (photos or {}).items():
+            if str(k).strip().lower() == str(val).strip().lower() and p:
+                return p
+    return default
+
+
 def page_html(brand="", product="", text="", field_label="Personalize it", options=None, photo=None, price=None,
               badge="", note="", button="Add to Cart", sub="", logo=None, accent="#1d1d1f", bar_bg="#ffffff",
-              time="9:41", template=None, caret=True, extra=None):
-    """Fill the product page template. `price` is only shown when you pass one (never invent a price).
-    template: an HTML string with {{placeholders}} (default: the generic page). extra: more {{key}}: value pairs."""
+              time="9:41", template=None, caret=True, extra=None, choices=None, qty=None, photos=None):
+    """Fill the product page template. `price` / `note` (e.g. a review count) only show when you pass them (never
+    invent either). choices {group: [values]} -> pills with the picked `options` value selected; photos {value: path}
+    swaps the photo to the picked color; qty -> a quantity stepper. template: an HTML string with {{placeholders}}
+    (default: the generic page). extra: more {{key}}: value pairs."""
     e = _html.escape
+    photo = picked_photo(options, photos, photo)
     v = {
         "brand": e(brand or ""), "product": e(product or ""), "field_label": e(field_label or ""),
         "typed": e(text or ""), "caret": "<i></i>" if caret else "", "button": e(button or "Add to Cart"),
@@ -138,6 +175,11 @@ def page_html(brand="", product="", text="", field_label="Personalize it", optio
         "options_html": "".join(f'<div class="opt"><span>{e(str(k))}</span><b>{e(str(val))}</b></div>'
                                 for k, val in _pairs(options)),
         "morse": e(morse(text)), "morse_html": morse_html(text),
+        "choices_html": _choices_html(options, choices, e),
+        "stars_html": f'<div class="stars">&#9733;&#9733;&#9733;&#9733;&#9733;<span>{e(note)}</span></div>' if note else "",
+        "qty": e(str(qty or 1)),
+        "qty_html": (f'<div class="qty"><span>Quantity</span><div class="qs"><span data-tap="qty-minus">&minus;</span>'
+                     f'<b>{int(qty)}</b><span data-tap="qty-plus">+</span></div></div>') if qty else "",
     }
     for k, val in (extra or {}).items():
         v[k] = e(str(val))
@@ -433,6 +475,71 @@ def _fmt(x):
     return f"{x:.3f}"
 
 
+def _stage(work, plate, corners, w, h, fps, secs, push, drift, frame_frac, mock_bg):
+    """Plate (or mock) at working size, screen quad, keyed plate PNG and the push-in/drift crop expressions."""
+    # 2. plate at the working size (2x canvas, capped at 2160 wide), corners in working px
+    S = min(1.6, 1728 / w)
+    PW, PH = int(round(w * S / 2) * 2), int(round(h * S / 2) * 2)
+    plate_png = work / "plate.png"
+    if plate:
+        src = pathlib.Path(plate)
+        if not src.is_file():
+            raise ValueError(f"plate not found: {plate}")
+        vi = media.video_info(src)
+        media.ffmpeg("-i", str(src), "-frames:v", "1", "-vf",
+                     f"scale={PW}:{PH}:force_original_aspect_ratio=increase:flags=lanczos,crop={PW}:{PH}",
+                     str(plate_png))
+        if corners:
+            s = max(PW / vi["w"], PH / vi["h"])
+            ox, oy = (vi["w"] * s - PW) / 2, (vi["h"] * s - PH) / 2
+            quad = [[float(x) * s - ox, float(y) * s - oy] for x, y in corners]
+            _, key = green_quad(plate_png, PW, PH)
+        else:
+            quad, key = green_quad(plate_png, PW, PH)
+        kind = "plate"
+        ff = 0.56 if frame_frac is None else float(frame_frac)
+    else:
+        quad = mock_plate(plate_png, PW, PH, mock_bg)
+        key, kind = "0x00FF00", "mock"
+        ff = 0.0 if frame_frac is None else float(frame_frac)
+    if len(quad) != 4:
+        raise ValueError("corners must be 4 points: top-left, top-right, bottom-right, bottom-left")
+    # 3. framing: phone screen ~ff of frame height, centred above the caption lane, slow push-in + drift
+    qh = ((quad[3][1] - quad[0][1]) + (quad[2][1] - quad[1][1])) / 2
+    z0 = max(1.0, ff * PH / max(qh, 1)) if ff else 1.0
+    cx = sum(p[0] for p in quad) / 4
+    cy = sum(p[1] for p in quad) / 4
+    N = max(2, int(round(secs * fps)))
+    amp = (0.005 if drift else 0.0) * PW
+    u = f"(in/{N - 1})"
+    z = f"({z0:.5f}*(1+{push:.4f}*{u}))"
+    cxe = f"({cx:.2f}+{amp:.2f}*sin({u}*6.6))" if amp else f"{cx:.2f}"
+    cye = f"({cy:.2f}+{amp * 0.7:.2f}*sin({u}*4.4+1))" if amp else f"{cy:.2f}"
+    # crop window (source coords) of size PW/z x PH/z, the phone centre at 50% width / 42% height, kept inside
+    x0 = f"max(0,min(W-W/{z},{cxe}-0.5*W/{z}))"
+    y0 = f"max(0,min(H-H/{z},{cye}-0.42*H/{z}))"
+    x1, y1 = f"({x0}+W/{z})", f"({y0}+H/{z})"
+    # 4a. key the plate once (green-difference key inside the screen quad, edge spill pulled to neutral),
+    #     then one still composite per screen state (warp once, not per frame)
+    kr, kg, kb = int(key[2:4], 16), int(key[4:6], 16), int(key[6:8], 16)
+    ek = max(30, kg - max(kr, kb))
+    lo, hi = 0.2 * ek, 0.5 * ek
+    m = 0.015 * PW
+    cond = []
+    for (px, py), (qx, qy) in zip(quad, quad[1:] + quad[:1]):
+        ln = max(1.0, ((qx - px) ** 2 + (qy - py) ** 2) ** 0.5)
+        cond.append(f"gte(({qx - px:.2f})*(Y-({py:.2f}))-({qy - py:.2f})*(X-({px:.2f})),{-m * ln:.1f})")
+    inq = "*".join(cond)
+    E = "(g(X,Y)-max(r(X,Y),b(X,Y)))"
+    keyed = work / "keyed.png"
+    media.ffmpeg("-i", str(plate_png), "-vf",
+                 f"format=rgba,geq=r='r(X,Y)':b='b(X,Y)':"
+                 f"g='if({inq}*gt({E},{lo:.1f}),min(g(X,Y),max(r(X,Y),b(X,Y))),g(X,Y))':"
+                 f"a='255*(1-{inq}*clip(({E}-{lo:.1f})/{hi - lo:.1f},0,1))'", "-frames:v", "1", str(keyed))
+    return {"PW": PW, "PH": PH, "quad": quad, "key": key, "kind": kind, "z0": z0, "N": N, "keyed": keyed,
+            "crop": (x0, y0, x1, y1)}
+
+
 def make(out, *, screens=None, html_text=None, page=None, plate=None, corners=None, w=1080, h=1920, fps=30.0,
          secs=3.0, typing=True, push=0.05, drift=True, frame_frac=None, chrome=None, mock_bg=None, keep_screens=True):
     """Build the insert clip.
@@ -481,65 +588,9 @@ def make(out, *, screens=None, html_text=None, page=None, plate=None, corners=No
                 (sdir / "page.html").write_text(page_html(**page), encoding="utf-8")
             states = [(str(p), j[1]) for p, j in zip(pngs, jobs)]
             notes.append(f"{len(states)} screen(s) rendered with {pathlib.Path(chrome).name}")
-        # 2. plate at the working size (2x canvas, capped at 2160 wide), corners in working px
-        S = min(1.6, 1728 / w)
-        PW, PH = int(round(w * S / 2) * 2), int(round(h * S / 2) * 2)
-        plate_png = work / "plate.png"
-        if plate:
-            src = pathlib.Path(plate)
-            if not src.is_file():
-                raise ValueError(f"plate not found: {plate}")
-            vi = media.video_info(src)
-            media.ffmpeg("-i", str(src), "-frames:v", "1", "-vf",
-                         f"scale={PW}:{PH}:force_original_aspect_ratio=increase:flags=lanczos,crop={PW}:{PH}",
-                         str(plate_png))
-            if corners:
-                s = max(PW / vi["w"], PH / vi["h"])
-                ox, oy = (vi["w"] * s - PW) / 2, (vi["h"] * s - PH) / 2
-                quad = [[float(x) * s - ox, float(y) * s - oy] for x, y in corners]
-                _, key = green_quad(plate_png, PW, PH)
-            else:
-                quad, key = green_quad(plate_png, PW, PH)
-            kind = "plate"
-            ff = 0.56 if frame_frac is None else float(frame_frac)
-        else:
-            quad = mock_plate(plate_png, PW, PH, mock_bg)
-            key, kind = "0x00FF00", "mock"
-            ff = 0.0 if frame_frac is None else float(frame_frac)
-        if len(quad) != 4:
-            raise ValueError("corners must be 4 points: top-left, top-right, bottom-right, bottom-left")
-        # 3. framing: phone screen ~ff of frame height, centred above the caption lane, slow push-in + drift
-        qh = ((quad[3][1] - quad[0][1]) + (quad[2][1] - quad[1][1])) / 2
-        z0 = max(1.0, ff * PH / max(qh, 1)) if ff else 1.0
-        cx = sum(p[0] for p in quad) / 4
-        cy = sum(p[1] for p in quad) / 4
-        N = max(2, int(round(secs * fps)))
-        amp = (0.005 if drift else 0.0) * PW
-        u = f"(in/{N - 1})"
-        z = f"({z0:.5f}*(1+{push:.4f}*{u}))"
-        cxe = f"({cx:.2f}+{amp:.2f}*sin({u}*6.6))" if amp else f"{cx:.2f}"
-        cye = f"({cy:.2f}+{amp * 0.7:.2f}*sin({u}*4.4+1))" if amp else f"{cy:.2f}"
-        # crop window (source coords) of size PW/z x PH/z, the phone centre at 50% width / 42% height, kept inside
-        x0 = f"max(0,min(W-W/{z},{cxe}-0.5*W/{z}))"
-        y0 = f"max(0,min(H-H/{z},{cye}-0.42*H/{z}))"
-        x1, y1 = f"({x0}+W/{z})", f"({y0}+H/{z})"
-        # 4a. key the plate once (green-difference key inside the screen quad, edge spill pulled to neutral),
-        #     then one still composite per screen state (warp once, not per frame)
-        kr, kg, kb = int(key[2:4], 16), int(key[4:6], 16), int(key[6:8], 16)
-        ek = max(30, kg - max(kr, kb))
-        lo, hi = 0.2 * ek, 0.5 * ek
-        m = 0.015 * PW
-        cond = []
-        for (px, py), (qx, qy) in zip(quad, quad[1:] + quad[:1]):
-            ln = max(1.0, ((qx - px) ** 2 + (qy - py) ** 2) ** 0.5)
-            cond.append(f"gte(({qx - px:.2f})*(Y-({py:.2f}))-({qy - py:.2f})*(X-({px:.2f})),{-m * ln:.1f})")
-        inq = "*".join(cond)
-        E = "(g(X,Y)-max(r(X,Y),b(X,Y)))"
-        keyed = work / "keyed.png"
-        media.ffmpeg("-i", str(plate_png), "-vf",
-                     f"format=rgba,geq=r='r(X,Y)':b='b(X,Y)':"
-                     f"g='if({inq}*gt({E},{lo:.1f}),min(g(X,Y),max(r(X,Y),b(X,Y))),g(X,Y))':"
-                     f"a='255*(1-{inq}*clip(({E}-{lo:.1f})/{hi - lo:.1f},0,1))'", "-frames:v", "1", str(keyed))
+        g = _stage(work, plate, corners, w, h, fps, secs, push, drift, frame_frac, mock_bg)
+        PW, PH, quad, key, kind, z0, N, keyed = (g[k] for k in ("PW", "PH", "quad", "key", "kind", "z0", "N", "keyed"))
+        x0, y0, x1, y1 = g["crop"]
         (tl, tr, br, bl) = quad
         for i, (f, d) in enumerate(states):    # one ffmpeg pass over all states (image sequence in, JPEGs out)
             shutil.copyfile(f, work / f"scr-{i:03d}.png")
@@ -576,6 +627,49 @@ def make(out, *, screens=None, html_text=None, page=None, plate=None, corners=No
         shutil.rmtree(work, ignore_errors=True)
 
 
+def place_video(out, screen_video, *, plate=None, corners=None, w=1080, h=1920, fps=30.0, push=0.04, drift=True,
+                frame_frac=None, mock_bg=None, full_screen=False):
+    """A screen recording (phone_flow.record) on the phone: your green-screen hand still (plate) or the built-in
+    mock, warped per frame, slow push-in + drift. full_screen=true: the recording itself, fitted to the canvas."""
+    out = pathlib.Path(out).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    w, h, fps = int(w), int(h), float(fps)
+    secs = media.duration(screen_video)
+    N = max(2, int(round(secs * fps)))
+    if full_screen:
+        media.ffmpeg("-i", str(screen_video), "-vf", f"fps={fps:.3f},scale={w}:{h}:force_original_aspect_ratio=decrease:"
+                     f"flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p",
+                     "-frames:v", str(N), *media.venc("12M"), "-an", "-movflags", "+faststart", str(out))
+        return {"out": str(out), "duration_s": round(N / fps, 3), "frames": N, "size": f"{w}x{h}", "fps": fps,
+                "plate": "full screen"}
+    work = pathlib.Path(tempfile.mkdtemp(prefix="ds-phone-"))
+    try:
+        g = _stage(work, plate, corners, w, h, fps, secs, push, drift, frame_frac, mock_bg)
+        PW, PH, (tl, tr, br, bl) = g["PW"], g["PH"], g["quad"]
+        x0, y0, x1, y1 = g["crop"]
+        flat = max(abs(tl[1] - tr[1]), abs(bl[1] - br[1]), abs(tl[0] - bl[0]), abs(tr[0] - br[0])) < 1.5
+        if flat:     # upright screen (the mock): a plain scale + place is the same picture, much faster
+            sw, sh = round(tr[0] - tl[0]), round(bl[1] - tl[1])
+            warp = (f"[1:v]fps={fps:.3f},tpad=stop_mode=clone:stop_duration=1,scale={sw}:{sh}:flags=lanczos,setsar=1,"
+                    f"colorchannelmixer=rr=0.96:gg=0.96:bb=0.96,pad={PW}:{PH}:{round(tl[0])}:{round(tl[1])}[warp];")
+        else:
+            warp = (f"[1:v]fps={fps:.3f},tpad=stop_mode=clone:stop_duration=1,scale={PW}:{PH}:flags=lanczos,setsar=1,"
+                    f"format=rgba,perspective=x0={tl[0]:.1f}:y0={tl[1]:.1f}:x1={tr[0]:.1f}:y1={tr[1]:.1f}:"
+                    f"x2={bl[0]:.1f}:y2={bl[1]:.1f}:x3={br[0]:.1f}:y3={br[1]:.1f}:sense=destination:"
+                    "interpolation=linear,colorchannelmixer=rr=0.96:gg=0.96:bb=0.96[warp];")
+        fc = (warp + f"[warp][0:v]overlay=format=auto,format=yuv444p,"
+              f"perspective=x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':x2='{x0}':y2='{y1}':x3='{x1}':y3='{y1}':"
+              f"interpolation=linear:eval=frame,scale={w}:{h}:flags=lanczos,setsar=1,format=yuv420p[v]")
+        media.ffmpeg("-loop", "1", "-framerate", f"{fps:.3f}", "-i", str(g["keyed"]), "-i", str(screen_video),
+                     "-filter_complex", fc, "-map", "[v]", "-frames:v", str(N), "-r", f"{fps:.3f}", *media.venc("12M"),
+                     "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart", str(out))
+        return {"out": str(out), "duration_s": round(N / fps, 3), "frames": N, "size": f"{w}x{h}", "fps": fps,
+                "plate": g["kind"], "corners": [[round(x, 1), round(y, 1)] for x, y in g["quad"]],
+                "key_color": g["key"], "zoom": round(g["z0"], 3)}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def pack_page(pack_dir):
     """A brand pack's phone page: (template html, page defaults incl. the photo path). pack.json:
     "phone_page": {"template": "phone_page.html", "photo": "<file in photos/>", "defaults": {...page_html args/extra}}"""
@@ -587,11 +681,16 @@ def pack_page(pack_dir):
     page = dict(meta.get("defaults") or {})
     if meta.get("photo") and (d / "photos" / meta["photo"]).is_file():
         page["photo"] = str(d / "photos" / meta["photo"])
+    if meta.get("choices"):
+        page["choices"] = meta["choices"]
+    ph = {k: str(d / "photos" / f) for k, f in (meta.get("photos") or {}).items() if (d / "photos" / f).is_file()}
+    if ph:
+        page["photos"] = ph
     return tpl, page
 
 
 PAGE_ARGS = ("brand", "product", "text", "field_label", "options", "photo", "price", "badge", "note", "button", "sub",
-             "logo", "accent", "bar_bg", "time")
+             "logo", "accent", "bar_bg", "time", "choices", "qty", "photos")
 
 
 def build_page(pack_dir=None, template=None, **kw):

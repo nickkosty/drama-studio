@@ -82,18 +82,17 @@ Options per clip: `mute` (inserts without dialogue), `zoom` + `focus` (punch-in,
 ## 5b. Phone order insert (when a character orders)
 Never let the video model show a phone screen (AI screens are nonsense, and a phone hidden below frame reads as
 nothing). In the take she holds the phone low or the camera stays on her face; then cut to a REAL screen:
-`phone_insert out=ads/<slug>/inserts/phone.mp4 brand=... product=... text="Margaret" options=["Color: Gold"]
-photo=refs/product/<photo> edl_path=ads/<slug>/edit/edl.json` (kit: `python -m drama_kit phone
-ads/<slug>/inserts/phone.mp4 --brand ... --product ... --text Margaret --edl ads/<slug>/edit/edl.json`).
-- A product page is rendered from HTML with headless Chrome (installed Chrome/Chromium/Edge; no Chrome = pass
-  `screens=[your own screenshot]`), the personalization typed letter by letter. No price unless you pass a real one.
-- `plate=refs/hand-green.png`: your own over-the-shoulder still with the phone screen flat pure green (make it with
-  any image tool: "phone screen solid #00FF00, nothing on it"). The screen is found automatically (a thumb over a
-  corner is fine) or pass `corners`. Without a plate you get a clean built-in phone mock.
-- Brand packs can ship their own page (`pack=<id>`, see list_packs): the brand's product page with the personalization
-  rendered the way the product shows it.
-- 3 s by default at the cut's canvas, slow push-in, silent. In the EDL: its own `mute` clip, or a `cover` on the
-  clip where she says she's ordering (her line keeps playing under it). Open a frame: name spelled right.
+`phone_insert out=ads/<slug>/inserts/phone.mp4 pack=tulas text="Margaret" options=["Color: Gold"] qty=2
+edl_path=ads/<slug>/edit/edl.json` (or brand=... product=... photo=...; kit: `python -m drama_kit phone ... --qty 2`).
+- Script tag `[phone]` = this flow, free: one screen recording of the whole order (pick the option, type the name,
+  quantity, Add to cart, cart, Checkout, Place order, Order confirmed) with touch dots, ~7-8 s, silent. Headless
+  Chrome renders it (no Chrome = `mode=page screens=[your screenshot]`). No price or review count unless real.
+- On a clean built-in phone mock, your green-screen hand still (`plate=`, screen found or `corners`), or
+  `full_screen=true`.
+- `[phone in-hand]` = her own hands: `build_phone_hold_prompt` -> `render_clip` (one paid take, in the estimate) ->
+  `phone_composite take=<that take> screen=<the flow's -screen.mp4>` keys the green screen and lays the order in.
+- In the EDL: its own `mute` clip, or a `cover` on the clip where she says she's ordering (her line keeps playing).
+  Open frames: name spelled right, right color and quantity.
 
 ## 6. Cut
 `cut edl_path=ads/<slug>/edit/edl.json` -> `edit/clean.mp4` + `clean.mp4.log.json`. One ffmpeg graph: every clip's

@@ -116,10 +116,11 @@ async def production_checks(c, d):
        and "Morse Code Necklace" in th, "tulas pack page: the name + its Morse beads (9 dashes, 8 dots), no price")
     chrome = pi.find_chrome()
     if chrome:
-        r = data(await c.call_tool("phone_insert", {"out": str(d / "phone-tulas.mp4"), "pack": "tulas",
+        r = data(await c.call_tool("phone_insert", {"out": str(d / "phone-tulas.mp4"), "pack": "tulas", "mode": "page",
                                                     "text": "Ann", "w": 480, "h": 854, "fps": 24, "secs": 2}))
         ok(len(r.get("screens", [])) == 4 and (d / "phone-tulas.mp4").is_file(),
-           f"phone_insert: real Chrome path ({pathlib.Path(chrome).name}), typing states 0..3", r.get("error", ""))
+           f"phone_insert mode=page: real Chrome path ({pathlib.Path(chrome).name}), typing states 0..3",
+           r.get("error", ""))
     else:
         print("SKIP phone_insert Chrome path (no Chrome/Chromium on this machine)")
     # --- deflash: 2 white frames injected at a cut
@@ -708,7 +709,9 @@ async def main():
         shots = _re.findall(r"^SHOT (\d+) \((\d+)-(\d+)s\), ([^:]+): (.*)$", P, _re.M)
         ok(shots and int(shots[0][1]) == 0 and int(shots[-1][2]) == vp["duration"]
            and all(int(shots[i][2]) == int(shots[i + 1][1]) for i in range(len(shots) - 1))
-           and len(shots) <= -(-vp["duration"] * 4 // 15), "SHOT timings cover the duration, max ~4 per 15 s",
+           and all(len(set(_re.findall(r"([A-Z]+) says:", s[4]))) <= 1 for s in shots)
+           and (len(shots) <= -(-vp["duration"] * 4 // 15) or any("split the beat" in w for w in vp["warnings"])),
+           "SHOT timings cover the duration, one speaker per shot, over ~4 per 15 s warns to split",
            f"{len(shots)} shots / {vp['duration']}s")
         last = shots[-1]
         ok("single on RENEE" in last[3] and last[4].count(" says:") == 1 and "I'm sorry, Maya." in last[4],
@@ -976,8 +979,9 @@ async def main():
            and "- Brand: Tulas" in (proj3 / "FACTS.pack.md").read_text() and up["facts"]["path"].endswith("FACTS.pack.md"),
            "use_pack keeps the member's FACTS.md, writes FACTS.pack.md", up.get("error", ""))
         stat = [p["status"] for p in up["photos"]]
-        ok(len(up["photos"]) == 6 and stat.count("copied") == 5 and own.read_bytes() == b"my own file"
-           and all(pathlib.Path(p).is_file() for p in up["product_refs"]),
+        ok(len(up["photos"]) == 8 and stat.count("copied") == 7 and own.read_bytes() == b"my own file"
+           and all(pathlib.Path(p).is_file() for p in up["product_refs"])
+           and not any("name-label" in p for p in up["product_refs"]) and len(up["labeled_photos"]["files"]) == 3,
            "use_pack copies photos to refs/product/, never overwrites a file", str(stat))
         ok("quiet and real" in st3 and "- Age: 40-60" in st3 and "- Brand pack: tulas" in st3 and "TOO-lus" in st3
            and "Audience" in up["style"]["kept_your_answers"] and "Brand + product" in up["style"]["filled_from_pack"]

@@ -82,6 +82,11 @@ def check(script_text, facts_text=""):
                 secs += 1.5
         if run > 6:
             fails.append(f"talk run: {run} lines with no action in {b['name']}, from \"{run_start}\"")
+        forced = next((int(t[:-1]) for t in b["tags"] if t.endswith("s") and t[:-1].isdigit()), None)
+        if forced:   # [Ns] on the BEAT header = the take length the writer chose
+            if secs > forced + 2:
+                warns.append(f"{b['name']} is tagged [{forced}s] but its lines need ~{secs:.0f}s: raise the tag or cut")
+            secs = float(forced)
         if secs > 30:
             warns.append(f"{b['name']} is ~{secs:.0f}s: more than one 30s take, split it")
         total += secs

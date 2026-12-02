@@ -2,20 +2,31 @@
   "id": "tulas",
   "name": "Tulas",
   "product": "Tulas Morse Code Necklace",
-  "summary": "Tulas Morse Code Necklace: a name, initials or a date in tiny Morse code beads on a thin chain. Loads the product facts, the offer, brand rules (never-say list), pronunciation and 6 real product photos, plus the competitor brands whose drama ads to scrape (Resilia, Lymphoria, Avera, Ryze, Vera's Copper). You still pick your own story.",
+  "summary": "Tulas Morse Code Necklace: a name, initials or a date in tiny Morse code beads on a thin chain. Loads the product facts, the offer, brand rules (never-say list), pronunciation and 8 real product photos, plus the competitor brands whose drama ads to scrape (Resilia, Lymphoria, Avera, Ryze, Vera's Copper). You still pick your own story.",
   "version": "1.0",
   "photos": [
     {
+      "file": "gold-necklace-worn-clean.jpg",
+      "shows": "Gold necklace worn at the collarbone, close up, cream V-neck top; clean (no text): the best ref for the necklace on a person"
+    },
+    {
+      "file": "tulas-pouch-single.jpg",
+      "shows": "The real packaging: flat cream suede envelope pouch embossed with the tulas logo (ref for any pouch shot)"
+    },
+    {
       "file": "gold-necklace-worn-closeup-name-label.jpg",
-      "shows": "Gold necklace worn at the collarbone, close up, cream V-neck top; the name is added as an edit label under the beads"
+      "shows": "Gold necklace worn at the collarbone, close up, cream V-neck top. Has a printed name label: don't attach as a ref (the model copies the text)",
+      "labeled": true
     },
     {
       "file": "gold-necklace-worn-cream-knit-name-label.jpg",
-      "shows": "Gold necklace worn with a cream chunky knit cardigan in soft sunlight; short bead cluster, name added as an edit label"
+      "shows": "Gold necklace worn with a cream chunky knit cardigan in soft sunlight; short bead cluster. Has a printed name label: don't attach as a ref (the model copies the text)",
+      "labeled": true
     },
     {
       "file": "gold-necklace-worn-crochet-top-name-label.jpg",
-      "shows": "Gold necklace worn with a cream crochet top, close up on the bead cluster; name added as an edit label"
+      "shows": "Gold necklace worn with a cream crochet top, close up on the bead cluster. Has a printed name label: don't attach as a ref (the model copies the text)",
+      "labeled": true
     },
     {
       "file": "rose-gold-necklace-draped-over-hand.jpg",
@@ -32,19 +43,26 @@
   ],
   "phone_page": {
     "template": "phone_page.html",
-    "photo": "rose-gold-necklace-draped-over-hand.jpg",
+    "photo": "gold-necklace-worn-clean.jpg",
     "defaults": {
       "brand": "tulas",
       "product": "Morse Code Necklace",
       "field_label": "Enter a name or words",
       "badge": "BUY 2, GET 1 FREE",
-      "note": "1,700+ Reviews",
       "sub": "Free worldwide shipping · Waterproof",
       "button": "Add to Cart",
-      "accent": "#18343f",
-      "color": "Rose Gold",
-      "color2": "Gold",
-      "color3": "Silver"
+      "accent": "#18343f"
+    },
+    "photos": {
+      "Gold": "gold-necklace-worn-clean.jpg",
+      "Rose Gold": "rose-gold-necklace-draped-over-hand.jpg"
+    },
+    "choices": {
+      "Color": [
+        "Rose Gold",
+        "Gold",
+        "Silver"
+      ]
     }
   },
   "competitor_brands": [
@@ -77,5 +95,6 @@
     "friendship",
     "memorial / keeping someone close"
   ],
-  "target_length_default": "90-150 s"
+  "target_length_default": "90-150 s",
+  "packaging": "a small flat cream suede envelope pouch with a fold-over flap, the tulas logo embossed on it (no box, no ribbon)"
 }

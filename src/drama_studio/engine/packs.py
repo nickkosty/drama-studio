@@ -51,14 +51,15 @@ def texts(pid):
 
 
 def photos(pid):
-    """Photos listed in pack.json that exist on disk: [{file, shows, path}]."""
+    """Photos listed in pack.json that exist on disk: [{file, shows, path, labeled}], clean (unlabeled) ones first.
+    labeled = text printed on the photo (e.g. a name label): fine to look at, never attach as a ref."""
     d = _dir(pid)
     out = []
     for p in meta(pid).get("photos", []):
         f = d / "photos" / p["file"]
         if PHOTO_RX.match(p["file"]) and f.is_file():
-            out.append({"file": p["file"], "shows": p.get("shows", ""), "path": f})
-    return out
+            out.append({"file": p["file"], "shows": p.get("shows", ""), "path": f, "labeled": bool(p.get("labeled"))})
+    return sorted(out, key=lambda p: p["labeled"])
 
 
 def photo_path(pid, name):
@@ -191,5 +192,6 @@ def install_photos(pid, project_dir):
             st = "already there"
         else:
             st = "kept your own file with this name (not overwritten)"
-        out.append({"file": p["file"], "shows": p["shows"], "path": str(f.resolve()), "status": st})
+        out.append({"file": p["file"], "shows": p["shows"], "path": str(f.resolve()), "status": st,
+                    **({"labeled": True} if p["labeled"] else {})})
     return out

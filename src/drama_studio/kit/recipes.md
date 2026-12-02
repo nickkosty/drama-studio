@@ -29,13 +29,13 @@ python -m drama_kit burn ads/<slug>/edit/clean.mp4 ads/<slug>/edit/cues.json ads
 python -m drama_kit pack ads/<slug>/out/final.mp4 --script ads/<slug>/SCRIPT.md --facts FACTS.md
 python -m drama_kit voice ads/<slug>/clips/T6.mp4 voices/MAYA.wav --words ads/<slug>/clips/T6.words.json --text "her line"
 python -m drama_kit phone ads/<slug>/inserts/phone.mp4 --brand Acme --product "Name Bracelet" --text Margaret \
-    --photo refs/product/bracelet.jpg --edl ads/<slug>/edit/edl.json [--plate refs/hand-green.png]
+    --option "Color: Gold" --qty 2 --photo refs/product/bracelet.jpg --edl ads/<slug>/edit/edl.json [--plate refs/hand-green.png]
+    # whole order as a screen recording; --mode in_hand --take hold.mp4 keys it onto a green-screen hold take
 python -m drama_kit deflash ads/<slug>/edit/clean.mp4 --report        # stray 1-3 frame flashes at cuts (cut runs it)
 python -m drama_kit roomtone ads/<slug>/edit/clean.mp4                # fill dead-silence gaps (cut runs it)
 python -m drama_kit check ads/<slug>/out/final.mp4 --cues ads/<slug>/edit/cues.json --caption-y 0.72 --edit ads/<slug>/edit/clean.mp4
 ```
-The phone insert needs Chrome/Chromium/Edge for the page screenshot (or `--screen your.png`) and Pillow for the
-built-in phone mock (`--plate` works without it).
+The phone insert needs Chrome/Chromium/Edge to render the pages (or `--mode page --screen your.png`) and Pillow.
 
 ## Recipes (copy exactly; every command has -nostdin so it can't stall in the background)
 

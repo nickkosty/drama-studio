@@ -300,6 +300,7 @@ then restart your client, or re-add it with the command above.
 | `build_character_prompt` | Face lock -> full body -> 3-panel sheet prompts | free |
 | `build_room_prompt` | Empty room master + derived angles | free |
 | `build_video_prompt` | Take prompt from one script beat + character/room notes, model + duration + warnings | free |
+| `build_phone_hold_prompt` | Prompt for a `[phone in-hand]` take: the character holds a phone with a solid green screen | free |
 | `make_image` | Reference still: `provider=hermes` (your AI app's own image tool, e.g. ChatGPT plan) / `kie` / `openai` / `manual` (prompt + steps for any image app) | hermes + manual free / kie + openai paid (your key) |
 | `kie_image` | Alias of `make_image provider=kie` | paid (your key) |
 | `render_clip` | One video take on Kie, any model id, returns `task_id` | paid (your key) |
@@ -319,7 +320,8 @@ transcribed for the first 6 min + last 2 min (configurable), with a smaller mode
 | `music` | Pick a preset or bring your own track: bed under a cut (ducked under dialogue, -14 LUFS), `payoff_at` lands the swell, before captions | free |
 | `captions` | Burn caption cues at 1080 by 1920 | free |
 | `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
-| `phone_insert` | Phone order insert: a real product page (name typed in, no invented price) screenshotted with headless Chrome, on your green-screen hand still or a clean phone mock, 3 s clip with push-in; `pack=<id>` = a brand pack's own page | free |
+| `phone_insert` | Phone order as one screen recording: pick the color, type the name, quantity, Add to cart, cart, Checkout, Place order, Order confirmed (headless Chrome, no invented price), on a phone mock, your green-screen hand still or full screen; `mode=in_hand` keys it onto a green-screen take; `pack=<id>` = a brand pack's page | free |
+| `phone_composite` | Key a take's green phone screen and lay the order recording in (tracked, perspective, blur + glare match) | free |
 | `deflash` | Find and replace 1-3 frame stray flashes at cuts (same length, audio untouched) | free |
 | `voice_clip` | Clean 6-9 s calm voice reference for one character from a take (word boundaries, denoised, normalised) | free |
 | `roomtone` | Fill dead digital-silence gaps with the takes' own room tone | free |

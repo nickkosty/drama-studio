@@ -75,6 +75,14 @@ def has_filter(name):
     return f" {name} " in filters()
 
 
+def venc_final():
+    """Posting-size encode: x264 CRF 19, preset medium, capped ~3.2 Mb/s (under ~30 MB/min at 1080x1920)."""
+    if "libx264" in encoders():
+        return ["-c:v", "libx264", "-preset", "medium", "-crf", "19", "-maxrate", "3200k", "-bufsize", "6400k"]
+    return ["-c:v", "h264_videotoolbox", "-b:v", "3000k", "-maxrate", "3200k"] if "h264_videotoolbox" in encoders() \
+        else ["-c:v", "mpeg4", "-q:v", "3"]
+
+
 def venc(bitrate="14M"):
     """Hardware encoder args when available (fast, cool laptop), libx264 otherwise."""
     if "h264_videotoolbox" in encoders():

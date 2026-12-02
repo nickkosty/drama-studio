@@ -15,8 +15,10 @@
   pack   <video> [outdir] [--script SCRIPT.md] [--facts FACTS.md] [--words words.json]   frame-by-frame review pack
   phone  <out.mp4> --text Margaret [--brand B --product P --field-label L --option "Color: Gold" --photo img
          --price "$X" (only if real) --badge --note --sub] [--pack <id> | --template page.html] [--plate hand.png
-         [--corners x,y x,y x,y x,y]] [--screen shot.png ...] [--edl edl.json | --w 1080 --h 1920 --fps 30]
-         [--secs 3] [--no-typing]                 phone order insert: real page screenshot on a phone in a hand
+         [--corners x,y x,y x,y x,y]] [--edl edl.json | --w 1080 --h 1920 --fps 30] [--qty 3] [--secs 7]
+         [--mode flow|page|in_hand --take hold.mp4 --at 0.5] [--full-screen] [--screen shot.png ...]
+                                               phone order: the whole order as a screen recording (flow), typing
+                                               only (page), or keyed onto a green-screen hold take (in_hand)
   deflash <video> [out] [--report]             replace 1-3 frame stray flashes at cuts (same length, audio untouched)
   voice  <video> <out.wav> [--words words.json] [--text "her line" ...] [--within 3.2 9.8 ...] [--min 6 --max 9]
                                                clean 6-9 s calm voice reference for one character
@@ -40,8 +42,10 @@ def main(argv=None):
         s.add_argument("--" + k)
     s.add_argument("--option", action="append"); s.add_argument("--corners", nargs=4)
     s.add_argument("--screen", action="append"); s.add_argument("--w", type=int); s.add_argument("--h", type=int)
-    s.add_argument("--fps", type=float); s.add_argument("--secs", type=float, default=3.0)
+    s.add_argument("--fps", type=float); s.add_argument("--secs", type=float)
     s.add_argument("--no-typing", action="store_true"); s.add_argument("--push", type=float, default=0.05)
+    s.add_argument("--mode", choices=("flow", "page", "in_hand"), default="flow"); s.add_argument("--qty", type=int, default=1)
+    s.add_argument("--take"); s.add_argument("--at", type=float, default=0.0); s.add_argument("--full-screen", action="store_true")
     s = sub.add_parser("deflash"); s.add_argument("video"); s.add_argument("out", nargs="?")
     s.add_argument("--report", action="store_true")
     s = sub.add_parser("voice"); s.add_argument("video"); s.add_argument("out"); s.add_argument("--words")
@@ -163,7 +167,8 @@ def phone(pi, a):
         w, h, fps = w or c.get("w"), h or c.get("h"), fps or c.get("fps")
     w, h, fps = int(w or 1080), int(h or 1920), float(fps or 30)
     corners = [[float(v) for v in p.split(",")] for p in a.corners] if a.corners else None
-    common = dict(plate=a.plate, corners=corners, w=w, h=h, fps=fps, secs=a.secs, typing=not a.no_typing, push=a.push)
+    common = dict(plate=a.plate, corners=corners, w=w, h=h, fps=fps, secs=a.secs or 3.0, typing=not a.no_typing,
+                  push=a.push)
     if a.screen:
         return pi.make(a.out, screens=a.screen, **common)
     if a.html:
@@ -177,7 +182,19 @@ def phone(pi, a):
     page = pi.build_page(pack_dir, a.template, brand=a.brand, product=a.product, text=a.text,
                          field_label=a.field_label, options=a.option, photo=a.photo, price=a.price, badge=a.badge,
                          note=a.note, sub=a.sub, button=a.button)
-    return pi.make(a.out, page=page, **common)
+    if a.mode == "page":
+        return pi.make(a.out, page=page, **common)
+    from . import phone_flow
+    out = pathlib.Path(a.out)
+    rec = phone_flow.record(out.with_name(out.stem + "-screen.mp4"), page, qty=a.qty, fps=fps, secs=a.secs)
+    if a.mode == "in_hand":
+        if not a.take:
+            raise SystemExit("--mode in_hand needs --take <green-screen hold take> (screen recording saved: "
+                             f"{rec['out']})")
+        from . import phone_composite
+        return phone_composite.composite(a.take, rec["out"], out, corners=corners, at=a.at)
+    return pi.place_video(out, rec["out"], plate=a.plate, corners=corners, w=w, h=h, fps=fps, push=a.push,
+                          full_screen=a.full_screen)
 
 
 if __name__ == "__main__":

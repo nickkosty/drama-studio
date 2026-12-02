@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- tulas pack: product page for the phone order insert (phone_insert pack=tulas). The name typed into the field and
-     its Morse code (bead dots and dashes) update together. No price on purpose (never invent one). -->
+     its Morse code (bead dots and dashes) update together. No price and no review count unless passed (never invent
+     either). data-tap marks what the order flow taps: options, field, quantity +, add to cart. -->
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=390">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -21,9 +22,15 @@ body{width:390px;font-family:-apple-system,"SF Pro Text","Helvetica Neue",Arial,
 .stars span{color:#333;font-size:14px;letter-spacing:0;margin-left:6px}
 h1{font-weight:400;font-size:26px;margin:4px 0 8px}
 .pill{display:inline-block;background:#118a2c;color:#fff;font-weight:800;font-size:13px;padding:6px 11px;border-radius:14px}
-.opts{display:flex;gap:8px;margin-top:12px}
+.cg{margin-top:12px}.cl{font-size:14px;color:#555;margin-bottom:6px}.cl b{color:#1b2b33}
+.opts{display:flex;gap:8px}
 .sw{font-size:13px;border:1px solid #ccc;border-radius:16px;padding:5px 11px;color:#333}
 .sw.on{border:2px solid #18343f;font-weight:700}
+.opt{display:flex;justify-content:space-between;font-size:15px;padding:8px 0;border-bottom:1px solid #eee}
+.qty{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:15px;color:#333}
+.qs{display:flex;align-items:center;border:1px solid #ccc;border-radius:10px;height:40px}
+.qs span{width:44px;text-align:center;font-size:21px;color:#333;line-height:40px}
+.qs b{min-width:30px;text-align:center;font-size:17px}
 .lbl{font-size:15px;color:#444;margin:14px 0 7px}
 .field{border:2px solid #18343f;border-radius:10px;height:50px;display:flex;align-items:center;padding:0 16px;font-size:21px}
 .field i{display:inline-block;width:2px;height:24px;background:#18343f;margin-left:2px}
@@ -46,14 +53,15 @@ h1{font-weight:400;font-size:26px;margin:4px 0 8px}
  </div>
  {{photo_html}}
  <div class="pad">
-  <div class="stars">&#9733;&#9733;&#9733;&#9733;&#9733;<span>{{note}}</span></div>
+  {{stars_html}}
   <h1>{{product}}</h1>
   {{price_html}}{{badge_html}}
-  <div class="opts"><span class="sw on">{{color}}</span><span class="sw">{{color2}}</span><span class="sw">{{color3}}</span></div>
+  {{choices_html}}
   <div class="lbl">{{field_label}}</div>
-  <div class="field">{{typed}}{{caret}}</div>
+  <div class="field" data-tap="field">{{typed}}{{caret}}</div>
   <div class="morse">{{morse_html}}</div>
-  <div class="btn">{{button}}</div>
+  {{qty_html}}
+  <div class="btn" data-tap="add">{{button}}</div>
   {{sub_html}}
  </div>
 </div>

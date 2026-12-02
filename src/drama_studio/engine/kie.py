@@ -8,7 +8,7 @@ Endpoints:
   POST /api/v1/jobs/createTask {model, input}   start a generation (PAID; callers check the budget first)
   GET  /api/v1/jobs/recordInfo?taskId=...   state: waiting|queuing|generating|success|fail (free)
 """
-import json, os, urllib.error, urllib.parse, urllib.request
+import http.client, json, os, ssl, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.kie.ai"
 
@@ -29,12 +29,20 @@ def _req(key, method, url, body=None, timeout=60):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, method=method, data=data,
                                  headers={"Authorization": f"Bearer {key.strip()}", "Content-Type": "application/json"})
-    try:
-        return json.loads(urllib.request.urlopen(req, timeout=timeout).read() or b"{}")
-    except urllib.error.HTTPError as e:
-        raise KieError(_scrub(f"Kie HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:400]}", key)) from None
-    except urllib.error.URLError as e:
-        raise KieError(_scrub(f"Kie network error: {e.reason}", key)) from None
+    tries = 4 if method == "GET" else 1   # GETs are free + idempotent: retry flaky SSL/connection errors; never re-POST
+    for attempt in range(tries):
+        try:
+            return json.loads(urllib.request.urlopen(req, timeout=timeout).read() or b"{}")
+        except urllib.error.HTTPError as e:
+            if e.code >= 500 and attempt < tries - 1:
+                time.sleep(2 ** attempt)
+                continue
+            raise KieError(_scrub(f"Kie HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:400]}", key)) from None
+        except (urllib.error.URLError, ssl.SSLError, ConnectionError, TimeoutError, http.client.HTTPException) as e:
+            if attempt < tries - 1:
+                time.sleep(2 ** attempt)
+                continue
+            raise KieError(_scrub(f"Kie network error: {getattr(e, 'reason', e)}", key)) from None
 
 
 def credits(key):

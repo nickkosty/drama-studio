@@ -13,6 +13,7 @@ import json, os, pathlib, re, tempfile, time
 from typing import Any
 
 import anyio
+from mcp_types import CallToolResult, TextContent
 from mcp.server.mcpserver import Context, MCPServer
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -49,7 +50,7 @@ first (free): research_product, competitors + scrape_ads (competitor ads by bran
 X-ScrapeCreators-Key, or free URLs + paste), find_stories, breakdown_ad (runs locally), research_digest, then the ideas
 loop (generate_ideas -> save_ideas -> review_ideas: the member picks with buttons), import_results for their past
 results, remix_plan, originality_check; every member ends up with their own story. Brand packs (list_packs, use_pack) load a brand's facts, offer, rules and real product
-photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, caption_cues, local_kit, task_status,
+photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_phone_hold_prompt, caption_cues, local_kit, task_status,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
 X-OpenAI-Key) and render_clip (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
@@ -71,7 +72,7 @@ import_results for their past results, remix_plan, originality_check, so every m
 not a copy of one ad. Brand packs (list_packs, use_pack)
 load a brand's facts, offer, rules and real product photos into the project for members who make ads for that brand
 (e.g. "Set me up with the Tulas pack"); the story stays theirs. Free tools: start_here, my_style,
-list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt,
+list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_phone_hold_prompt,
 caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, captions,
 review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
 prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
@@ -148,6 +149,8 @@ async def _call(ctx, tool, fn):
     est = spent or plan.get("credits") or out.get("credits_equiv") or 0
     await anyio.to_thread.run_sync(lambda: db.log_usage(member, tool, ok, est, spent, bool(out.get("dry_run")),
                                                         None if ok else _scrub(out.get("error"), h), provider))
+    if not ok:   # MCP clients see a failed call as a failure (isError), with the same JSON body
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(out, default=str))], is_error=True)
     return out
 
 
@@ -218,6 +221,20 @@ def _unknown(param):
 
 def _dry(v):
     return v not in (False, "false", "False", 0)
+
+
+def _tristate(v, name):
+    """'auto' / None -> None, true/false (bool or text) -> bool."""
+    if v is None or (isinstance(v, str) and v.strip().lower() in ("", "auto")):
+        return None
+    if isinstance(v, bool):
+        return v
+    s = str(v).strip().lower()
+    if s in ("true", "yes", "1", "on"):
+        return True
+    if s in ("false", "no", "0", "off"):
+        return False
+    raise ValueError(f"{name} must be auto, true or false (got {v!r})")
 
 
 # ---------------------------------------------------------------- the member's STYLE.md
@@ -300,7 +317,9 @@ STAGES = [
      "read": ["drama://templates/script", "drama://examples/script"]},
     {"stage": "stop1", "do": "estimate -> show every spoken line + the budget -> member says yes -> budget approve "
      "member_confirmed=true.", "tools": ["estimate", "budget"], "member_stop": True},
-    {"stage": "refs", "do": "Face lock -> full body -> sheet per character; one empty master per room; real product photos.",
+    {"stage": "refs", "do": "Per character (build_character_prompt): face lock, then profile + headless outfit plate from it; "
+     "per room (build_room_prompt): one empty master + angles; real product photos (a brand pack has them). Render "
+     "each with make_image (provider hermes, kie, openai or manual).",
      "tools": ["build_character_prompt", "build_room_prompt", "make_image", "task_status"], "member_stop": False,
      "read": ["drama://rules/video-prompting"]},
     {"stage": "pilot", "do": "Render the climax two-hander first; cut each character's voice ref from it (a calm 6-9 s "
@@ -309,8 +328,10 @@ STAGES = [
      "tools": ["build_video_prompt", "render_clip", "task_status"], "member_stop": False},
     {"stage": "stop2", "do": "Member watches the pilot: render the rest / fix voices / fix faces / stop.", "tools": [],
      "member_stop": True},
-    {"stage": "render", "do": "Submit the remaining takes, poll each task; re-roll BLOCKERs inside the budget.",
-     "tools": ["build_video_prompt", "render_clip", "task_status", "budget"], "member_stop": False},
+    {"stage": "render", "do": "Submit the remaining takes, poll each task; re-roll BLOCKERs inside the budget. A "
+     "[phone in-hand] beat is one green-screen take (build_phone_hold_prompt).",
+     "tools": ["build_video_prompt", "build_phone_hold_prompt", "render_clip", "task_status", "budget"],
+     "member_stop": False},
     {"stage": "edit", "do": "Your AI edits it; the tools do the precise parts. Follow drama://guide/editing: word times "
      "per clip, look at frame sheets, decide every in/out with a one-line reason in edit/edl.json, kit cut -> clean.mp4, "
      "kit sync (every clip 0.00), look at the frames at every cut, fix and make a v2 when something looks off.",
@@ -341,7 +362,7 @@ for _st in STAGES:
     _st["do"] = _st["do"].replace("{STYLE}", SETUP_PACK + SETUP_STYLE)
 
 LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "captions", "review_pack", "download",
-                    "phone_insert", "deflash", "voice_clip", "roomtone", "final_check"]
+                    "phone_insert", "phone_composite", "deflash", "voice_clip", "roomtone", "final_check"]
 
 
 def _stages():
@@ -356,7 +377,7 @@ def _stages():
         if "local_kit" in st["tools"]:
             st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
                 "setup": ["list_models", "list_packs", "use_pack"], "edit": ["words", "review_pack", "cut", "sync_check", "frames",
-                                                                 "phone_insert", "deflash", "roomtone"],
+                                                                 "phone_insert", "phone_composite", "deflash", "roomtone"],
                 "review": ["review_pack", "frames", "words", "sync_check", "cut", "final_check"],
                 "captions": ["words", "captions"]}.get(st["stage"], [])
             st["tools"] = list(dict.fromkeys(st["tools"]))
@@ -482,10 +503,10 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
                 out["transcription"] = {"faster_whisper": False, "note": WHISPER_HINT + ". Without it breakdown_ad "
                                         "and words give speech spans (where sound is), not the words: you read the "
                                         "frames' captions or transcribe yourself."}
-        missing = [k for k, v in out["keys"].items() if not v]
+        missing = [] if out["keys"]["kie"] else ["kie"]   # OpenAI is optional (make_image provider=openai only)
         if missing and is_local():
             out["note"] = (f"no {' / '.join(ENV_KEY[k] for k in missing)} set: free tools, the edit tools and "
-                           f"make_image provider=manual work. Before the first paid step, have the member run once in "
+                           f"make_image provider=hermes/manual work. Before the first Kie step, have the member run once in "
                            f"their own terminal: {__import__('drama_studio.keys', fromlist=['x']).SETUP_CMD} "
                            f"(hidden prompt; never paste keys in chat)")
         elif missing:
@@ -632,7 +653,11 @@ async def use_pack(ctx: Context, pack: str, project_dir: str = "") -> dict[str, 
         if is_local():
             out["facts"] = packs_mod.install_facts(pid, d)
             out["photos"] = packs_mod.install_photos(pid, d)
-            out["product_refs"] = [p["path"] for p in out["photos"]]
+            out["product_refs"] = [p["path"] for p in out["photos"] if not p.get("labeled")]
+            lab = [p["file"] for p in out["photos"] if p.get("labeled")]
+            if lab:
+                out["labeled_photos"] = {"files": lab, "note": "these have text printed on them (a name label): look, "
+                                         "but never attach them as refs (the model copies the text)"}
             out["project_dir"] = str(d)
             nxt.insert(1, "Attach refs/product/ photos (product_refs) as refs for every shot that shows the product "
                           "(build_video_prompt product_refs).")
@@ -640,8 +665,8 @@ async def use_pack(ctx: Context, pack: str, project_dir: str = "") -> dict[str, 
             base = _base_url(h)
             out["facts_md"] = t["facts"]
             out["style_seed_md"] = t["style_seed"]
-            out["photos"] = [{"file": p["file"], "shows": p["shows"], "url": _pack_url(base, pid, p["file"])}
-                             for p in packs_mod.photos(pid)]
+            out["photos"] = [{"file": p["file"], "shows": p["shows"], "url": _pack_url(base, pid, p["file"]),
+                              **({"labeled": True} if p["labeled"] else {})} for p in packs_mod.photos(pid)]
             out["save"] = ["Save facts_md as FACTS.md in the member's project folder (FACTS.pack.md if a FACTS.md "
                            "exists; never overwrite).",
                            "Download every photo url into <project>/refs/product/ (the URLs also work directly as "
@@ -716,13 +741,34 @@ async def estimate(ctx: Context, script_text: str, slug: str = "", resolution: s
             if said:
                 lines.append(f"**{b['name']}{(': ' + b['title']) if b['title'] else ''}**")
                 lines += [f"- {it['raw']}" for it in said] + [""]
-        lines += ["## Budget", "", "```", e["text"], "```", ""] + [f"WARNING: {w}" for w in e["warnings"]] + [""] * bool(e["warnings"]) + [
-                  f"Ask once: \"Approve these lines and a budget of {e['budget_credits']} credits (~${e['budget_usd']:.2f})?\" "
-                  "Paid steps inside it run without asking."]
+        bs = db.budget_status(member, s)
+        e["budget_status"] = bs
+        appr = bs.get("approved_credits") if bs.get("approved") else None
+        if appr is not None:
+            new, spent = e["budget_credits"], bs.get("spent_credits", 0)
+            same = new == appr
+            e["vs_approved"] = {"approved_credits": appr, "new_estimate_credits": new, "difference": new - appr,
+                                "spent_credits": spent, "matches": same,
+                                "note": (f"matches the approved budget ({appr} cr)" if same else
+                                         f"this estimate ({new} cr) differs from the approved budget ({appr} cr, "
+                                         f"{spent} spent) by {new - appr:+d} cr: show both to the member; the approved "
+                                         f"{appr} stays the cap until they approve a new number")}
+            e["text"] += ("\n" + ("Approved budget: " if same else "PREVIOUSLY APPROVED: ") + f"{appr} cr ({spent} spent)"
+                          + ("" if same else f" | NEW ESTIMATE: {new} cr ({new - appr:+d})"))
+            if not same:
+                e["warnings"] = list(e["warnings"]) + [e["vs_approved"]["note"]]
+        lines += ["## Budget", "", "```", e["text"], "```", ""] + [f"WARNING: {w}" for w in e["warnings"]] + [""] * bool(e["warnings"])
+        if appr is not None and appr != e["budget_credits"]:
+            lines.append(f"Ask once: \"The script changed. Approved so far: {appr} credits; the new estimate is "
+                         f"{e['budget_credits']} credits (~${e['budget_usd']:.2f}). Approve the new number?\"")
+        else:
+            lines.append(f"Ask once: \"Approve these lines and a budget of {e['budget_credits']} credits "
+                         f"(~${e['budget_usd']:.2f})?\" Paid steps inside it run without asking.")
         e["stop1_md"] = "\n".join(lines)
-        e["budget_status"] = db.budget_status(member, s)
         e["next"] = (f"show stop1_md; after the member's yes: budget action=approve slug={s} "
                      f"credits={e['budget_credits']} member_confirmed=true")
+        if appr is not None and appr == e["budget_credits"]:
+            e["next"] = "already approved at this number: carry on (refs / pilot)"
         return e
     return await _call(ctx, "estimate", fn)
 
@@ -781,28 +827,44 @@ async def build_room_prompt(ctx: Context, room: str, time_of_day: str = "day", d
           "look, wardrobe, position, intention, face_ref, outfit_ref, voice_ref}] where each *_ref is a URL/path or "
           "true (attach later). room_ref, product_refs [url or {url, job}], refs [{type: image|audio|video, job, url}]. "
           "pace: brisk | heavy | auto (heavy for [pilot]/[heavy] beats or payoff=true). pronunciation {word: "
-          "respelling} (STYLE.md Pronunciation lines are used too; yours win). Returns `attach` lists in the exact order render_clip needs so the @ numbers match. Free.")
+          "respelling} (STYLE.md Pronunciation lines are used too; yours win). packaging: what the product ships in (a brand pack sets it; used when the beat mentions a pouch/box). Returns `attach` lists in the exact order render_clip needs so the @ numbers match. Free.")
 async def build_video_prompt(ctx: Context, beat_text: str, characters: list[dict[str, Any]] | None = None,
                              room: str = "", time_of_day: str = "", is_close: bool = False, model: str = "",
                              duration: int = 0, shots: int = 0, selfie: bool = False, extra: str = "",
                              pace: str = "", room_ref: str = "", product_refs: list[Any] | None = None,
                              refs: list[dict[str, Any]] | None = None, pronunciation: dict[str, str] | None = None,
-                             mood: str = "", payoff: bool = False, project_dir: str = "") -> dict[str, Any]:
+                             mood: str = "", payoff: bool = False, project_dir: str = "",
+                             packaging: str = "") -> dict[str, Any]:
     def fn(m, h):
         st = _style(m, project_dir)
         d = style_mod.defaults(st) if st else {}
+        pid = packs_mod.active(st) if st else ""
+        pkg = packaging or (packs_mod.meta(pid).get("packaging", "") if pid else "")
         p, src = (pace, "given") if str(pace or "").strip() else (
             ("heavy", "STYLE.md") if d.get("pace") == "heavy" else
             ("auto", "STYLE.md (brisk; payoff beats still heavy)") if d.get("pace") == "brisk" else ("auto", "auto"))
         pron = {**(d.get("pronunciation") or {}), **(pronunciation or {})} or None
         r = builders.video_prompt(beat_text, characters, room, time_of_day, is_close, model or None, duration or None,
                                   shots or None, selfie, extra, p, room_ref or None, product_refs, refs, pron,
-                                  mood, payoff, {k: d.get(k) for k in ("wardrobe", "cast_age", "settings")})
+                                  mood, payoff, {k: d.get(k) for k in ("wardrobe", "cast_age", "settings")}, pkg)
         r["pace_source"] = src
         if d.get("pronunciation") and not pronunciation:
             r["pronunciation_source"] = "STYLE.md"
         return r
     return await _call(ctx, "build_video_prompt", fn)
+
+
+@mcp.tool(description="Prompt for a [phone in-hand] take: the character (face_ref) holds a phone toward the camera "
+          "(view: over_shoulder | pov | front), the screen ONE solid bright green, hands still, phone barely moving, no "
+          "talking. Render it with render_clip (one paid take, in the Stop 1 estimate), then phone_composite (local, "
+          "free) lays the phone_insert order flow onto the green screen. Free.")
+async def build_phone_hold_prompt(ctx: Context, name: str, view: str = "over_shoulder", face_ref: str = "",
+                                  outfit_ref: str = "", room: str = "", room_ref: str = "", duration: int = 5,
+                                  model: str = "wan-3.0", wardrobe: str = "", time_of_day: str = "",
+                                  hand: str = "right") -> dict[str, Any]:
+    return await _call(ctx, "build_phone_hold_prompt", lambda m, h: builders.phone_hold_prompt(
+        name, view, face_ref or None, outfit_ref or None, room, room_ref or None, duration, model, wardrobe,
+        time_of_day, hand))
 
 
 def _final_prompt(prompt, n_imgs, n_auds, vids, pad, seedance):
@@ -825,6 +887,20 @@ def _final_prompt(prompt, n_imgs, n_auds, vids, pad, seedance):
 
 
 # ---------------------------------------------------------------- paid: Kie
+
+KIE_STATES = {"waiting": "accepted, waiting in Kie's queue (not started yet)",
+              "queuing": "queued at the model provider (not started yet)",
+              "generating": "rendering now", "success": "done", "fail": "failed (not billed)"}
+
+
+def _elapsed(entry):
+    import datetime
+    try:
+        t0 = datetime.datetime.fromisoformat(entry["at"])
+        return int((datetime.datetime.now(datetime.timezone.utc) - t0).total_seconds())
+    except (KeyError, TypeError, ValueError):
+        return None
+
 
 def _settle(member, key, entry):
     st, urls, why = kie.parse_state(kie.record_info(key, entry["task_id"]))
@@ -1048,9 +1124,9 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
                       duration: int = 10, resolution: str = "480p", aspect_ratio: str = "9:16",
                       image_urls: list[str] | None = None, audio_urls: list[str] | None = None,
                       video_urls: list[str] | None = None, ref_video_seconds: float = 0, first_frame_url: str = "",
-                      pad_ref_video: bool | None = None, dry_run: bool = True, reroll: bool = False,
+                      pad_ref_video: bool | str | None = "auto", dry_run: bool = True, reroll: bool = False,
                       task_id: str = "", credits_per_second: float = 0,
-                      extra_input: dict[str, Any] | None = None) -> dict[str, Any]:
+                      extra_input: dict[str, Any] | None = None, pad_ref: bool | str | None = None) -> dict[str, Any]:
     def fn(member, h):
         key = (h.get("x-kie-key") or "").strip()
         if task_id:
@@ -1081,7 +1157,8 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
             raise ValueError("pass ref_video_seconds (total length of video_urls) so the cost is exact")
         base = None if is_local() else _base_url(h)
         rate = m["per_s"][res] if m else None
-        want_pad = (not vids) if pad_ref_video is None else bool(pad_ref_video)   # auto: only when no own video
+        pv = _tristate(pad_ref if pad_ref is not None else pad_ref_video, "pad_ref_video")
+        want_pad = (not vids) if pv is None else pv   # auto: only when no own video
         pad = (want_pad and bool(m) and not credits_per_second and not first
                and rate["with_video"] < rate["no_video"] and (is_local() or bool(base)))
         if not pad:
@@ -1118,15 +1195,21 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
                 out["model_note"] = ("not a built-in model: it is sent to Kie as-is with a generic input; if Kie "
                                      "rejects a field, pass extra_input={...} with what the model's page asks for")
             return out
+        if prior and not reroll:
+            p = prior[-1]
+            if p["status"] == "reserved":
+                return {"already_submitted": True, "clip_id": clip_id, "task_id": p["task_id"], "credits": p["credits"],
+                        "note": f"{clip_id} is already submitted (task_id {p['task_id']}) and still rendering; nothing "
+                                "new was sent or billed.", "next": f"task_status task_id={p['task_id']}"}
+            return {"already_rendered": True, "clip_id": clip_id, "task_id": p["task_id"], "url": p.get("result_url"),
+                    "note": f"{clip_id} is already rendered (task_id {p['task_id']}); nothing new was sent or billed.",
+                    "next": "download it (task_status gives the URL), or pass reroll=true to render it again"}
         if cost is None:
             return {"error": "refused", "reason": warn, "plan": plan}
         if not key:
             return {"error": "refused", "reason": _missing("kie"), "plan": plan}
         if not ok:
             return {"error": "refused", "reason": reason, "plan": plan}
-        if prior and not reroll:
-            return {"error": "refused", "reason": f"{clip_id} already has a {prior[-1]['status']} render (task "
-                    f"{prior[-1]['task_id']}). Pass reroll=true to re-render, or task_status to resume.", "plan": plan}
         try:
             imgs, auds, vids = _public(key, imgs), _public(key, auds), _public(key, vids)
             first = _public(key, [first])[0] if first else None
@@ -1181,8 +1264,10 @@ def _task_status(member, h, task_id):
     if not key:
         return {"error": "refused", "reason": _missing("kie") + " (needed to ask Kie for the task state)"}
     st, urls, why, e = _settle(member, key, entry)
-    out = {"task_id": task_id, "state": st, "clip": entry["clip"], "ledger_status": e["status"],
-           "budget": db.budget_status(member, entry["slug"])}
+    el = _elapsed(entry)
+    out = {"task_id": task_id, "state": st, "kie_state": st, "state_note": KIE_STATES.get(st, "unknown Kie state"),
+           "elapsed_s": el, "elapsed": None if el is None else f"{el // 60}m{el % 60:02d}s since submit",
+           "clip": entry["clip"], "ledger_status": e["status"], "budget": db.budget_status(member, entry["slug"])}
     if urls:
         out["url"] = urls[0]
         dest = (f"ads/{entry['slug']}/{'refs' if entry['kind'] == 'image' else 'clips'}/"
@@ -1194,7 +1279,8 @@ def _task_status(member, h, task_id):
         out["reason"] = why
         out["note"] = "failed tasks are not billed; the ledger entry is zeroed"
     else:
-        out["next"] = "still running: poll again in ~30 s"
+        out["next"] = ("still running: poll again in ~30 s (a 10-15 s take usually takes 2-10 min; waiting/queuing can "
+                       "last longer when Kie is busy)")
     return out
 
 
@@ -1454,8 +1540,8 @@ async def list_music(ctx: Context) -> dict[str, Any]:
 # ---------------------------------------------------------------- captions + local kit
 
 @mcp.tool(description="Caption cues from word timings: words=[{w, s, e}] (seconds, from faster-whisper or any "
-          "transcriber) + the script text for spelling. 2-4 words per cue, breaks on punctuation and gaps, none under "
-          "0.7 s. Save the result as cues.json and burn it locally: python -m drama_kit burn <video> cues.json <out>. Free.")
+          "transcriber) + the script text for spelling and speakers. 2-4 words per cue, breaks on punctuation, gaps "
+          "and speaker changes (never two speakers in one cue), none under 0.7 s. Save the result as cues.json and burn it locally: python -m drama_kit burn <video> cues.json <out>. Free.")
 async def caption_cues(ctx: Context, words: list[dict[str, Any]], script_text: str = "") -> dict[str, Any]:
     def fn(member, h):
         ws = [{"w": str(w.get("w", "")), "s": float(w["s"]), "e": float(w["e"])} for w in words if w.get("w")]
@@ -1686,39 +1772,86 @@ async def phone_insert(ctx: Context, out: str, text: str = "", pack: str = "", b
                        field_label: str = "", options: list[str] | None = None, photo: str = "", price: str = "",
                        badge: str = "", note: str = "", sub: str = "", button: str = "", template_path: str = "",
                        plate: str = "", corners: list[list[float]] | None = None, screens: list[str] | None = None,
-                       edl_path: str = "", w: int = 0, h: int = 0, fps: float = 0, secs: float = 3.0,
-                       typing: bool = True, push: float = 0.05) -> dict[str, Any]:
+                       edl_path: str = "", w: int = 0, h: int = 0, fps: float = 0, secs: float = 0,
+                       typing: bool = True, push: float = 0.05, mode: str = "flow", qty: int = 1,
+                       durations: dict[str, float] | None = None, full_screen: bool = False, take: str = "",
+                       at: float = 0.0) -> dict[str, Any]:
     def fn(member, h_):
         pi = _prod_mod("phone_insert")
+        md = (mode or "flow").strip().lower().replace("-", "_").replace(" ", "_")
+        md = {"inhand": "in_hand", "hand": "in_hand", "still": "page", "type": "page"}.get(md, md)
+        if screens:
+            md = "page"
+        if md not in ("flow", "page", "in_hand"):
+            raise ValueError("mode must be flow (the whole order, default) | page (typing only) | in_hand")
         ww, hh, ff = w, h, fps
         if edl_path:
             c = json.loads(_file(edl_path, "edl_path").read_text()).get("canvas") or {}
             ww, hh, ff = ww or c.get("w"), hh or c.get("h"), ff or c.get("fps")
-        common = dict(plate=str(_file(plate, "plate")) if plate else None, corners=corners, w=int(ww or 1080),
-                      h=int(hh or 1920), fps=float(ff or 30), secs=secs, typing=typing, push=push)
+        W, H, FPS = int(ww or 1080), int(hh or 1920), float(ff or 30)
         dest = pathlib.Path(out).expanduser()
+        common = dict(plate=str(_file(plate, "plate")) if plate else None, corners=corners, w=W, h=H, fps=FPS,
+                      push=push)
         if screens:
-            r = pi.make(dest, screens=[str(_file(x, "screen")) for x in screens], **common)
-        else:
-            pdir = packs_mod._dir(pack) if pack else None
-            page = pi.build_page(pdir, str(_file(template_path, "template_path")) if template_path else None,
-                                 brand=brand, product=product, text=text, field_label=field_label, options=options,
-                                 photo=str(_file(photo, "photo")) if photo else "", price=price, badge=badge,
-                                 note=note, sub=sub, button=button)
-            if not page.get("product") and not page.get("brand"):
-                raise ValueError("pass brand + product (or pack=<id>), and text = what she types")
-            try:
-                r = pi.make(dest, page=page, **common)
-            except pi.NoChrome as e:
-                return {"error": str(e), "page_html": "write page_html to a file, screenshot it at 390x844 in any "
-                        "browser, then call again with screens=[that PNG]",
-                        "html": pi.page_html(**{k: v for k, v in page.items()})[:200] + "..."}
-        r["next"] = (f"frames video={r['out']} times=[0.5, {max(0.6, r['duration_s'] - 0.3):.1f}] and LOOK (name "
-                     "spelled right, no price unless real); then put it in the EDL: its own clip with mute=true, or "
-                     "\"cover\": [{\"src\": <this file>, \"at\": <s into the clip>, \"dur\": 3}] on the clip where "
-                     "she orders so her line keeps playing")
-        return r
+            r = pi.make(dest, screens=[str(_file(x, "screen")) for x in screens], secs=secs or 3.0, typing=typing,
+                        **common)
+            r["mode"] = "page"
+            return _phone_next(r)
+        pdir = packs_mod._dir(pack) if pack else None
+        page = pi.build_page(pdir, str(_file(template_path, "template_path")) if template_path else None,
+                             brand=brand, product=product, text=text, field_label=field_label, options=options,
+                             photo=str(_file(photo, "photo")) if photo else "", price=price, badge=badge,
+                             note=note, sub=sub, button=button)
+        if not page.get("product") and not page.get("brand"):
+            raise ValueError("pass brand + product (or pack=<id>), and text = what she types")
+        try:
+            if md == "page":
+                r = pi.make(dest, page=page, secs=secs or 3.0, typing=typing, **common)
+                r["mode"] = "page"
+                return _phone_next(r)
+            pf = _prod_mod("phone_flow")
+            scr = dest.with_name(dest.stem + "-screen.mp4")
+            rec = pf.record(scr, page, qty=qty, fps=FPS, durations=durations, secs=secs or None)
+        except pi.NoChrome as e:
+            return {"error": str(e), "page_html": "write page_html to a file, screenshot it at 390x844 in any "
+                    "browser, then call again with screens=[that PNG] (typing-only insert)"}
+        if md == "in_hand":
+            if not take:
+                return {"mode": "in_hand", "screen_recording": rec["out"], "timeline": rec["timeline"],
+                        "needs_take": True,
+                        "next": ["build_phone_hold_prompt name=<character> face_ref=<face lock> (a take of her "
+                                 "holding a phone with a solid green screen)",
+                                 "render_clip it (dry_run first: one paid take, it's in the Stop 1 estimate as the "
+                                 "[phone in-hand] beat), download it",
+                                 f"phone_composite take=<that take> screen={rec['out']} out={dest}"]}
+            r = _prod_mod("phone_composite").composite(str(_file(take, "take")), rec["out"], dest, corners=corners,
+                                                       at=at)
+            r.update(mode="in_hand", screen_recording=rec["out"], timeline=rec["timeline"])
+            return _phone_next(r)
+        r = pi.place_video(dest, rec["out"], full_screen=full_screen, **common)
+        r.update(mode="flow", screen_recording=rec["out"], timeline=rec["timeline"], screens=rec["screens"])
+        return _phone_next(r)
     return await _call(ctx, "phone_insert", fn)
+
+
+def _phone_next(r):
+    d = r.get("duration_s", 3)
+    r["next"] = (f"frames video={r['out']} times=[0.5, {d / 2:.1f}, {max(0.6, d - 0.3):.1f}] and LOOK (name spelled "
+                 "right, the right color + quantity, no price unless real); then put it in the EDL: its own clip with "
+                 "mute=true, or \"cover\": [{\"src\": <this file>, \"at\": <s into the clip>, \"dur\": "
+                 f"{d:.1f}}}] on the clip where she orders so her line keeps playing")
+    return r
+
+
+async def phone_composite(ctx: Context, take: str, screen: str, out: str = "", corners: list[list[float]] | None = None,
+                          at: float = 0.0) -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(take, "take")
+        r = _prod_mod("phone_composite").composite(str(src), str(_file(screen, "screen")),
+                                                   _out(out, src.with_name(src.stem + "-phone.mp4")),
+                                                   corners=corners, at=at)
+        return _phone_next(r)
+    return await _call(ctx, "phone_composite", fn)
 
 
 async def deflash(ctx: Context, video: str, out: str = "", report_only: bool = False) -> dict[str, Any]:
@@ -1733,12 +1866,13 @@ async def deflash(ctx: Context, video: str, out: str = "", report_only: bool = F
 
 async def voice_clip(ctx: Context, video: str, out: str, words_path: str = "", text: str = "",
                      within: list[list[float]] | None = None, min_s: float = 6.0, max_s: float = 9.0,
-                     denoise: bool = True) -> dict[str, Any]:
+                     denoise: bool = True, concat: bool | None = None) -> dict[str, Any]:
     def fn(member, h):
         src = _file(video, "video")
         r = _prod_mod("voice_clip").extract(src, pathlib.Path(out).expanduser(),
                                             words_path=str(_file(words_path, "words_path")) if words_path else None,
-                                            text=text or None, within=within, min_s=min_s, max_s=max_s, denoise=denoise)
+                                            text=text or None, within=within, min_s=min_s, max_s=max_s, denoise=denoise,
+                                            concat=concat)
         r["next"] = ("listen to it once (one speaker, calm, no clipped words); then pass it as the same audio ref slot "
                      "in every take of this character (build_video_prompt / render_clip audio refs)")
         return r
@@ -1785,8 +1919,8 @@ LOCAL_TOOLS = [
           "and roomtone=true fills dead digital-silence gaps with the takes' own room tone (each only when found). "
           "Writes clean.mp4 (or out) + a timeline log for sync_check. Template: drama://templates/edl. Needs ffmpeg. "
           "Free."),
-    (sync_check, "Lip-sync check of a cut made by `cut` (reads <video>.log.json): every clip must read 0.00. Needs "
-                 "ffmpeg. Free."),
+    (sync_check, "Lip-sync check of a cut made by `cut` (reads <video>.log.json): PASS = every clip within +-1 frame "
+                 "(0.00 ideal). Needs ffmpeg. Free."),
     (music, "Mix a music bed under a cut (local paths), BEFORE captions; dialogue always wins. Pick a preset or bring "
             "your own track: preset=<id> (list_music) or music_path=<file>; with neither, the Music line of your "
             "STYLE.md is used. payoff_at=<seconds in the video>: start_at is chosen so the track's swell lands there "
@@ -1798,22 +1932,33 @@ LOCAL_TOOLS = [
             "sections=[[start, end], ...] for music only in montage stretches. Video stream copied, final -14 LUFS. "
             "Returns out + measured music vs dialogue loudness. Own tracks: only music you have the rights to. Needs "
             "ffmpeg. Free."),
-    (captions, "Burn caption cues into a video at 1080 by 1920 (local paths). cues: [{at, end, text}] from "
-               "caption_cues, or cues_path to a saved cues.json. Needs ffmpeg. Free."),
+    (captions, "Burn caption cues into a video at 1080 by 1920 (local paths), posting size (~30 MB/min). cues: "
+               "[{at, end, text}] from caption_cues, or cues_path to a saved cues.json ({cues: [...]} or a plain list). "
+               "Needs ffmpeg. Free."),
     (review_pack, "Frame-by-frame review pack of a video (local path): contact sheets per window + a reviewer "
                   "checklist; pass script_path / facts_path / words_path to include them. Returns the sheet paths: "
                   "open them and look. Needs ffmpeg. Free."),
-    (phone_insert, "Phone ORDER insert, free, no AI: a real product page (brand, product, photo, `text` typed into "
-                   "the personalization field letter by letter, optional `options` like 'Color: Gold'; NO price unless "
-                   "you pass a real one) screenshotted with headless Chrome, put on a phone: your green-screen "
-                   "phone-in-hand still (`plate`; screen found automatically, or `corners`) or a built-in clean phone "
-                   "mock. Short silent clip (secs, default 3) at the cut's canvas (edl_path, or w/h/fps), slow push-in. "
-                   "pack=<id> uses a brand pack's own page (list_packs). screens=[PNG] skips "
-                   "Chrome. Never let the video model show a phone screen: cut to this when the character orders."),
+    (phone_insert, "Phone ORDER insert, free, no AI. mode=flow (default): one continuous screen recording of a "
+                   "real order: product page -> tap the option (options like 'Color: Gold') -> type `text` on the "
+                   "keyboard -> quantity (qty) -> Add to cart -> cart drawer -> Checkout -> Place order -> Order "
+                   "confirmed, with touch dots; ~7-8 s (secs rescales it, durations={step: s} per step). No price or "
+                   "review count unless you pass them. Shown on a built-in phone mock, your green-screen hand still "
+                   "(plate; corners or auto), or full_screen=true. mode=in_hand: the same flow keyed onto a rendered "
+                   "take of the character holding a green-screen phone (take=; without it you get the steps: "
+                   "build_phone_hold_prompt -> render_clip -> this). mode=page: the old typing-only page (screens=[PNG] "
+                   "skips Chrome). pack=<id> uses a brand pack's page (list_packs). Canvas from edl_path or w/h/fps. "
+                   "Never let the video model show a phone screen: cut to this when the character orders."),
+    (phone_composite, "Lay a screen recording (phone_insert flow) into a take where the character holds a phone with "
+                      "a solid green screen (build_phone_hold_prompt + render_clip): finds and tracks the screen "
+                      "(or corners=[[x,y] tl, tr, br, bl]), ffmpeg chromakey limited to the screen, edge spill "
+                      "removed, perspective warp, soft blur + glare to sit in the shot; keeps the take's audio. at = "
+                      "seconds into the take where the recording starts. Errors clearly when no green screen is "
+                      "found. Free."),
     (deflash, "Find and remove 1-3 frame stray flashes at cuts (frames that match neither the shot before nor after "
               "the cut; generated takes leave them and trims land on them). Replaces them with the neighbour frame; "
               "same length, audio copied untouched. report_only=true just lists them. `cut` runs it by default."),
-    (voice_clip, "Cut a clean 6-9 s voice reference for ONE character from a rendered take: contiguous calm lines "
+    (voice_clip, "Cut a clean 6-9 s voice reference (min_s down to 1.0; when no single calm line is long enough, short \
+lines of the same speaker are joined with tiny gaps unless concat=false) for ONE character from a rendered take: contiguous calm lines "
                  "(loudness spread and level checked so it never picks shouting or crying), cut on word boundaries, "
                  "light denoise, loudness-normalised mono wav. words_path = the take's words.json (else faster-whisper "
                  "or speech spans); text = that character's line(s) from the script and/or within=[[s, e]] picks the "

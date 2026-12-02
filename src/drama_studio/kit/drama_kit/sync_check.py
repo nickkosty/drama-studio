@@ -74,11 +74,12 @@ def check(clean):
         a = _env(m["src"], m["in"], d)
         b = _env(clean, m["start"], d)
         lag = _lag(a, b) if a and b and max(a) > 50 else None
-        ok = all(abs(o) < 0.5 / fps for o in offs) and (lag is None or abs(lag) <= 0.5 / fps + 1e-6)
+        tol = 1.0 / fps + 0.005           # +-1 frame is match noise (static shots, frame snapping), not drift
+        ok = all(abs(o) <= tol for o in offs) and (lag is None or abs(lag) <= tol)
         row = {"id": m.get("id"), "start": m["start"], "end": m["end"], "vid_off": [f"{o:+.2f}" for o in offs],
                "aud_off": None if lag is None else f"{lag:+.2f}", "ok": ok}
         rows.append(row)
         if not ok:
             bad.append(m.get("id"))
     return {"clips": rows, "in_sync": not bad, "off": bad,
-            "note": "every clip must read 0.00; static shots can read +-1 frame as match noise, eyeball those"}
+            "note": "PASS = every clip within +-1 frame (0.00 is ideal; 1 frame is match noise on static shots)"}

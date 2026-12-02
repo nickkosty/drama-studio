@@ -115,8 +115,8 @@ pointing or counting on fingers; seats and positions stay the same; no costume c
   wide whose seating contradicts the other takes.
 - Last line misattributed to the other person in frame: give it its own single (the builder does this).
 - Phones and ordering: never let the video model show a phone screen (AI screens are nonsense). Shoot face and hands
-  with the phone held low, then cut to a real screen insert so the viewer SEES the order: `phone_insert` (a real
-  product page with the name typed, on your green-screen hand still or a clean phone mock; drama://guide/editing 5b).
+  with the phone held low, then cut to a real screen insert so the viewer SEES the order: `phone_insert` (the whole
+  order as a screen recording; `[phone in-hand]`: a green-screen hold take + phone_composite; drama://guide/editing 5b).
 - No costume changes inside a take; a change of clothes means a new take with a new outfit ref.
 - Voices: the same voice ref in the same audio slot for each character in every take; cut 6-9 s of clean speech
   (no music, no overlap) for each voice sample.

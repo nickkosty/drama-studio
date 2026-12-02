@@ -1,6 +1,6 @@
 """Upload a local file to Kie's temporary file host with YOUR key (env KIE_API_KEY) and print its public URL.
 Kie keeps uploads ~24 h: upload refs right before you render. Free (no generation). Download a result URL too."""
-import json, mimetypes, os, pathlib, time, urllib.error, urllib.request, uuid
+import http.client, json, mimetypes, os, pathlib, ssl, time, urllib.error, urllib.request, uuid
 
 UPLOAD = "https://kieai.redpandaai.co/api/file-stream-upload"
 
@@ -36,7 +36,9 @@ def upload(path, key=None):
                                  headers={"Authorization": f"Bearer {key}",
                                           "Content-Type": f"multipart/form-data; boundary={boundary}"})
     last = "unknown error"
-    for attempt in range(4):
+    for attempt in range(4):     # 1 try + 3 retries with backoff (SSL 'bad record mac', resets, 5xx, timeouts)
+        if attempt:
+            time.sleep(2 ** attempt)
         try:
             d = json.loads(urllib.request.urlopen(req, timeout=300).read())
             data = d.get("data") or {}
@@ -46,9 +48,12 @@ def upload(path, key=None):
             last = str(d)[:300]
         except urllib.error.HTTPError as e:
             last = f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}"
+            if 400 <= e.code < 500 and e.code != 429:
+                break
         except urllib.error.URLError as e:
             last = f"network error: {e.reason}"
-        time.sleep(3 * (attempt + 1))
+        except (ssl.SSLError, ConnectionError, TimeoutError, http.client.HTTPException) as e:
+            last = f"network error: {type(e).__name__}: {e}"
     raise UploadError(f"upload failed: {last.replace(key, '***')}")
 
 

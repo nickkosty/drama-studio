@@ -5,7 +5,8 @@ keeps one voice across the ad. Rules it follows:
 - calm speech only: a shouted or crying line clones as a shouting/crying voice on every later line. Calm = low
   loudness spread between words and nothing far above the take's typical speech level.
 - contiguous lines of one speaker, cut on word boundaries (never mid-word, never another character's words).
-- 6-9 s by default (shorter clones worse, longer gains little); light denoise (high-pass + afftdn), loudness
+- 6-9 s by default (min_s down to 1.0; shorter clones worse, longer gains little). No single calm line long
+  enough? Short lines of the same speaker are joined with 0.15 s gaps. Light denoise (high-pass + afftdn), loudness
   normalised, 15 ms fades, mono 48 kHz wav.
 
 Pick the speaker with `text` (their line(s) from the script: matched onto the words) and/or `within` ([[s, e]] time
@@ -113,7 +114,7 @@ def pick(ws, word_db, min_s=6.0, max_s=9.0, keep=None, max_gap=1.2, take_db=None
             if L < min_s or not ws[i].get("start_ok", True) or not ws[j].get("end_ok", True):
                 continue
             dbs = [word_db[k] for k in range(i, j + 1) if word_db[k] > -60]
-            if len(dbs) < 2:
+            if not dbs:
                 continue
             spread = statistics.pstdev(dbs)
             loud = max(0.0, statistics.median(dbs) - (ref + 3))        # whole stretch louder than usual: shouting
@@ -145,8 +146,61 @@ def _bounds(ws, i, j):
     return max(0.0, a), b
 
 
+def _concat_lines(ws, word_db, keep, min_s, max_s, take_db, gap):
+    """Calm separate lines of the kept speaker joined in time order until min_s is reached (None if they can't)."""
+    lines = pick(ws, word_db, 0.6, max_s, keep, take_db=take_db)
+    whole = {}
+    for c in lines:   # per contiguous line keep its longest calm window
+        k = c["i"]
+        if k not in whole or c["dur"] > whole[k]["dur"]:
+            whole[k] = c
+    chosen = []
+    for c in sorted(whole.values(), key=lambda c: (c["score"] / max(c["dur"], 0.1), c["start"])):
+        if any(min(c["end"], o["end"]) - max(c["start"], o["start"]) > 0 for o in chosen):
+            continue
+        if sum(o["dur"] for o in chosen) + c["dur"] + gap * len(chosen) > max_s:
+            continue
+        chosen.append(c)
+        if sum(o["dur"] for o in chosen) + gap * (len(chosen) - 1) >= min_s:
+            return sorted(chosen, key=lambda c: c["start"])
+    return None
+
+
+def _write_concat(video, out, parts, ws, mode, denoise, loudness, gap, min_s):
+    import shutil, tempfile
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="ds-vc-"))
+    try:
+        files = []
+        for n, c in enumerate(parts):
+            f = tmp / f"p{n}.wav"
+            L = c["end"] - c["start"]
+            media.ffmpeg("-ss", f"{c['start']:.3f}", "-t", f"{L:.3f}", "-i", str(video), "-vn", "-ac", "1", "-af",
+                         f"afade=t=in:d=0.015,afade=t=out:st={max(0.0, L - 0.015):.3f}:d=0.015", "-ar", "48000",
+                         "-c:a", "pcm_s16le", str(f))
+            files.append(f)
+        sil = tmp / "gap.wav"
+        media.ffmpeg("-f", "lavfi", "-i", f"anullsrc=r=48000:cl=mono", "-t", f"{gap:.3f}", "-c:a", "pcm_s16le", str(sil))
+        seq = [x for f in files for x in (f, sil)][:-1]
+        (tmp / "list.txt").write_text("".join(f"file '{f}'\n" for f in seq))
+        af = ["highpass=f=70"] + (["afftdn=nr=10:nf=-45"] if denoise else []) + \
+             [f"loudnorm=I={loudness}:TP=-1.5:LRA=11", "aresample=48000"]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        media.ffmpeg("-f", "concat", "-safe", "0", "-i", str(tmp / "list.txt"), "-ac", "1", "-af", ",".join(af),
+                     "-ar", "48000", "-c:a", "pcm_s16le", str(out))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    txt = " | ".join(" ".join(str(ws[k].get("w", "")).strip() for k in range(c["i"], c["j"] + 1)).strip() for c in parts)
+    warn = [f"no single {min_s:g} s calm line for this speaker: joined {len(parts)} short lines with {gap:g} s gaps"]
+    if "spans" in mode:
+        warn.append("cut on speech spans, not words (install faster-whisper for word boundaries); listen to the edges")
+    return {"out": str(out.resolve()), "joined": [{"start": c["start"], "end": c["end"]} for c in parts],
+            "duration_s": round(media.duration(out), 3), "text": txt, "words_from": mode, "warnings": warn,
+            "use": "bind this wav as the same voice slot (e.g. the first audio ref) in every take of this character"}
+
+
 def extract(video, out, words=None, words_path=None, text=None, within=None, min_s=6.0, max_s=9.0,
-            denoise=True, loudness=-16.0, model="small.en"):
+            denoise=True, loudness=-16.0, model="small.en", concat=None, gap=0.15):
+    """concat: None (auto) joins short calm lines of the speaker when no single line reaches min_s; False never."""
     video, out = pathlib.Path(video), pathlib.Path(out)
     if not media.has_audio(video):
         raise ValueError(f"{video.name} has no audio")
@@ -160,16 +214,25 @@ def extract(video, out, words=None, words_path=None, text=None, within=None, min
     if not any(keep):
         raise ValueError("none of the words match text/within: check the line text or the time ranges")
     take_db = statistics.median([d for d in word_db if d > -60] or [-30.0])
+    min_s, max_s = float(min_s), float(max_s)
+    if min_s < 1.0 or max_s < min_s:
+        raise ValueError("min_s must be >= 1.0 and max_s >= min_s")
     cands = pick(ws, word_db, min_s, max_s, keep, take_db=take_db)
     warn = []
+    if not cands and concat is not False:
+        # short lines of the same speaker: join the calmest ones (in order, tiny gaps) up to the target length
+        joined = _concat_lines(ws, word_db, keep, min_s, max_s, take_db, gap)
+        if joined:
+            return _write_concat(video, out, joined, ws, mode, denoise, loudness, gap, min_s)
     if not cands:
         # fallback: the longest calm stretch available (still usable, lower confidence)
-        cands = pick(ws, word_db, 2.5, max_s, keep, take_db=take_db)
+        floor = min(2.5, min_s)
+        cands = pick(ws, word_db, floor, max_s, keep, take_db=take_db)
         longish = [c for c in cands if c["dur"] >= 4.0]   # calmest of the 4 s+ stretches, else the longest
         cands = sorted(longish, key=lambda c: c["score"]) if longish else sorted(cands, key=lambda c: -c["dur"])
         if not cands:
-            raise ValueError("no stretch of this speaker reaches 2.5 s without a long pause: pass a different take, "
-                             "or wider within ranges")
+            raise ValueError(f"no stretch of this speaker reaches {floor:g} s without a long pause: pass a different "
+                             "take, wider within ranges, or a lower min_s (down to 1.0)")
         warn.append(f"no {min_s:g}-{max_s:g} s calm stretch for this speaker; using {cands[0]['dur']} s "
                     "(usable, but a longer calm line from another take clones better)")
     best = cands[0]
