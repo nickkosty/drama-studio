@@ -4,7 +4,7 @@ plus synthetic videos. Imported and run by tests/research_test.py.
 """
 import datetime, json, pathlib, re, subprocess
 
-from drama_studio.engine import adlib, breakdown as bd, ideas, packs, product, stories, style
+from drama_studio.engine import adlib, breakdown as bd, estimate as estimate_mod, ideas, packs, product, stories, style
 from drama_studio.kit.drama_kit import review_pack
 
 FX = pathlib.Path(__file__).resolve().parent / "fixtures"
@@ -322,21 +322,28 @@ def test_cards(ok, tmp):
             "purchase_trigger": "she gives her sisters matching ones", "who_it_is_for": "gift: sisters",
             "product_is_plot": True}
     v = ideas.validate([base], dg, (), ())
-    ok(v["ok"] and not v["warnings"], "e2e cards_buy_valid: a card with the buy fields passes", str(v))
-    miss = {k: v_ for k, v_ in base.items() if k not in ("buyer", "purchase_trigger")}
-    v = ideas.validate([miss], dg, (), ())
-    ok(not v["ok"] and "buyer, purchase_trigger" in json.dumps(v["errors"]), "e2e cards_buy_required: cards without "
-       "buyer / purchase_trigger are rejected")
-    weak = {**base, "product_is_plot": False, "buyer": "women who were cheated on", "purchase_trigger": "she leaves",
-            "who_it_is_for": "her"}
-    v = ideas.validate([weak], dg, (), ())
-    w = " ".join(v["warnings"])
-    ok(v["ok"] and "product_is_plot is false" in w and "narrow situation" in w, "e2e cards_buy_warnings: product not "
-       "the plot + a narrow buyer with no gift/self path are warned", w[:160])
-    nod = {**base, "why": [{"point": "p", "cite": ["Q1"]}]}
-    v = ideas.validate([nod], dg, (), ())
-    ok(not v["ok"] and "DRAMA-ad breakdown" in json.dumps(v["errors"]), "e2e cards_cite_drama_breakdown: each card "
-       "cites a competitor drama-ad breakdown")
+    ok(v["ok"] and not v["warnings"], "e2e cards_full_valid: a full card passes", str(v))
+    mini = {"title": "Who is Sam", "logline": "A wife finds a name engraved on the gift",
+            "hooks": ["WHO IS SAM?! she throws the box at him"]}
+    v = ideas.validate([mini], dg, (), ())
+    ok(v["ok"] and not v["warnings"], "0.8.2 cards_minimal_pass: title + logline + hooks is enough (no buyer, no "
+       "citations, no engine)", str(v))
+    v = ideas.validate([{"title": "x", "hooks": "not a list"}], dg, (), ())
+    ok(not v["ok"] and "logline" in json.dumps(v["errors"]) and "hooks must be" in json.dumps(v["errors"]),
+       "0.8.2 cards_shape_rejected: missing logline / hooks not a list rejected", str(v))
+    calm = {**mini, "hooks": ["Close on an envelope on a counter"]}
+    ok(ideas.validate([calm, calm, calm], dg, (), ("betrayal",))["ok"], "0.8.2 no_word_gates: a calm hook, the same "
+       "engine 3x and no cards outside usual engines are not rejected")
+    cw = ideas.claim_warnings([{**mini, "logline": "She says it's a 100% guaranteed miracle cure"}], "",
+                              [("GUARANTEED", re.compile(r"guaranteed", re.I))])
+    ok(any("never say guaranteed" in x for x in cw), "0.8.2 banned_claim_warns: a never-say hit warns", str(cw))
+    est = estimate_mod.estimate("Title: t\nBEAT 1: Kitchen\nANA: Who is Sam?\nBEN: Nobody!\n"
+                                "BEAT 2: Insert, phone screen [phone]\nShe types the name.\n"
+                                "BEAT 3: Insert, phone screen\nThe order goes through.\n")
+    ph = [t for t in est["takes"] if t["beat"] in ("BEAT 2", "BEAT 3")]
+    ok(len(ph) == 2 and all(t["credits"] == 0 and t["model"] == "phone_insert" for t in ph)
+       and est["clip_credits"] == est["takes"][0]["credits"], "0.8.2 phone_beat_free: [phone] / 'Insert, phone "
+       "screen' beats cost 0 credits (phone_insert)", str(ph))
     md = ideas.card_md({**base, "id": "I1"})
     ok("- Buyer: women 40-60 buying for their sisters (gift: sisters)" in md and "Purchase trigger:" in md,
        "e2e cards_md_shows_buy: card text shows buyer + trigger")

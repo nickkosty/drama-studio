@@ -423,8 +423,8 @@ async def research_v2_checks(tmp):
            and (proj / "research" / "DIGEST.md").is_file() and "source:" in dg["digest_md"],
            "research_digest: cited brief written to research/DIGEST.md", str(dg["counts"]))
         g = data(await c.call_tool("generate_ideas", {"n": 5, "project_dir": str(proj)}))
-        ok(g["n"] == 5 and len(g["rules"]) >= 5 and "hooks" in g["schema"]["fields"] and g["evidence"]
-           and "save_ideas" in " ".join(g["instructions"]), "generate_ideas: evidence + schema + strict rules")
+        ok(g["n"] == 5 and "stranger gets the hook" in g["brief"] and "hooks" in g["schema"]["fields"] and g["evidence"]
+           and "save_ideas" in " ".join(g["instructions"]), "generate_ideas: evidence + schema + short brief")
         eids = [e["id"] for e in g["evidence"]]
         base = {"product_role": "the proof", "cast": "two cousins, 40s", "setting": "a moving day", "length_s": 70,
                 "risk": "none", "buyer": "women 35-55 buying for a cousin or herself",
@@ -435,10 +435,10 @@ async def research_v2_checks(tmp):
                   "why": [{"point": "proof", "cite": [eids[i % len(eids)]]}]}
                  for i, e in enumerate(["betrayal", "betrayal", "rivalry", "grief_loss", "class_clash"])]
         bad = [dict(x) for x in cards]
-        bad[2] = {**bad[2], "engine": "betrayal"}
+        bad[2] = {**bad[2], "logline": ""}
         d = data(await c.call_tool("save_ideas", {"cards": bad, "project_dir": str(proj)}))
-        ok(d.get("error") == "cards rejected" and "engine diversity" in json.dumps(d["problems"])
-           and not (proj / "research" / "IDEAS.md").exists(), "save_ideas: 3x one engine rejected, nothing saved")
+        ok(d.get("error") == "cards rejected" and "logline" in json.dumps(d["problems"])
+           and not (proj / "research" / "IDEAS.md").exists(), "save_ideas: a card without a logline rejected, nothing saved")
         d = data(await c.call_tool("save_ideas", {"cards": cards, "project_dir": str(proj)}))
         ok(d.get("ok") and [x["id"] for x in d["saved"]] == ["I1", "I2", "I3", "I4", "I5"], "save_ideas: valid cards saved",
            str(d)[:120])

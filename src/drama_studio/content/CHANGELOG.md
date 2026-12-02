@@ -2,6 +2,14 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.8.2
+
+- Ideas: one short brief instead of long rule lists. A good idea = a stranger gets the hook in 2 seconds, the product
+  causes the turn, a viewer wants one for herself or someone she loves.
+- save_ideas only rejects a broken card (title, logline, hooks) or one too close to a competitor ad. Buyer, citations,
+  engines, beats are optional and still shown. Never-say / claim warnings stay.
+- Estimate: phone screen beats ([phone] or "Insert, phone screen") are free (made by phone_insert, 0 credits).
+
 ## 0.8.1
 - Transcription fixed: the `[transcribe]` extra now pins `av<18` (newer PyAV broke faster-whisper, so every fetch_top breakdown failed). If transcription still fails, the breakdown finishes anyway with speech spans and a clear note.
 - Faster on long ads: very long ads are transcribed for the first 6 min + the last 2 min (configurable, noted in BREAKDOWN.md), with the smaller base.en model over 10 min; device=auto uses a GPU when there is one.

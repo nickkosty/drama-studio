@@ -3,7 +3,8 @@
 Clip length per beat = spoken lines x line_s (or words / 2.4 + 0.5 s for long lines)
 + VO words at 2.4 words/s + ~1 s per real action line + 1.5 s per text card, min 4 s. Beats longer than
 max_take split into several takes. Model per beat: [tag] on the BEAT header wins; otherwise two or more
-speakers -> dialogue model, no speech -> insert model, one speaker in the last beat -> close model.
+speakers -> dialogue model, no speech -> insert model, one speaker in the last beat -> close model. Beats tagged
+[phone] (or titled 'Insert, phone screen') are free: phone_insert makes them, 0 credits.
 Models are the member's choice: any id works. Ids outside the price table need credits_per_second={model: rate};
 without it those takes show cost unknown and the budget excludes them (cost_unknown lists them).
 """
@@ -55,6 +56,13 @@ def estimate(script_text, **opts):
         spoken_total += len(say)
         forced = next((int(t[:-1]) for t in b["tags"] if t.endswith("s") and t[:-1].isdigit()), None)
         res = next((t for t in b["tags"] if t in ("480p", "720p", "1080p")), o["resolution"])
+        if "phone" in b["tags"] or b["title"].strip().lower().startswith("insert, phone screen"):
+            total = forced or max(o["min_take"], secs)
+            story_s += total
+            takes.append({"take": f"T{len(takes) + 1}", "beat": b["name"], "title": b["title"][:28],
+                          "model": "phone_insert", "resolution": res, "seconds": math.ceil(total), "credits": 0,
+                          "billing": "free: made by phone_insert, no AI", "lines": len(say), "pilot": False})
+            continue
         model = _tag_model(b["tags"])
         if not model:
             if not say and not vo_words:

@@ -670,19 +670,6 @@ def test_digest_and_ideas():
     v = ideas.validate(good_cards(), dg, refs, usual)
     ok(v["ok"], "ideas: a valid set passes", str(v["errors"]))
     bad = good_cards()
-    bad[3]["engine"] = bad[4]["engine"] = "second_chance"
-    v = ideas.validate(bad, dg, refs, usual)
-    msgs = json.dumps(v["errors"])
-    ok(not v["ok"] and "engine diversity" in msgs and "second_chance used 4 times" in msgs and "outside your usual" in msgs,
-       "ideas: engine diversity + outside-usual failures", msgs[:160])
-    bad = good_cards()
-    bad[0]["why"] = []
-    bad[1]["why"] = [{"point": "x", "cite": ["A99"]}]
-    v = ideas.validate(bad, dg, refs, usual)
-    msgs = json.dumps(v["errors"])
-    ok(not v["ok"] and "missing citation" in msgs and "not in the digest: A99" in msgs,
-       "ideas: missing citation + unknown citation failures", msgs[:160])
-    bad = good_cards()
     bad[2]["hooks"][0] = ("You bought me a cheap chain for our anniversary and laughed about it in front of my whole "
                           "family at the restaurant")
     v = ideas.validate(bad, dg, refs, usual)
@@ -690,10 +677,10 @@ def test_digest_and_ideas():
     ok(not v["ok"] and "originality: too close to breakdown ad-2001" in msgs, "ideas: originality failure vs a "
        "reference transcript", msgs[:160])
     bad = good_cards()
-    bad[0]["hooks"] = ["only one"]
-    bad[1]["engine"] = "made_up"
+    bad[0]["hooks"] = []
+    bad[1]["title"] = ""
     msgs = json.dumps(ideas.validate(bad, dg, refs, usual)["errors"])
-    ok("exactly 3" in msgs and "unknown engine" in msgs, "ideas: schema failures (hooks, engine)")
+    ok("hooks must be a non-empty list" in msgs and "missing fields: title" in msgs, "ideas: shape failures (hooks, title)")
     # save + review decisions persisted
     new = ideas.save_ideas(rd, good_cards())
     ok([c["id"] for c in new] == ["I1", "I2", "I3", "I4", "I5"] and (rd / "IDEAS.md").is_file(), "ideas: saved with ids")

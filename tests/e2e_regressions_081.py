@@ -282,23 +282,10 @@ def test_tulas_menu(ok):
        "is answered", str(pq))
 
 
-# 13) hook gate: cold open at the loudest point -------------------------------------------------------------------
+# 13) one short ideation brief in the docs, no hook word gate -----------------------------------------------------
 def test_hook_gate(ok):
-    env = [{"line": "Six years. And I sent her a necklace.",
-            "action": "she slides a tiny padded envelope across the post office counter"},
-           "Close on three necklaces in one palm", "What do you send a sister who won't call?"]
-    p = ideas.hook_problems(env)
-    ok(any("too calm" in x for x in p), "0.8.1 hook_envelope_rejected: an envelope at a post office is not a hook",
-       str(p)[:160])
-    good = [{"line": "WHO IS SAM?!", "action": "she slams the necklace on the table"},
-            "He grabs the box and storms out", "The bride stops mid-toast and stares at the necklace"]
-    ok(ideas.hook_problems(good) == [], "0.8.1 hook_cold_open_accepted: 'WHO IS SAM?!' + slams the necklace passes",
-       str(ideas.hook_problems(good)))
-    ok(any("{line, action}" in x for x in ideas.hook_problems(["WHO IS SAM?!", "a", "b"])),
-       "0.8.1 hook_needs_line_and_action: hook 1 must carry a spoken line and a physical action")
-    quiet = [good[0], "She looks at the photo", "Close on the ring box"]
-    ok(any("hooks 2-3" in x for x in ideas.hook_problems(quiet)), "0.8.1 hook_alternatives: one of hooks 2-3 must "
-       "also be a shout / action")
+    ok(not hasattr(ideas, "hook_problems"), "0.8.2 no_hook_gate: hook word-matching removed")
     for f in ("content/ideation.md", "content/concept-and-script.md"):
         t = (ROOT / "src" / "drama_studio" / f).read_text()
-        ok("cold open" in t.lower() and "establishing" in t, f"0.8.1 hook_docs: {f} states the hook gate")
+        ok("a stranger gets the hook in 2 seconds" in t and "rejects calm hooks" not in t,
+           f"0.8.2 brief_docs: {f} carries the short brief only")

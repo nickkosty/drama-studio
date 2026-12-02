@@ -31,38 +31,13 @@ Everything lands in `<project>/research/` (hosted: the member's own data folder)
 It also lists **gaps** (no ads yet, no results yet...). Fill the ones that matter before ideas.
 
 ## 3. Write the cards (generate_ideas)
-`generate_ideas n=10` returns the evidence, the schema and the rules. Write exactly n cards:
+Good idea = a stranger gets the hook in 2 seconds (someone shouting, accusing, throwing or storming in, with the
+reason in the line); the product causes the turn; a viewer wants one for herself or someone she loves. Learn structure
+from the competitor drama ads; never copy their story.
 
-- **title**, **engine** (drama://story-engines), **logline** (who wants what, what's in the way, how it turns)
-- **hooks**: 3 options. **Hook 1 is a cold open** in the middle of the conflict at its loudest, in the first 2 seconds,
-  on screen with people: `{line, action}` = the spoken words (a shout, an accusation, a jarring line) and the physical
-  action (something thrown, slammed, grabbed or broken; someone storming in or being thrown out). Not a prop or
-  establishing shot, not narration about the past, not a quiet moment: an envelope on a counter is not a hook.
-  Hooks 2-3 are alternatives; at least one of them is also a shout or a physical action. save_ideas rejects calm hooks.
-- extra fields (beats, outline...) are kept and shown in IDEAS.md
-- **why**: points that cite evidence ids, e.g. `{"point": "long-running ads open on a calm accusation", "cite": ["A1", "A3"]}`
-- **product_role** (the job the product does in the story), **cast**, **setting**, **length_s**, **risk** (notes)
-- The BUY, not just the drama:
-  - **buyer**: who in the audience buys after watching, a broad group ("daughters 30-45 buying for their mom"), not a
-    narrow situation ("women who were cheated on")
-  - **purchase_trigger**: the story moment that makes her want it, for herself or someone (a gift that lands, a
-    matching set, a message she'd want to wear)
-  - **who_it_is_for**: self, or gift: for whom
-  - **product_is_plot**: true only if the story can't work without the product (it causes the turn or the payoff)
-- Order the cards by buy strength first, drama second. Let the story motivate the offer when it can (buy 2 get 1:
-  she buys matching ones for her sisters).
-
-Rules (save_ideas enforces them):
-1. At most 2 cards per engine. Spread across engines.
-2. At least 2 cards outside the member's usual engines (STYLE.md). Engines competitors aren't using are good picks.
-3. Every card cites evidence that exists in the digest, including at least one competitor drama-ad breakdown (a B
-   marked DRAMA, or an A that has one) when the digest has one. No evidence, no card.
-3b. buyer, purchase_trigger, who_it_is_for and product_is_plot are required. Warnings (not errors): product_is_plot
-   false, a narrow buyer with no gift / self-purchase path, a product type or material that isn't in FACTS, a hit on
-   the brand pack's never-say list.
-4. Never reuse a reference ad's or a post's story, people, setting, evidence object or lines. Take structure, pacing
-   and proof patterns only. save_ideas runs originality_check against every breakdown transcript and saved ad copy.
-5. Claims only from FACTS / the brand pack.
+`generate_ideas n=10` returns the evidence and the schema. Each card needs a title, a logline and hooks; anything else
+(engine, beats, buyer, why with evidence ids...) is kept and shown in IDEAS.md. `save_ideas` rejects only a broken
+card or one too close to a reference transcript / ad copy, and warns on claims not in FACTS or on the never-say list.
 
 How to read the evidence:
 - An ad **live a long time with many copies** is paying for itself: study its hook type, length and structure.

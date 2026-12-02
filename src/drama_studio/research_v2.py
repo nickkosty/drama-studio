@@ -650,13 +650,8 @@ def _compact(dg):
 
 
 @mcp.tool(description="Ideas loop, step 1 (free): builds the evidence pack (research_digest, refreshed) + the member's "
-          "STYLE.md + brand pack, and returns the idea-card schema and STRICT instructions for YOU to write n cards "
-          "(default 10): title, engine, logline, 3 hook options, why it should work with cited evidence ids, product "
-          "role, cast + setting, est. length, risk/notes, and the BUY: buyer, purchase_trigger, who_it_is_for, "
-          "product_is_plot. Rules: at most 2 cards per engine, at least 2 cards outside the member's usual engines, "
-          "every card cites evidence incl. a competitor drama-ad breakdown, cards ranked by buy strength first, no "
-          "card reuses a reference ad's or post's story (structure only). Then save_ideas cards=[...] validates and "
-          "saves them.")
+          "STYLE.md + brand pack, and returns a short brief and the card schema for YOU to write n cards (default 10). "
+          "Only title, logline and hooks are required. Then save_ideas cards=[...].")
 async def generate_ideas(ctx: Context, n: int = 10, project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         n_ = max(3, min(int(n or 10), 20))
@@ -673,31 +668,12 @@ async def generate_ideas(ctx: Context, n: int = 10, project_dir: str = "") -> di
                "competitor_engines": dg["competitor_engines"],
                "member": {k: (d or {}).get(k) for k in ("brand", "product", "audience", "offer", "angles", "tone",
                                                         "target_s", "allowed_claims", "never_say")} if d else {},
+               "brief": ideas_mod.BRIEF,
                "instructions": [
-                   f"Write exactly {n_} cards as JSON objects in `schema` (all fields, including buyer, "
-                   "purchase_trigger, who_it_is_for and product_is_plot). Extra fields you add (beats, outline) are "
-                   "kept and shown in IDEAS.md.",
-                   "HOOK GATE: hook 1 = {line, action}, a cold open in the middle of the conflict at its loudest, in "
-                   "the first 2 seconds, on screen with people: a character shouting, accusing, or a jarring line, "
-                   "plus a physical action (something thrown, slammed, grabbed, broken; someone storming in or being "
-                   "thrown out). Never a prop or establishing shot, narration about the past, or a quiet moment. "
-                   "Hooks 2-3 are alternatives; at least one of them is also a shout / physical action. save_ideas "
-                   "rejects calm hooks.",
-                   "Prove the BUY, not just the drama: each card names who in the audience buys after watching "
-                   "(broad, e.g. 'daughters 30-45 buying for their mom', never only a narrow situation), the story "
-                   "moment that makes her want it for herself or someone, and whether the product IS the plot (it "
-                   "causes the turn or the payoff). Order the cards by buy strength first, drama second.",
-                   "Let the story motivate the offer when it can (e.g. buy 2 get 1 free: she buys matching ones for "
-                   "her sisters / a set for mom and grandma), never a list of sales lines.",
-                   "Cite at least one competitor DRAMA-ad breakdown per card (B items marked DRAMA, or an A item with "
-                   "one): proven drama structure is the primary inspo.",
-                   "Ground every card in the evidence: cite ids (A1, S2, Q3, R1...) in why[].cite. Lean on what the "
-                   "member's results say worked (R items) and on proof patterns in top ads (A items: hook type, "
-                   "length, structure).",
-                   "Use competitor_engines to find gaps: engines competitors are NOT using are good outside picks.",
-                   "Your own people, settings, evidence objects and lines; buyer quotes shape how characters talk.",
-                   "Then call save_ideas cards=[...]. If it returns errors, fix exactly those cards and save again.",
-                   "Do not show the member the cards until save_ideas accepts them; then review_ideas."]}
+                   ideas_mod.BRIEF,
+                   f"Write {n_} cards: title, logline, hooks. Add anything else that helps (engine, beats, buyer, "
+                   "why with evidence ids...); it is kept and shown in IDEAS.md.",
+                   "Then call save_ideas cards=[...]; fix only what it rejects. Then review_ideas."]}
         if pid:
             out["brand_pack"] = {"id": pid, "rules_md": packs_mod.texts(pid)["rules"][:2500]}
         if dg["gaps"]:
@@ -706,17 +682,10 @@ async def generate_ideas(ctx: Context, n: int = 10, project_dir: str = "") -> di
     return await S._call(ctx, "generate_ideas", fn)
 
 
-@mcp.tool(description="Ideas loop, step 2 (free): validate and save idea cards from generate_ideas. Checks every card "
-          "against the schema (buyer, purchase_trigger, who_it_is_for, product_is_plot required), the hook gate "
-          "(hook 1 = {line, action}: a cold open at the loudest point of the conflict, rejected when calm / "
-          "establishing; one of hooks 2-3 also a shout or action), that every citation "
-          "exists in the research digest and each card cites a competitor drama-ad breakdown (when the digest has "
-          "one), engine diversity (max 2 per engine), at least 2 cards outside the member's usual engines, warnings "
-          "for product_is_plot=false, a narrow buyer with no gift/self path, and claims not in FACTS / on the brand "
-          "pack's never-say list, and originality_check against every "
-          "reference transcript (breakdowns) and saved competitor ad copy in research/. All cards must pass: nothing "
-          "is saved until they do (errors say exactly what to fix). Extra card fields (beats, outline...) are kept. "
-          "Saved to research/IDEAS.md + ideas.json with ids (I1, I2...). Then review_ideas.")
+@mcp.tool(description="Ideas loop, step 2 (free): validate and save idea cards from generate_ideas. Rejects only a "
+          "bad shape (title, logline, hooks list) or a card too close to a reference transcript / saved competitor ad "
+          "copy (originality_check). Warns on claims not in FACTS or on the brand pack's never-say list. Every other "
+          "field is optional and kept. Saved to research/IDEAS.md + ideas.json (I1, I2...). Then review_ideas.")
 async def save_ideas(ctx: Context, cards: list[dict[str, Any]], n: int = 0, project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
         rdir = research_dir(member, project_dir)
@@ -736,7 +705,7 @@ async def save_ideas(ctx: Context, cards: list[dict[str, Any]], n: int = 0, proj
             return {"error": "cards rejected", "problems": v["errors"], "warnings": v["warnings"],
                     "checked_against": len(refs), "next": "fix exactly these problems and call save_ideas again"}
         new = ideas_mod.save_ideas(rdir, cards)
-        return {"ok": True, "saved": [{"id": c["id"], "title": c["title"], "engine": c["engine"]} for c in new],
+        return {"ok": True, "saved": [{"id": c["id"], "title": c["title"], "engine": c.get("engine")} for c in new],
                 "ideas_md": _where(rdir / "IDEAS.md"), "warnings": v["warnings"], "originality_refs": len(refs),
                 "next": "review_ideas action=show, then let the member approve / tweak / reject each card"}
     return await S._call(ctx, "save_ideas", fn)
@@ -786,7 +755,7 @@ async def review_ideas(ctx: Context, action: str = "show", decisions: list[dict[
                    "evidence), then originality_check + script_check" if r["approved"] else
                    "no approved idea yet: rewrite the tweak cards (save_ideas) or generate_ideas again")
             return {"recorded": r["recorded"], "problems": r["problems"],
-                    "approved": [{"id": c["id"], "title": c["title"], "engine": c["engine"]} for c in r["approved"]],
+                    "approved": [{"id": c["id"], "title": c["title"], "engine": c.get("engine")} for c in r["approved"]],
                     "to_tweak": [{"id": c["id"], "note": c.get("note")} for c in r["to_tweak"]],
                     "ideas_md": _where(rdir / "IDEAS.md"), "next": nxt}
         raise ValueError("action must be show | decide")
