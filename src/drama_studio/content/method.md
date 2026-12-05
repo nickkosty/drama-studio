@@ -85,8 +85,12 @@ buyer. No target length. Never ship the first draft:
 4. Only after "Approve": `budget action=approve slug=<slug> credits=N member_confirmed=true`.
 
 ## 4. Refs (cheap)
-`build_character_prompt` -> face lock (gray background, flat light, real skin) -> full body -> 3-panel sheet with
-headless body panels so the face stays sharp. `build_room_prompt` -> one empty master still per room, 3/4 view with
+`build_character_prompt` with `setting` (the character's own place) and `moment` (what they feel and do right now).
+The face lock is a candid vertical phone photo, as if a friend took it on an iPhone: the person in a lived-in place
+with a few specific details, real window or lamp light, real skin, nothing retouched. Gray-studio portraits come out
+looking fake, and the video copies that. Then derive the profile and the headless outfit plate (or the full body)
+from the face lock by image-to-image, same person, same place, same light. The optional 3-panel sheet keeps its body
+panels headless so no second face ends up in the video. `build_room_prompt` -> one empty master still per room, 3/4 view with
 two walls, no sunbeams or stray people; other angles derived from it. Render with `make_image` (dry_run first) and
 the generator you prefer:
 - `provider=kie` (your Kie key) returns a `task_id`; poll `task_status` for the URL.

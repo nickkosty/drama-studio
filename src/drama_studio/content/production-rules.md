@@ -1,5 +1,10 @@
 # Production rules (edit, sync, audio, captions, spend)
 
+## Reference stills
+- Faces: a candid phone photo of the person in their own place (real light, real skin, a few concrete details), never
+  a gray-studio portrait. Every other still of that person comes from it by image-to-image, same place and light.
+- Character sheets keep body panels headless; the only face is the face panel.
+
 ## Cut
 - The kit's `cut` cuts in one ffmpeg graph with each clip's video and audio trimmed together. Rendering segments
   separately and joining them drifts picture 0.1-0.25 s off the voices after ~20 s.

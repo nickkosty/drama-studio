@@ -30,9 +30,13 @@ def neutral_person(desc, age=""):
         return "a man" if re.fullmatch(_MAN, m.group("r"), re.I) else "a woman"
     out = _ROLE.sub(rep, d)
     out = re.sub(r"\b(a (?:wo)?man)(?:[\s,]+a (?:wo)?man)+\b", r"\1", out)
+    out = re.sub(r"\b(an?|the)\s+((?:[a-z-]+\s+){1,3}?)a ((?:wo)?man)\b", r"\1 \2\3", out)
+    if out != d and re.match(r"^(?:[a-z-]+\s+){1,3}a (?:wo)?man\b", out):
+        out = re.sub(r"^((?:[a-z-]+\s+){1,3})a ((?:wo)?man)\b", r"a \1\2", out)
     if out != d and not re.match(r"^(an? |the )", out, re.I):
         out = re.sub(r"^((?:[\w-]+\s+){0,3}?)(a (?:wo)?man)\b", r"\2, \1", out).strip(" ,")
         out = re.sub(r",\s*,", ",", out)
+    out = re.sub(r"\s+,", ",", out)
     if age and not re.search(re.escape(str(age)), out):
         out = re.sub(r"^(an? (?:wo)?man)\b", rf"\1, {_clean(age)}", out) if re.match(r"^an? (?:wo)?man\b", out) \
             else out
@@ -68,53 +72,177 @@ REF_RES = ("Render refs at 2K when the image model offers it: you can test takes
 FACE_BLEED = ("Any face in any attached ref can bleed into the video: give every visible person their own face ref, and "
               "keep strangers' faces out of room, outfit and product refs.")
 NO_TEXT_PROPS = "Props carry no readable text, numbers, labels or logos (AI text turns to gibberish on screen)."
+CANDID = ("A face lock is a candid phone photo of the person in their own place, never a gray-studio passport shot: "
+          "one-line studio portraits come out fake and the video inherits that look. Pass setting= with the "
+          "character's own lived-in place (3-5 concrete details) and moment= with what they feel and do right now.")
+NO_POLISH = ("Real skin texture with pores, fine lines and small blemishes, a few flyaway hairs, a little phone-sensor "
+             "noise in the shadows, not retouched. Not a studio photo, not a stock photo, no cinematic color grading, "
+             "no blurred-out background, no posing.")
+
+# Lived-in places, picked by words in the description when the AI passes no setting. Each one: the place with 3-5
+# concrete details, the real light there, and what the person is doing. Generic on purpose (no brands, no text).
+PLACES = (
+    (r"\bnurse|scrubs|hospital|clinic|paramedic|doctor\b",
+     "a cramped hospital break room: a scuffed vending machine, a microwave with a smudged door, a corkboard of pinned "
+     "papers too far away to read, a half-eaten sandwich in foil on the table",
+     "flat fluorescent overhead light with a slight green cast",
+     "sitting on the edge of a plastic chair between shifts, holding a paper cup of coffee in both hands"),
+    (r"\bstudent|college|dorm|teen(?:ager)?|high school|campus\b",
+     "a small bedroom: an unmade bed with a rumpled duvet, a desk buried in open notebooks and a laptop, string lights "
+     "taped crooked above the window, a pile of clothes on the chair",
+     "gray daylight from the one window plus a warm desk lamp",
+     "sitting cross-legged on the bed with a notebook open on one knee"),
+    (r"\bmechanic|garage|construction|contractor|plumber|electrician|carpenter|farmer\b",
+     "a cluttered home garage: a pegboard of hand tools, a workbench with coffee cans of screws, a folded ladder against "
+     "the wall, a dusty shop rag over a sawhorse",
+     "daylight through the half-open garage door plus one bare bulb overhead",
+     "leaning against the workbench, wiping her hands on a rag"),
+    (r"\bchef|cook|baker|barista|waiter|waitress|server|restaurant|cafe\b",
+     "the back counter of a small neighborhood cafe after closing: stacked chairs on tables, a rag on the steel "
+     "counter, a tray of cooling mugs, a broom leaning in the corner",
+     "the warm light of the pendant lamps over the counter, the street dark outside",
+     "leaning on the counter at the end of a long shift, apron still on"),
+    (r"\boffice|manager|lawyer|accountant|banker|consultant|ceo|boss|realtor|recruiter\b",
+     "a small home office: a desk with a laptop and a cold mug, a stack of folders, a cheap desk lamp, a coat thrown "
+     "over the back of the chair",
+     "late-afternoon window light from the side plus the desk lamp",
+     "leaning back in the desk chair, pushing her hair off her forehead"),
+    (r"\bgrandma|grandpa|grandmother|grandfather|granny|retired|widow(?:er)?|[67]0s|[78]\d\b",
+     "a lived-in living room: a worn armchair with a crocheted blanket, framed family photos on a side table, a "
+     "reading lamp, a cup of tea on a coaster",
+     "soft daylight through lace curtains plus the warm reading lamp",
+     "sitting in the armchair with the blanket over her knees, hands folded in her lap"),
+    (r"\bmom|mum|mother|dad|father|parent|kids?|children|baby|toddler|son|daughter|dog|puppy|cat\b",
+     "a busy family kitchen: a fridge door covered in kids' crayon drawings and magnets, a dish rack with mismatched "
+     "mugs, a fruit bowl with two browning bananas, school shoes kicked off by the back door",
+     "the overhead kitchen light plus gray daylight from the window over the sink",
+     "leaning against the kitchen counter with a mug of coffee going cold in one hand"),
+)
+DEFAULT_PLACE = ("a lived-in small apartment living room: a couch with a throw blanket bunched in one corner, a coffee "
+                 "table with a half-drunk glass of water and a phone charger, a houseplant that needs watering, laundry "
+                 "folded in a basket on the floor",
+                 "daylight from the window to one side plus a floor lamp left on",
+                 "sitting on the arm of the couch, half turned toward the camera")
+PETS = ((r"\bdogs?|pupp(?:y|ies)\b", "a worn dog bed with a chewed toy and a water bowl on the floor"),
+        (r"\bcats?|kittens?\b", "a scratched-up cat tree in the corner and a food bowl on the floor"))
+FEELINGS = (
+    (r"\btired|exhausted|worn[- ]out|drained|sleepless\b", "worn out but holding it together, too tired to fake a smile"),
+    (r"\bworried|anxious|scared|nervous|afraid\b", "worried, chewing on something she hasn't said out loud yet"),
+    (r"\bangry|furious|mad|fed up|frustrated|annoyed\b", "fed up and trying to keep her voice level"),
+    (r"\bsad|grieving|heartbroken|lonely|upset\b", "sad, trying to stay steady for everyone else"),
+    (r"\bhappy|excited|proud|relieved|thrilled\b", "quietly happy, a small real smile she doesn't know is showing"),
+    (r"\bsuspicious|jealous|skeptical|doubt\b", "suspicious, watching and weighing what she just heard"),
+)
 
 
-def character_prompts(name, description, wardrobe="", age="", kind="all", extra=""):
+def _pron(nd, desc):
+    """she/he/they from the first gendered word (so 'a man and his daughter' stays he)."""
+    t = f"{nd} {desc}".lower()
+    f = re.search(rf"\b(?:woman|she|her|girl|lady|{_WOMAN})\b", t)
+    m = re.search(rf"\b(?:man|he|his|him|guy|boy|{_MAN})\b", t)
+    if f and (not m or f.start() < m.start()):
+        return "she", "her"
+    if m:
+        return "he", "his"
+    return "they", "their"
+
+
+def _gender(text, she, her):
+    if she == "she":
+        return text
+    if she == "he":
+        return re.sub(r"\bher\b", "his", re.sub(r"\bshe\b", "he", text))
+    return re.sub(r"\bher\b", "their", re.sub(r"\bshe\b", "they", re.sub(r"\bshe hasn't\b", "they haven't", text)))
+
+
+def character_scene(description, setting=""):
+    """(place, light, doing, guessed): the character's own lived-in place. A given setting wins; else one is picked
+    from words in the description (job, age, family, pets), with a pet detail added when the description has one."""
+    desc, setting = _clean(description), _clean(setting).rstrip(".")
+    pet = next((d for rx, d in PETS if re.search(rx, desc, re.I)), "")
+    if setting:
+        return setting, "", "", False
+    place, light, doing = next(((pl, li, do) for rx, pl, li, do in PLACES if re.search(rx, desc, re.I)), DEFAULT_PLACE)
+    if pet:
+        place = re.sub(r", ([^,]+)$", rf", {pet}", place) if place.count(",") >= 3 else f"{place}, {pet}"
+    return place, light, doing, True
+
+
+def character_prompts(name, description, wardrobe="", age="", kind="all", extra="", setting="", moment=""):
     name, desc, ward = _clean(name), _clean(description), _clean(wardrobe)
     if not name or not desc:
         raise ValueError("name and description are required")
     desc, ward, bump = no_bump(desc, ward)
     nd = neutral_person(desc, age)
     who = nd + (f", {age}" if age and str(age) not in nd else "")
+    she, her = _pron(nd, desc)
+    She, obj = she.capitalize(), {"she": "her", "he": "him"}.get(she, "them")
     wear = ("Wearing " + ward + ". ") if ward else ""
+    place, light, doing, guessed = character_scene(desc, setting)
+    moment = _clean(moment).rstrip(".")
+    feel = next((f for rx, f in FEELINGS if re.search(rx, desc, re.I)), "")
+    if moment:
+        p1 = f"A candid photo of {who}. Right now: {moment}."
+        p2 = ""
+    else:
+        p1 = (f"A candid photo of {who}. Right now {she} {'is' if she != 'they' else 'are'} "
+              f"{_gender(feel, she, her) if feel else 'caught between things, with something on ' + her + ' mind'}"
+              f", not posing, not performing for anyone.")
+        p2 = (f"{She} {'is' if she != 'they' else 'are'} {_gender(doing, she, her)}, mid-moment, as if a friend "
+              f"just said {her} name and snapped the photo." if doing else
+              f"{She} {'is' if she != 'they' else 'are'} in the middle of something ordinary, as if a friend just "
+              f"said {her} name and snapped the photo.")
+    p3 = (f"Vertical 9:16 photo, shot on an iPhone by a friend standing a few feet away, phone-camera perspective at "
+          f"about eye level. Head and shoulders to upper body in frame; {her} face clearly visible, sharp and in focus, "
+          f"turned mostly toward the camera.")
+    p4 = f"The place: {place}." + (" Ordinary and lived-in, nothing staged." if guessed else "")
+    p5 = (f"Light: only the light that is really there{': ' + light if light else ' (window, lamp or overhead light)'}"
+          f". {NO_POLISH}")
+    tail = (f"{wear}{_clean(extra) + '. ' if extra else ''}No readable text, numbers, labels or logos anywhere in "
+            f"the frame. {NEG_STILL.capitalize()}.")
+    face = "\n\n".join(x for x in (p1, p2, p3, p4, p5, tail) if x)
+    same_place = ("in the same place and the same real light as the reference image (same room, same props, same "
+                  "time of day), phone-camera look")
     out = {}
     if kind in ("face_lock", "all"):
         out["face_lock"] = {
-            "step": 1, "model": "nano-banana", "aspect_ratio": "3:4", "ref_resolution": "2K", "image_urls": "none (text to image)",
-            "prompt": (f"Head-and-shoulders portrait photo of {who}. Plain neutral gray studio background, flat soft even "
-                       f"light, no dramatic shadows. Real skin texture with pores and small imperfections, natural hair, "
-                       f"relaxed neutral expression, looking at the camera. Shot on a 50mm lens, sharp focus on the eyes. "
-                       f"{wear}{_clean(extra) + '. ' if extra else ''}{NEG_STILL}.") ,
-            "why": "the face lock is the identity anchor every later image and take references (face_ref)"}
+            "step": 1, "model": "nano-banana", "aspect_ratio": "9:16", "ref_resolution": "2K",
+            "image_urls": "none (text to image)", "prompt": face,
+            "why": "the face lock is the identity anchor every later image and take references (face_ref); a candid "
+                   "phone photo in the character's own place reads as a real person"}
     if kind in ("profile", "all"):
         out["profile"] = {
-            "step": 2, "model": "nano-banana-edit", "aspect_ratio": "3:4", "ref_resolution": "2K", "image_urls": ["<face lock URL>"],
+            "step": 2, "model": "nano-banana-edit", "aspect_ratio": "9:16", "ref_resolution": "2K", "image_urls": ["<face lock URL>"],
             "prompt": (f"The SAME person as the reference image ({name}): identical face, bone structure, skin, hair and "
-                       f"age. Head-and-shoulders side profile, facing left, plain neutral gray background, same flat even "
-                       f"light. {wear}Real skin texture. {NEG_STILL}."),
+                       f"age. {She} {'has' if she != 'they' else 'have'} turned to the side (facing left), head and "
+                       f"shoulders in frame, {same_place}, as if a friend snapped it a second later. {wear}{NO_POLISH} "
+                       f"{NEG_STILL}."),
             "why": "image-to-image from the face lock keeps it one person; the profile helps the model hold the face in "
                    "side angles and over-the-shoulder shots"}
     if kind in ("outfit", "all"):
         out["outfit"] = {
             "step": 3, "model": "nano-banana-edit", "aspect_ratio": "9:16", "ref_resolution": "2K", "image_urls": ["<face lock URL>"],
             "prompt": (f"Headless outfit plate for {name}: the body of the same person as the reference image from the "
-                       f"neck down, standing relaxed, front view, cropped below the chin so no face is visible. "
-                       f"{wear or 'Everyday clothes for this character. '}Plain neutral gray background, flat even light, "
-                       f"real fabric texture, natural proportions. No readable text or logos on the clothes. {NEG_STILL}."),
+                       f"neck down, standing relaxed, front view, cropped below the chin so no face is visible, "
+                       f"{same_place}. {wear or 'Everyday clothes for this character. '}Real fabric texture with "
+                       f"wrinkles, natural proportions. No readable text or logos on the clothes. {NEG_STILL}."),
             "why": "a headless plate locks wardrobe without adding a second face that can bleed into the video (outfit_ref)"}
     if kind in ("full_body", "sheet"):
         out[kind] = {
             "step": 4, "model": "nano-banana-edit", "aspect_ratio": "9:16" if kind == "full_body" else "16:9",
             "ref_resolution": "2K", "image_urls": ["<face lock URL>"] + (["<outfit plate URL>"] if kind == "sheet" else []),
-            "prompt": ((f"Full-body photo of the same person as the reference image ({name}), identical face, hair and "
-                        f"skin. Standing relaxed, head to shoes in frame, plain neutral gray background, flat even light. "
-                        f"{wear}Real fabric texture, natural proportions. {NEG_STILL}.") if kind == "full_body" else
-                       (f"Character reference sheet of the same person ({name}) as the reference images, three panels "
-                        f"on a plain gray background: (1) a sharp close-up of the face, front view; (2) the body from the "
-                        f"neck down, front view, headless; (3) the body from the neck down, side view, headless. {wear}"
-                        f"Identical wardrobe in every panel, flat even light. {NEG_STILL}.")),
-            "why": "optional: one combined image when your model takes few refs"}
+            "prompt": ((f"Full-body vertical phone photo of the same person as the reference image ({name}), identical "
+                        f"face, hair and skin, {same_place}. The friend stepped back to fit {obj} in: head to shoes in "
+                        f"frame, standing relaxed. {wear}Real fabric texture, natural proportions. {NO_POLISH} "
+                        f"{NEG_STILL}.") if kind == "full_body" else
+                       (f"Character reference sheet of the same person ({name}) as the reference images, three panels, "
+                        f"each {same_place}: (1) a sharp close-up of the face, front view; (2) the body from the neck "
+                        f"down, front view, headless; (3) the body from the neck down, side view, headless. {wear}"
+                        f"Identical wardrobe in every panel; the only face on the sheet is panel 1, no other people. "
+                        f"{NEG_STILL}.")),
+            "why": ("image-to-image from the face lock: same person, same place, same light" if kind == "full_body" else
+                    "optional: one combined image when your model takes few refs; body panels stay headless so no "
+                    "extra face can bleed into the video")}
     if not out:
         raise ValueError("kind must be face_lock | profile | outfit | full_body | sheet | all")
     notes = []
@@ -123,9 +251,15 @@ def character_prompts(name, description, wardrobe="", age="", kind="all", extra=
     if bump:
         notes.append("'flat stomach / not pregnant' removed (models draw what they read); wardrobe says it positively: "
                      + ward)
-    return {"character": name, "prompts": out, **({"notes": notes} if notes else {}),
-            "rules": ["Face lock first, then the profile and the headless outfit plate, both image-to-image from the "
-                      "face lock of the SAME person (never a fresh text-to-image face).",
+    if guessed and "face_lock" in out:
+        notes.append("no setting given: the place was guessed from the description; pass setting= with the "
+                     "character's own place (3-5 concrete details) for a more believable face")
+    return {"character": name, "setting": place, "setting_source": "guessed from the description" if guessed else "given",
+            "prompts": out, **({"notes": notes} if notes else {}),
+            "rules": [CANDID,
+                      "Face lock first, then the profile and the headless outfit plate (or the full body), all "
+                      "image-to-image from the face lock of the SAME person in the same place and light (never a "
+                      "fresh text-to-image face).",
                       REF_RES, FACE_BLEED,
                       "Fresh faces per ad; never reuse old ads' people.",
                       "In build_video_prompt pass face_ref (face lock) and outfit_ref (outfit plate) per character so "
