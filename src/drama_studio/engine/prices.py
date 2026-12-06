@@ -53,6 +53,23 @@ KIE_IMAGE = {
 }
 
 
+# Music + sound effects through Kie's Suno models (the member's own Kie key). verify at https://kie.ai/pricing.
+# "music": one custom instrumental bed (custom_mode, instrumental) = one task that returns 2 takes.
+# "sfx": one short sound effect (a slam, glass, a door). The ledger stores whole credits, so a 2.5 cr SFX reserves 3.
+KIE_AUDIO = {
+    "music": {"api": "ai-music-api/generate", "model": "V6", "credits": 12, "takes": 2, "min_s": 10, "max_s": 360,
+              "use": "a custom instrumental bed written from the ad's story (2 takes per call; the swell is measured)"},
+    "sfx": {"api": "ai-music-api/sounds", "model": "V6", "credits": 2.5, "takes": 1,
+            "use": "one short sound effect on a key action (a slam, glass breaking, a door)"},
+}
+
+
+def audio_credits(kind, n=1):
+    """Whole credits the ledger reserves for n audio tasks of this kind: each task rounds up on its own (a 2.5 cr SFX
+    reserves 3), so the estimate matches what the ledger will hold and never under-counts."""
+    return int(math.ceil(KIE_AUDIO[kind]["credits"])) * max(0, int(n))
+
+
 def image_key(name):
     """Known Kie image model key for a name or Kie API id, else None (any other id is allowed, priced by the member)."""
     k = str(name or "nano-banana").strip().lower()
@@ -169,6 +186,10 @@ def catalog():
                   "openai": {k: {"usd_per_image_medium_portrait": v["1024x1536"]["medium"]}
                              for k, v in OPENAI_IMAGE_USD.items()}},
         "image_defaults": {"kie": "nano-banana (nano-banana-edit with refs)", "openai": OPENAI_IMAGE_MODEL},
+        "audio": {k: {"kie_model": m["api"], "version": m["model"], "credits": m["credits"], "takes": m["takes"],
+                      "use": m["use"]} for k, m in KIE_AUDIO.items()},
+        "audio_note": ("music presets are free (list_music); a custom bed (make_music) and sound effects (make_sfx) "
+                       "are optional paid lines in the Stop 1 estimate (custom_music=true, sfx=<count>)"),
         "review": "agent-led: your AI reviews the cut with the free edit tools (drama://guide/review); no key, no cost",
         "unknown_model_shape": ("Kie video ids not in this table get a generic input {prompt, duration, resolution, "
                                 "aspect_ratio, image_urls, ...}; pass extra_input={...} to add or override fields the "

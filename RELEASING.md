@@ -14,13 +14,14 @@ pulls the newest commit on `main`. Anyone on an older version also sees an "upda
    ```bash
    cp CHANGELOG.md src/drama_studio/content/CHANGELOG.md
    ```
-4. **Run the 5 tests** (all must say PASS):
+4. **Run the 6 tests** (all must say PASS):
    ```bash
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/stdio_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/e2e_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/research_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_083_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_084_test.py
+   env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_090_music_test.py
    ```
    The stdio test fails if the two version numbers or the two CHANGELOG copies don't match.
 5. **Commit and push** to `main`:

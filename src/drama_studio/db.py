@@ -201,8 +201,15 @@ def reserve(member, slug, kind, credits, clip=None, model=None, extra=None):
 
 
 def update(member, entry_id, **fields):
-    allowed = {"status", "credits", "task_id", "result_url", "error", "model"}
+    allowed = {"status", "credits", "task_id", "result_url", "error", "model", "extra"}
     sets = {k: v for k, v in fields.items() if k in allowed}
+    if isinstance(sets.get("extra"), dict):   # merged into what reserve() stored, kept as JSON
+        old = _q("SELECT extra FROM ledger WHERE id=? AND member=?", (entry_id, member), one=True)
+        try:
+            base = json.loads((old or {}).get("extra") or "{}")
+        except ValueError:
+            base = {}
+        sets["extra"] = json.dumps({**base, **sets["extra"]})
     if not sets:
         raise ValueError("nothing to update")
     cols = ", ".join(f"{k}=?" for k in sets) + ", updated_at=?"

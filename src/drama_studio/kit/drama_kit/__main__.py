@@ -11,6 +11,10 @@
          [--section 2 9 --section 20 26] [--payoff-at 24]   music bed under the dialogue (before captions)
   music  <clean.mp4> <out.mp4> --preset story-ill-tell [--payoff-at 24]   a bundled track instead of your own
   music  --list                                the bundled tracks (id, mood, best for, length)
+  music  <clean.mp4> <song> <out.mp4> --sfx slam.mp3 12.4 [--sfx door.mp3 3.0]   sound effects in the same mix
+  takes  <take1.mp3> <take2.mp3> [--payoff-at 24 --video-s 40]   measure custom-bed takes, pick the best swell
+  sfx    <clean.mp4> <out.mp4> --sfx slam.mp3 12.4 [--sfx glass.mp3 20.1] [--level -3] [--no-duck]
+                                               sound effects at timestamps, under the dialogue
   burn   <video> <cues.json> <out.mp4> [--y 0.72] [--font path.ttf]   burn captions at 1080 wide
   pack   <video> [outdir] [--script SCRIPT.md] [--facts FACTS.md] [--words words.json]   frame-by-frame review pack
   phone  <out.mp4> --text Margaret [--brand B --product P --field-label L --option "Color: Gold" --photo img
@@ -68,6 +72,12 @@ def main(argv=None):
     s.add_argument("--level", type=float); s.add_argument("--no-duck", action="store_true")
     s.add_argument("--fade-in", type=float); s.add_argument("--fade-out", type=float)
     s.add_argument("--start-at", type=float); s.add_argument("--section", nargs=2, type=float, action="append")
+    s.add_argument("--sfx", nargs=2, action="append", metavar=("FILE", "AT"))
+    s = sub.add_parser("takes"); s.add_argument("files", nargs="+"); s.add_argument("--payoff-at", type=float)
+    s.add_argument("--video-s", type=float)
+    s = sub.add_parser("sfx"); s.add_argument("video"); s.add_argument("out")
+    s.add_argument("--sfx", nargs=2, action="append", metavar=("FILE", "AT"), required=True)
+    s.add_argument("--level", type=float, default=-3.0); s.add_argument("--no-duck", action="store_true")
     s = sub.add_parser("burn"); s.add_argument("video"); s.add_argument("cues"); s.add_argument("out")
     s.add_argument("--y", type=float, default=0.72); s.add_argument("--font"); s.add_argument("--font-name", default="TikTok Sans")
     s = sub.add_parser("pack"); s.add_argument("video"); s.add_argument("outdir", nargs="?"); s.add_argument("--script")
@@ -138,8 +148,15 @@ def main(argv=None):
             if len(a.files) != want:
                 ap.error("music: <video> <song> <out>, or <video> <out> --preset <id>, or --list")
             video, out = a.files[0], a.files[-1]
+            sfx = [{"path": f, "at": float(t)} for f, t in (a.sfx or [])] or None
             r = music.mix_preset(video, out, None if a.preset else a.files[1], a.preset, a.payoff_at, a.level,
-                                 not a.no_duck, a.fade_in, a.fade_out, a.start_at, a.section)
+                                 not a.no_duck, a.fade_in, a.fade_out, a.start_at, a.section, sfx)
+    elif a.cmd == "takes":
+        from . import music
+        r = music.pick_take([music.analyze_track(f) for f in a.files], a.payoff_at, a.video_s)
+    elif a.cmd == "sfx":
+        from . import music
+        r = music.place_sfx(a.video, a.out, [{"path": f, "at": float(t)} for f, t in a.sfx], a.level, not a.no_duck)
     elif a.cmd == "burn":
         from . import captions
         r = captions.burn(a.video, a.cues, a.out, a.y, a.font, a.font_name)
