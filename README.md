@@ -297,7 +297,7 @@ then restart your client, or re-add it with the command above.
 | `script_check` | Lint a script (talk runs, non-events, long lines, narration, ad-sounding hook, close, hard words; optional originality vs a reference) | free |
 | `estimate` | Stop 1: takes, models, seconds, credits, re-roll room, total + `stop1_md` | free |
 | `budget` | `status` / `approve` (needs `member_confirmed=true`) / `mark_failed` / `kie_credits` | free |
-| `build_character_prompt` | Face lock -> full body -> 3-panel sheet prompts | free |
+| `build_character_prompt` | Face lock as a candid phone photo in the character's own place (pass `setting`), then profile, outfit, full body or sheet from it | free |
 | `build_room_prompt` | Empty room master + derived angles | free |
 | `build_video_prompt` | Take prompt from one script beat + character/room notes, model + duration + warnings | free |
 | `build_phone_hold_prompt` | Prompt for a `[phone in-hand]` take: the character holds a phone with a solid green screen | free |

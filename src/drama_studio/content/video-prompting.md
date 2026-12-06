@@ -128,8 +128,11 @@ pointing or counting on fingers; seats and positions stay the same; no costume c
 
 ## Refs
 - Render refs at 2K when the image model allows it. Test takes at 480p: sharp 2K refs still lift the detail.
-- Character: face lock first (gray background, flat light, real skin), then a side profile by image-to-image of the
-  SAME person, then a headless outfit plate (neck down) so wardrobe locks without a second face.
+- Character: face lock first, as a candid 9:16 phone photo a friend could have taken: who they are and what they feel,
+  what they're doing, head and shoulders sharp, their own lived-in place with 3-5 specific details, the real light
+  there, real unretouched skin. No gray studio backdrops: they read as AI. Then a side profile and a headless outfit
+  plate (neck down), or a full body, by image-to-image of the SAME person in the same place and light, so wardrobe
+  locks without a second face.
 - Rooms: one empty master still per room (3/4 view, two walls, no sunbeams, no people), then every other angle by
   image-to-image from the master.
 - Remove readable text and numbers from props, posters, mugs and screens in every ref.

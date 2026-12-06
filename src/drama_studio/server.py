@@ -317,7 +317,8 @@ STAGES = [
      "read": ["drama://templates/script", "drama://examples/script"]},
     {"stage": "stop1", "do": "estimate -> show every spoken line + the budget -> member says yes -> budget approve "
      "member_confirmed=true.", "tools": ["estimate", "budget"], "member_stop": True},
-    {"stage": "refs", "do": "Per character (build_character_prompt): face lock, then profile + headless outfit plate from it; "
+    {"stage": "refs", "do": "Per character (build_character_prompt with setting = their own place and moment = what they "
+     "feel and do): face lock as a candid phone photo in that place, then profile + headless outfit plate from it; "
      "per room (build_room_prompt): one empty master + angles; real product photos (a brand pack has them). Render "
      "each with make_image (provider hermes, kie, openai or manual).",
      "tools": ["build_character_prompt", "build_room_prompt", "make_image", "task_status"], "member_stop": False,
@@ -801,14 +802,20 @@ async def budget(ctx: Context, action: str = "status", slug: str = "", credits: 
 
 # ---------------------------------------------------------------- prompt builders
 
-@mcp.tool(description="Build reference-image prompts for one character: face lock (gray background, flat light, real "
-          "skin) -> side profile and headless outfit plate, both image-to-image from the face lock of the SAME person. "
-          "Recommends 2K refs. Returns prompts + which image model and refs to use. kind: face_lock | profile | outfit "
-          "| all (full_body / sheet on request). Free.")
+@mcp.tool(description="Build reference-image prompts for one character. The face lock is a candid vertical 9:16 "
+          "photo that looks shot on an iPhone by a friend, in the character's own lived-in place with real light and "
+          "unretouched skin (never a gray-studio portrait: those look fake). Pass setting (alias scene) = the "
+          "character's own place with 3-5 concrete details, and moment = what they feel and are doing right now; "
+          "without a setting one is guessed from the description. Then side profile and headless outfit plate (or "
+          "full body / 3-panel sheet with headless body panels), all image-to-image from the face lock of the SAME "
+          "person in the same place and light. Recommends 2K refs. Returns prompts + which image model and refs to "
+          "use. kind: face_lock | profile | outfit | all (full_body / sheet on request). Free.")
 async def build_character_prompt(ctx: Context, name: str, description: str, wardrobe: str = "", age: str = "",
-                                 kind: str = "all", extra: str = "") -> dict[str, Any]:
+                                 kind: str = "all", extra: str = "", setting: str = "", scene: str = "",
+                                 moment: str = "") -> dict[str, Any]:
     return await _call(ctx, "build_character_prompt",
-                       lambda m, h: builders.character_prompts(name, description, wardrobe, age, kind, extra))
+                       lambda m, h: builders.character_prompts(name, description, wardrobe, age, kind, extra,
+                                                               setting or scene, moment))
 
 
 @mcp.tool(description="Build room reference prompts: one EMPTY master still (3/4 view, two walls, no sunbeams, no "
