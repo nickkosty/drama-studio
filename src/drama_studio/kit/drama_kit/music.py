@@ -9,6 +9,10 @@ the final mix is normalized to -14 LUFS. Returns the out path and the measured l
 Presets: a few tracks ship with drama-studio (drama_studio/music/presets.json). preset=<id> instead of a song path;
 payoff_at=<seconds in the video> picks start_at so the track's swell lands on that moment (works on your own track
 too: the swells are measured with ebur128).
+
+Custom beds (make_music returns 2 takes): analyze_track() measures each take like the presets, pick_take() picks the
+take whose swell lands best on payoff_at. Sound effects: place_sfx() lays short effects at timestamps under/around
+the dialogue (or pass sfx=[{path, at}] to mix_preset so it all happens in one mix).
 """
 import json, os, pathlib, re, shutil, tempfile
 
@@ -170,15 +174,27 @@ def _envelope(sections, fade_in, fade_out):
 
 
 def mix_preset(video, out, music=None, preset_id=None, payoff_at=None, level_db=None, duck=True, fade_in=None,
-               fade_out=None, start_at=None, sections=None):
-    """mix() with a preset id or your own file; payoff_at picks start_at so the swell lands there."""
+               fade_out=None, start_at=None, sections=None, sfx=None, sfx_level_db=-3.0):
+    """mix() with a preset id or your own file; payoff_at picks start_at so the swell lands there. sfx=[{path, at}]
+    lays sound effects in first (place_sfx, lossless), so the bed ducks under the effects as well as the lines."""
     need("ffmpeg")
     if not pathlib.Path(video).is_file():
         raise MediaError(f"video not found: {video}")
     song, kw, info = resolve(music, preset_id, payoff_at, duration(video), start_at, level_db, fade_in, fade_out)
-    r = mix(video, song, out, kw["level_db"], duck, kw["fade_in"], kw["fade_out"], kw["start_at"], sections)
+    src, tmp, placed = video, None, None
+    if sfx:
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="ds-sfx-"))
+        placed = place_sfx(video, tmp / "with-sfx.mkv", sfx, sfx_level_db, duck=True, normalize=False)["placed"]
+        src = tmp / "with-sfx.mkv"
+    try:
+        r = mix(src, song, out, kw["level_db"], duck, kw["fade_in"], kw["fade_out"], kw["start_at"], sections)
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
     r.update(info)
     r["level_db"], r["music"] = kw["level_db"], str(song)
+    if placed is not None:
+        r["sfx"] = placed
     return r
 
 
@@ -239,3 +255,136 @@ def mix(video, music, out, level_db=-13.0, duck=True, fade_in=1.5, fade_out=1.5,
                                                  "target_final_lufs": TARGET_LUFS},
             "check": ("dialogue wins" if under is not None and under >= 10 else
                       "music is close to the dialogue: lower level_db" if under is not None else "no dialogue track")}
+
+
+# ---------------------------------------------------------------- custom beds: measure the takes, pick one
+
+def analyze_track(path):
+    """Measure one track the way the presets were measured: duration, integrated LUFS, swells (ebur128, 3 s smoothed,
+    >= 2.5 LU rise) and the loudest second (peak_at) as a fallback when no swell is clear."""
+    need("ffmpeg")
+    path = pathlib.Path(path)
+    if not path.is_file():
+        raise MediaError(f"track not found: {path}")
+    if not has_audio(path):
+        raise MediaError(f"no audio stream in {path}")
+    curve = loudness_curve(path)
+    peak = max(range(len(curve)), key=lambda i: curve[i])
+    return {"path": str(path.resolve()), "duration": round(duration(path), 2), "lufs": loudness(path),
+            "swells": find_swells(curve), "peak_at": float(peak), "peak_lu": round(curve[peak], 1)}
+
+
+def pick_take(takes, payoff_at=None, video_s=None):
+    """Pick the take whose swell lands best on payoff_at (seconds in the cut). takes = analyze_track() results.
+    Score: a landed swell's rise, minus a little for every second the song has to start late, minus 3 if it would
+    loop; a take with no usable swell falls back to its loudest second. Returns {pick, path, start_at, why, takes}."""
+    if not takes:
+        raise MediaError("no takes to pick from")
+    rows = []
+    for i, t in enumerate(takes):
+        row = dict(t, take=i + 1)
+        if payoff_at is not None and video_s:
+            st, info = pick_start(t["swells"], payoff_at, video_s, t["duration"], 0.0)
+            if info["landed"]:
+                row.update(start_at=st, landed=True, payoff=info,
+                           score=round(info["rise_lu"] - 0.05 * st - (3.0 if info["loops"] else 0.0), 2))
+            else:
+                late = t["peak_at"] - float(payoff_at)
+                st = round(late, 2) if late >= 0 else 0.0
+                row.update(start_at=st, landed=False, payoff=info,
+                           score=round(-10.0 - 0.1 * abs(late), 2))
+        else:
+            best = max([s["rise_lu"] for s in t["swells"]] or [0.0])
+            row.update(start_at=0.0, landed=None, score=round(best, 2))
+        rows.append(row)
+    best = max(rows, key=lambda r: r["score"])
+    if payoff_at is None or not video_s:
+        why = f"take {best['take']}: no payoff_at given, so the take with the biggest swell ({best['score']} LU)"
+    elif best["landed"]:
+        why = (f"take {best['take']}: its swell at {best['payoff']['swell_at_in_song']:g}s (+{best['payoff']['rise_lu']} "
+               f"LU) lands on the payoff at {float(payoff_at):g}s with the song starting at {best['start_at']:g}s")
+    else:
+        why = (f"take {best['take']}: neither take has a clear swell after the payoff; its loudest second "
+               f"({best['peak_at']:g}s) is the closest, start_at {best['start_at']:g}s. Listen before using it")
+    return {"pick": best["take"], "path": best["path"], "start_at": best["start_at"], "landed": best["landed"],
+            "why": why, "takes": rows}
+
+
+# ---------------------------------------------------------------- sound effects at timestamps
+
+def _sfx_lufs(path, length):
+    """Loudness of a short effect: integrated LUFS when it is long enough to gate, else volumedetect's mean level."""
+    try:
+        v = loudness(path, 0.0, length)
+    except MediaError:
+        v = None
+    if v is not None:
+        return v
+    r = run(["ffmpeg", "-nostdin", "-hide_banner", "-t", f"{length:.3f}", "-i", str(path), "-af", "volumedetect",
+             "-f", "null", "-"], text=True)
+    m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", r.stderr or "")
+    return float(m.group(1)) if m else -30.0
+
+
+def place_sfx(video, out, sfx, level_db=-3.0, duck=True, normalize=True):
+    """Lay short sound effects into a cut at timestamps. sfx = [{path, at, level_db?, max_s? (4), fade_out? (0.15)}].
+    Each effect is set relative to the dialogue's loudness (level_db, default -3: just under the voices), cut to max_s
+    with a short fade, and with duck=true pulled further down by a sidechain on the dialogue wherever someone is
+    talking, so a slam never covers a line. The video stream is copied; normalize=true ends at -14 LUFS (false
+    leaves the level for a following music pass). A .mkv out keeps the audio lossless for that next pass."""
+    need("ffmpeg")
+    video, out = pathlib.Path(video), pathlib.Path(out)
+    if not video.is_file():
+        raise MediaError(f"video not found: {video}")
+    items = list(sfx or [])
+    if not items:
+        raise MediaError("sfx is empty: pass [{path, at}, ...]")
+    D = duration(video)
+    has_dlg = has_audio(video)
+    dlg_lufs = loudness(video) if has_dlg else None
+    ref = dlg_lufs if dlg_lufs is not None else TARGET_LUFS
+    inputs, g, placed = ["-i", str(video)], [], []
+    for k, it in enumerate(items, start=1):
+        p = pathlib.Path(str(it.get("path") or "")).expanduser()
+        if not p.is_file():
+            raise MediaError(f"sfx {k}: file not found: {it.get('path')}")
+        if not has_audio(p):
+            raise MediaError(f"sfx {k}: no audio stream in {p}")
+        at = float(it.get("at", -1))
+        if not 0 <= at < D:
+            raise MediaError(f"sfx {k}: at={at} is outside the video (0-{D:.2f}s)")
+        L = min(float(it.get("max_s") or 4.0), duration(p), D - at)
+        fo = min(float(it.get("fade_out", 0.15) or 0.0), L / 2)
+        lvl = float(it["level_db"]) if it.get("level_db") is not None else float(level_db)
+        s_lufs = _sfx_lufs(p, L)
+        gain = round(max(-40.0, min(20.0, ref + lvl - s_lufs)), 2)
+        ms = int(round(at * 1000))
+        inputs += ["-i", str(p)]
+        fade = f",afade=t=out:st={max(0.0, L - fo):.3f}:d={fo:.3f}" if fo > 0 else ""
+        g.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{L:.3f},asetpts=PTS-STARTPTS,"
+                 f"volume={gain}dB{fade},adelay={ms}|{ms}[s{k}]")
+        placed.append({"path": str(p.resolve()), "at": round(at, 3), "length_s": round(L, 3), "level_db": lvl,
+                       "sfx_lufs": round(s_lufs, 1), "gain_db": gain})
+    n = len(items)
+    labels = "".join(f"[s{k}]" for k in range(1, n + 1))
+    g.append(f"{labels}amix=inputs={n}:normalize=0:duration=longest,apad,atrim=0:{D:.3f}[sb0]" if n > 1 else
+             f"[s1]apad,atrim=0:{D:.3f}[sb0]")
+    tail = f",loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,aresample=48000" if normalize else ""
+    if has_dlg:
+        g.append(f"[0:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{D:.3f},asplit=2[d1][dsc]")
+        if duck:
+            g.append("[sb0][dsc]sidechaincompress=threshold=0.05:ratio=3:knee=3:attack=10:release=250[sb]")
+        else:
+            g += ["[dsc]anullsink", "[sb0]anull[sb]"]
+        g.append(f"[d1][sb]amix=inputs=2:duration=first:normalize=0{tail}[a]")
+    else:
+        g.append(f"[sb0]anull{tail}[a]")
+    lossless = out.suffix.lower() == ".mkv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg(*inputs, "-filter_complex", ";".join(g), "-map", "0:v:0", "-map", "[a]", "-c:v", "copy",
+           *(["-c:a", "pcm_s16le"] if lossless else ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]),
+           "-t", f"{D:.3f}", str(out))
+    return {"out": str(out.resolve()), "duration_s": round(duration(out), 3), "video_s": round(D, 3),
+            "placed": placed, "ducked": bool(duck and has_dlg),
+            "loudness": {"dialogue_lufs": dlg_lufs, "final_lufs": loudness(out) if normalize else None,
+                         "target_final_lufs": TARGET_LUFS if normalize else None}}

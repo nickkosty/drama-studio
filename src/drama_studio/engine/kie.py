@@ -75,6 +75,68 @@ def parse_state(d):
     return st, urls, (d.get("failMsg") or d.get("failCode")) if st == "fail" else None
 
 
+def _audio_items(obj):
+    """Audio clip dicts from any of the shapes Kie uses for Suno tasks: {data: [...]}, {sunoData: [...]},
+    a bare list, or nested one level under response/data."""
+    if isinstance(obj, list):
+        return [x for x in obj if isinstance(x, dict)]
+    if not isinstance(obj, dict):
+        return []
+    for k in ("data", "sunoData", "clips", "tracks", "resultObject"):
+        v = obj.get(k)
+        if isinstance(v, list) and any(isinstance(x, dict) for x in v):
+            return [x for x in v if isinstance(x, dict)]
+        if isinstance(v, dict):
+            inner = _audio_items(v)
+            if inner:
+                return inner
+    return []
+
+
+def _first_url(it, keys):
+    for k in keys:
+        v = it.get(k)
+        if isinstance(v, str) and v.startswith("http"):
+            return v
+    return None
+
+
+def parse_audio(d):
+    """-> (state, takes, fail_reason) for a Suno music/sounds task.
+
+    takes = [{url, stream_url, id, duration, title, streaming_only}]. The docs put the clips in data.response.data[]
+    (audio_url, stream_audio_url, image_url, id, duration); resultJson may hold the same object as a string or a plain
+    {resultUrls: [...]}. A clip with only a stream URL (Suno's early 'text' stage) is kept but marked streaming_only,
+    and the task counts as finished only when at least one clip has a real audio_url."""
+    st = d.get("state") or "unknown"
+    items = _audio_items(d.get("response") or {})
+    if not items:
+        raw = d.get("resultJson")
+        try:
+            rj = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw if isinstance(raw, dict) else {})
+        except ValueError:
+            rj = {}
+        items = _audio_items(rj)
+        if not items:
+            items = [{"audio_url": u} for u in (rj.get("resultUrls") or []) if isinstance(u, str)]
+    takes = []
+    for i, it in enumerate(items):
+        url = _first_url(it, ("audio_url", "audioUrl", "source_audio_url", "sourceAudioUrl", "url"))
+        stream = _first_url(it, ("stream_audio_url", "streamAudioUrl", "source_stream_audio_url"))
+        if not url and not stream:
+            continue
+        raw_d = it.get("duration")
+        try:
+            dur = float(raw_d) if raw_d is not None else None
+        except (TypeError, ValueError):
+            dur = None
+        takes.append({"url": url or stream, "stream_url": stream, "id": str(it.get("id") or i + 1),
+                      "duration": dur, "title": it.get("title") or "", "streaming_only": not url})
+    if st == "success" and takes and all(t["streaming_only"] for t in takes):
+        st = "generating"   # only stream previews so far: keep polling for the full file
+    return st, takes, (d.get("failMsg") or d.get("failCode")) if st == "fail" else None
+
+
 def upload_file(key, path):
     """Local file -> temporary public URL on Kie's file host (free, ~24 h), same code as the kit's `upload`.
     Used in local stdio mode so local paths work as render refs."""

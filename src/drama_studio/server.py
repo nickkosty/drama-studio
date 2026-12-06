@@ -9,7 +9,8 @@ Two modes, same tools:
     provider keys per request in headers X-Kie-Key / X-OpenAI-Key, media URL-in/URL-out.
 Provider keys are never stored, logged or echoed.
 """
-import json, os, pathlib, re, tempfile, time
+import json, math, os, pathlib, re, tempfile, time
+import urllib.parse as urllib_parse
 from typing import Any
 
 import anyio
@@ -52,7 +53,7 @@ loop (generate_ideas -> save_ideas -> review_ideas: the member picks with button
 results, remix_plan, originality_check; every member ends up with their own story. Brand packs (list_packs, use_pack) load a brand's facts, offer, rules and real product
 photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_phone_hold_prompt, caption_cues, local_kit, task_status,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
-X-OpenAI-Key) and render_clip (X-Kie-Key). They default to dry_run=true and
+X-OpenAI-Key), render_clip, and the optional make_music (custom bed) / make_sfx (sound effects) (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
 or over it. Models are the member's choice (list_models shows recommended ones; any model id works, unknown ids need
 the member's price before a live run). Media is URL-in/URL-out; editing runs on the member's machine with the local kit. You review the cut yourself
@@ -73,12 +74,13 @@ not a copy of one ad. Brand packs (list_packs, use_pack)
 load a brand's facts, offer, rules and real product photos into the project for members who make ads for that brand
 (e.g. "Set me up with the Tulas pack"); the story stays theirs. Free tools: start_here, my_style,
 list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_phone_hold_prompt,
-caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, captions,
+caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, sfx, captions,
 review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
 prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
 cut yourself the same way (drama://guide/review, prompt review_video): frame sheets, transcript vs script, sync, a
 timestamped BLOCKER/MAJOR/MINOR fix list, then fix it. Paid tools use the member's own keys from env vars KIE_API_KEY /
-OPENAI_API_KEY: make_image provider=kie|openai and render_clip. They default to dry_run=true and
+OPENAI_API_KEY: make_image provider=kie|openai, render_clip, and the optional make_music (a custom music bed for the
+ad, 2 takes) / make_sfx (short sound effects); the bundled music presets stay free. They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said
 yes) or over it. Models are the member's choice: list_models shows recommended ones; any model id works, unknown ids
 need the member's price before a live run. Local file paths work as references (uploaded to Kie's file host when a
@@ -316,7 +318,8 @@ STAGES = [
      "script-doctor pass; read it aloud.", "tools": ["originality_check", "script_check"], "member_stop": False,
      "read": ["drama://templates/script", "drama://examples/script"]},
     {"stage": "stop1", "do": "estimate -> show every spoken line + the budget -> member says yes -> budget approve "
-     "member_confirmed=true.", "tools": ["estimate", "budget"], "member_stop": True},
+     "member_confirmed=true. Music: the bundled presets are free; if the member wants music made just for this ad, "
+     "add custom_music=true (one bed, 2 takes) and sfx=<how many sound effects> so it is inside the one budget.", "tools": ["estimate", "budget"], "member_stop": True},
     {"stage": "refs", "do": "Per character (build_character_prompt with setting = their own place and moment = what they "
      "feel and do): face lock as a candid phone photo in that place, then profile + headless outfit plate from it; "
      "per room (build_room_prompt): one empty master + angles; real product photos (a brand pack has them). Render "
@@ -335,8 +338,11 @@ STAGES = [
      "member_stop": False},
     {"stage": "edit", "do": "Your AI edits it; the tools do the precise parts. Follow drama://guide/editing: word times "
      "per clip, look at frame sheets, decide every in/out with a one-line reason in edit/edl.json, kit cut -> clean.mp4, "
-     "kit sync (every clip 0.00), look at the frames at every cut, fix and make a v2 when something looks off.",
-     "tools": ["local_kit"], "member_stop": False,
+     "kit sync (every clip 0.00), look at the frames at every cut, fix and make a v2 when something looks off. Then "
+     "music before captions: a free preset (list_music) or, if it is in the budget, a bed made for this ad "
+     "(make_music: describe the mood, genre and instruments from the story; it returns 2 takes and picks the one whose "
+     "swell lands on the payoff) plus short sound effects on key actions (make_sfx), all mixed under the voices.",
+     "tools": ["local_kit", "list_music", "make_music", "make_sfx", "task_status"], "member_stop": False,
      "read": ["drama://guide/editing", "drama://rules/production", "drama://kit/recipes"]},
     {"stage": "review", "do": "Your AI reviews the cut like a human editor (drama://guide/review, prompt review_video): "
      "kit pack -> OPEN every sheet; frames at every cut; transcript vs script line by line; kit sync (every clip 0.00); "
@@ -362,7 +368,7 @@ SETUP_PACK = SETUP_PACK.replace("{PACKS}", ", ".join(packs_mod.ids()) or "none y
 for _st in STAGES:
     _st["do"] = _st["do"].replace("{STYLE}", SETUP_PACK + SETUP_STYLE)
 
-LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "captions", "review_pack", "download",
+LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "sfx", "captions", "review_pack", "download",
                     "phone_insert", "phone_composite", "deflash", "voice_clip", "roomtone", "final_check"]
 
 
@@ -378,7 +384,8 @@ def _stages():
         if "local_kit" in st["tools"]:
             st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
                 "setup": ["list_models", "list_packs", "use_pack"], "edit": ["words", "review_pack", "cut", "sync_check", "frames",
-                                                                 "phone_insert", "phone_composite", "deflash", "roomtone"],
+                                                                 "phone_insert", "phone_composite", "deflash", "roomtone",
+                                                                 "music", "sfx"],
                 "review": ["review_pack", "frames", "words", "sync_check", "cut", "final_check"],
                 "captions": ["words", "captions"]}.get(st["stage"], [])
             st["tools"] = list(dict.fromkeys(st["tools"]))
@@ -397,7 +404,12 @@ def _stages():
             st["do"] = ("Your AI edits it; the tools do the precise parts. Follow drama://guide/editing (prompt "
                         "edit_video): words per clip, review_pack/frames and LOOK at the frames, decide every in/out "
                         "and write edit/edl.json with a one-line reason per cut, cut -> clean.mp4, sync_check (every "
-                        "clip 0.00), frames cuts=true and inspect each cut; iterate to a v2 when something looks off.")
+                        "clip 0.00), frames cuts=true and inspect each cut; iterate to a v2 when something looks off. "
+                        "Then music before captions: a free preset (list_music, music preset=<id> payoff_at=<s>) or, "
+                        "if the budget has it, a bed made for this ad (make_music: you describe the mood, genre and "
+                        "instruments from the story; it makes 2 takes, measures them and picks the one whose swell "
+                        "lands on the payoff) and sound effects on key actions (make_sfx, then music sfx=[{path, "
+                        "at}] or the sfx tool). The voices always stay on top.")
         elif st["stage"] == "captions":
             st["do"] = ("Word times (words tool) -> caption_cues with the script -> save cues.json -> captions (burn "
                         "at 1080 by 1920) -> frames at 5+ caption times and look (not covering the product).")
@@ -720,18 +732,21 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "", ref
           "re-roll room, total credits + USD, and `stop1_md` (every spoken line + the table) to show the "
           "member. Ask the member to approve ONE budget, then call budget action=approve member_confirmed=true. "
           "Models are your choice (defaults are suggestions; any id works). For ids not in the price table pass "
-          "credits_per_second={model_id: credits per second} or those takes show cost unknown.")
+          "credits_per_second={model_id: credits per second} or those takes show cost unknown. Optional audio "
+          "lines: custom_music=true adds one custom music bed (make_music, ~12 cr for 2 takes; presets stay free), "
+          "sfx=<n> adds n sound effects (make_sfx, 3 cr each in the ledger).")
 async def estimate(ctx: Context, script_text: str, slug: str = "", resolution: str = "480p",
                    dialogue_model: str = "seedance-2.5", insert_model: str = "wan-3.0", close_model: str = "wan-3.0",
                    reroll_pct: float = 25, pad_ref_video: bool = True, upscale: bool = False,
                    max_take: int = 15, line_s: float = 2.8,
-                   credits_per_second: dict[str, float] | None = None) -> dict[str, Any]:
+                   credits_per_second: dict[str, float] | None = None, custom_music: bool = False,
+                   sfx: int = 0) -> dict[str, Any]:
     def fn(member, h):
         if resolution not in RES:
             raise ValueError(f"resolution must be one of {RES}")
         e = est_mod.estimate(script_text, resolution=resolution, dialogue_model=dialogue_model, insert_model=insert_model,
                              close_model=close_model, reroll_pct=reroll_pct, pad_ref_video=pad_ref_video, upscale=upscale, max_take=max_take, line_s=line_s,
-                             credits_per_second=credits_per_second)
+                             credits_per_second=credits_per_second, custom_music=bool(custom_music), sfx=int(sfx or 0))
         meta, beats = parse_script(script_text)
         s = db.slugify(slug or meta.get("slug") or meta.get("title") or "")
         e["slug"] = s
@@ -910,9 +925,16 @@ def _elapsed(entry):
 
 
 def _settle(member, key, entry):
-    st, urls, why = kie.parse_state(kie.record_info(key, entry["task_id"]))
+    d = kie.record_info(key, entry["task_id"])
+    if entry.get("kind") in ("music", "sfx"):   # Suno: clips in data.response.data[] (audio_url ...), 2 takes
+        st, takes, why = kie.parse_audio(d)
+        urls = [t["url"] for t in takes if not t["streaming_only"]]
+    else:
+        st, urls, why = kie.parse_state(d)
+        takes = None
     if st == "success" and urls:
-        e = db.update(member, entry["id"], status="billed", result_url=urls[0])
+        e = db.update(member, entry["id"], status="billed", result_url=urls[0],
+                      **({"extra": {"urls": urls, "takes": takes}} if takes is not None else {}))
     elif st == "fail":
         e = db.update(member, entry["id"], status="failed", credits=0, error=str(why)[:300])
     else:
@@ -1264,9 +1286,12 @@ def _task_status(member, h, task_id):
     if not entry:
         return {"error": f"no task {task_id} in your ledger"}
     if entry["status"] != "reserved":
-        return {"task_id": task_id, "state": "success" if entry["status"] == "billed" else "fail",
-                "url": entry["result_url"], "ledger_status": entry["status"], "clip": entry["clip"],
-                "budget": db.budget_status(member, entry["slug"])}
+        out = {"task_id": task_id, "state": "success" if entry["status"] == "billed" else "fail",
+               "url": entry["result_url"], "ledger_status": entry["status"], "clip": entry["clip"],
+               "budget": db.budget_status(member, entry["slug"])}
+        if entry["kind"] in AUDIO_KINDS and entry["status"] == "billed":
+            out["urls"] = _audio_urls(entry)
+        return out
     key = (h.get("x-kie-key") or "").strip()
     if not key:
         return {"error": "refused", "reason": _missing("kie") + " (needed to ask Kie for the task state)"}
@@ -1275,7 +1300,13 @@ def _task_status(member, h, task_id):
     out = {"task_id": task_id, "state": st, "kie_state": st, "state_note": KIE_STATES.get(st, "unknown Kie state"),
            "elapsed_s": el, "elapsed": None if el is None else f"{el // 60}m{el % 60:02d}s since submit",
            "clip": entry["clip"], "ledger_status": e["status"], "budget": db.budget_status(member, entry["slug"])}
-    if urls:
+    if urls and entry["kind"] in AUDIO_KINDS:
+        out["url"], out["urls"] = urls[0], urls
+        tool = "make_music" if entry["kind"] == "music" else "make_sfx"
+        out["next"] = (f"{tool} slug={entry['slug']} task_id={task_id} downloads the takes"
+                       + (" and picks the one whose swell lands on payoff_at" if entry["kind"] == "music" else "")
+                       + " (Kie keeps them ~14 days)")
+    elif urls:
         out["url"] = urls[0]
         dest = (f"ads/{entry['slug']}/{'refs' if entry['kind'] == 'image' else 'clips'}/"
                 f"{str(entry['clip']).replace('img:', '')}.{'png' if entry['kind'] == 'image' else 'mp4'}")
@@ -1291,11 +1322,276 @@ def _task_status(member, h, task_id):
     return out
 
 
-@mcp.tool(description="State of a Kie task you submitted (render_clip or make_image provider=kie): waiting/queuing/generating/success/"
+@mcp.tool(description="State of a Kie task you submitted (render_clip, make_image provider=kie, make_music, make_sfx): waiting/queuing/generating/success/"
           "fail. On success returns the result URL and settles your ledger; failed tasks are zeroed (Kie doesn't bill "
           "them). Free (needs X-Kie-Key for pending tasks).")
 async def task_status(ctx: Context, task_id: str) -> dict[str, Any]:
     return await _call(ctx, "task_status", lambda m, h: _task_status(m, h, task_id))
+
+
+# ---------------------------------------------------------------- paid: custom music bed + sound effects (Kie Suno)
+
+AUDIO_KINDS = ("music", "sfx")
+BED_NEGATIVE = "vocals, singing, choir, lyrics, spoken word, rap, harsh drums, EDM drop, distorted guitar"
+SFX_SUFFIX = "One short single sound effect, realistic, dry, no music, no melody, no voice."
+
+
+def _entry_extra(e):
+    try:
+        return json.loads((e or {}).get("extra") or "{}")
+    except (TypeError, ValueError):
+        return {}
+
+
+def _audio_urls(entry):
+    urls = _entry_extra(entry).get("urls") or []
+    return urls or ([entry["result_url"]] if entry.get("result_url") else [])
+
+
+def bed_style(style, payoff_at=None, cut_seconds=None, rules=True):
+    """The Suno style text: the AI's own mood/genre/instrument description from the ad's story, plus (rules=true) the
+    plain bed rules that keep it under dialogue and ask for one swell near the payoff. Max 1000 characters."""
+    s = re.sub(r"\s+", " ", str(style or "")).strip().rstrip(".")
+    if not s:
+        raise ValueError("style is required: describe the mood, genre and instruments from the ad's story (e.g. "
+                         "'tense, intimate family drama, felt piano and low strings, slow build to a warm release')")
+    if rules:
+        extra = "Instrumental underscore for a spoken drama ad: no vocals, leaves room for voices, soft start"
+        if payoff_at is not None:
+            extra += f", builds to one clear swell around {float(payoff_at):g} seconds"
+        if cut_seconds:
+            extra += f", resolves near {float(cut_seconds):g} seconds"
+        s = f"{s}. {extra}."
+    else:
+        s += "."
+    if len(s) > 1000:
+        raise ValueError(f"style is {len(s)} characters; the model takes up to 1000 (shorten the description)")
+    return s
+
+
+def bed_duration(cut_seconds):
+    """Seconds to ask for: a bit longer than the cut (+15%, at least 6 s) so the song never runs out, 10-360 s."""
+    lim = prices.KIE_AUDIO["music"]
+    c = float(cut_seconds)
+    return int(min(lim["max_s"], max(lim["min_s"], math.ceil(c + max(6.0, 0.15 * c)))))
+
+
+def _audio_dir(slug, kind, project_dir="", out_dir=""):
+    if str(out_dir or "").strip():
+        return pathlib.Path(out_dir).expanduser()
+    base = pathlib.Path(project_dir).expanduser() if str(project_dir or "").strip() else db.data_dir() / "files"
+    return base / "ads" / db.slugify(slug) / kind
+
+
+def _ext(url):
+    suf = pathlib.Path(urllib_parse.urlparse(url).path).suffix.lower()
+    return suf if suf in (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac") else ".mp3"
+
+
+def _download_takes(urls, dest_dir, stem):
+    from .kit.drama_kit import upload as k_upload
+    if os.environ.get("DRAMA_STUDIO_OFFLINE") == "1":
+        raise RuntimeError("offline mode (DRAMA_STUDIO_OFFLINE=1): no downloads")
+    out = []
+    for i, u in enumerate(urls, start=1):
+        name = f"{stem}-{i}{_ext(u)}" if len(urls) > 1 else f"{stem}{_ext(u)}"
+        out.append(str(k_upload.download(u, pathlib.Path(dest_dir) / name).resolve()))
+    return out
+
+
+def _audio_submit(member, h, kind, slug, clip, api, inp, cost, plan, dry_run, reroll):
+    """Shared paid path for make_music / make_sfx: dry run, never double-bill a resubmit, budget, key, reserve,
+    createTask. Same rules as render_clip."""
+    key = (h.get("x-kie-key") or "").strip()
+    ok, reason = db.check(member, slug, cost)
+    prior = db.find(member, slug, clip)
+    if _dry(dry_run):
+        return {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
+                "already_submitted": bool(prior), "budget": db.budget_status(member, slug),
+                "note": "No network call made. Set dry_run=false to generate (only inside the approved budget)."}
+    if prior and not reroll:
+        p = prior[-1]
+        if p["status"] == "reserved":
+            return {"already_submitted": True, "clip": clip, "task_id": p["task_id"], "credits": p["credits"],
+                    "note": f"{clip} is already submitted (task_id {p['task_id']}); nothing new was sent or billed.",
+                    "next": f"poll it: task_id={p['task_id']} (same tool) or task_status"}
+        return {"already_rendered": True, "clip": clip, "task_id": p["task_id"], "urls": _audio_urls(p),
+                "note": f"{clip} is already generated (task_id {p['task_id']}); nothing new was sent or billed.",
+                "next": "pass task_id to fetch the takes again, or reroll=true for a new generation (billed again)"}
+    if not key:
+        return {"error": "refused", "reason": _missing("kie"), "plan": plan}
+    if not ok:
+        return {"error": "refused", "reason": reason, "plan": plan}
+    entry = db.reserve(member, slug, kind, cost, clip=clip, model=api, extra={"reroll": bool(reroll)})
+    try:
+        tid = kie.create_task(key, api, inp)
+    except Exception as e:  # noqa: BLE001 - nothing billed
+        db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
+        return {"error": "submit failed (not billed)", "reason": _scrub(e, h)[:400]}
+    db.update(member, entry, task_id=tid)
+    return {"ok": True, "submitted": tid, "clip": clip, "credits": cost, "_spent": cost,
+            "next": f"poll with task_id={tid} on the same tool every ~20 s (never re-bills)",
+            "budget": db.budget_status(member, slug)}
+
+
+def _audio_poll(member, h, task_id, kind):
+    """State of a music/sfx task; settles the ledger like task_status. Returns (out, urls)."""
+    entry = db.entry_by_task(member, task_id)
+    if not entry:
+        return {"error": f"no task {task_id} in your ledger"}, []
+    if entry["kind"] != kind:
+        return {"error": f"task {task_id} is a {entry['kind']} task, not {kind}: use the matching tool or "
+                         "task_status"}, []
+    if entry["status"] != "reserved":
+        urls = _audio_urls(entry) if entry["status"] == "billed" else []
+        return {"task_id": task_id, "state": "success" if urls else "fail", "ledger_status": entry["status"],
+                "clip": entry["clip"], "urls": urls, "budget": db.budget_status(member, entry["slug"])}, urls
+    key = (h.get("x-kie-key") or "").strip()
+    if not key:
+        return {"error": "refused", "reason": _missing("kie") + " (needed to ask Kie for the task state)"}, []
+    st, urls, why, e = _settle(member, key, entry)
+    el = _elapsed(entry)
+    out = {"task_id": task_id, "state": st, "state_note": KIE_STATES.get(st, "unknown Kie state"), "elapsed_s": el,
+           "clip": entry["clip"], "ledger_status": e["status"], "urls": urls,
+           "budget": db.budget_status(member, entry["slug"])}
+    if st == "fail":
+        out.update(reason=why, note="failed tasks are not billed; the ledger entry is zeroed")
+    elif not urls:
+        out["next"] = "still generating: poll again in ~20 s (music usually takes 1-4 min)"
+    return out, urls
+
+
+@mcp.tool(description="Generate a CUSTOM instrumental music bed for this ad with Kie's Suno model on YOUR Kie key "
+          "(~12 credits, returns 2 takes). Optional: the bundled presets (list_music) stay free. Write `style` "
+          "yourself from the ad's story: mood, genre, instruments and the arc (e.g. 'quiet tense family drama, felt "
+          "piano and low cello, builds to a warm release'); bed rules (no vocals, room for voices, one swell near "
+          "payoff_at) are added unless bed_rules=false. duration defaults to a bit longer than the cut "
+          "(cut_seconds, or the length of `video` locally). Counts against the Stop 1 budget (put it in the estimate "
+          "with custom_music=true); dry_run defaults to true; refuses without/over the approved budget; a second "
+          "submit of the same take_id never bills again (reroll=true for a new one). Poll with task_id=<id>: on "
+          "success (local) both takes are downloaded, measured with ffmpeg like the presets (swells, loudness, "
+          "loudest second) and the take whose swell lands best on payoff_at is picked; returns the paths, the "
+          "measurements and the music call to make. Hosted: returns the take URLs + kit commands.")
+async def make_music(ctx: Context, slug: str, style: str = "", title: str = "", cut_seconds: float = 0,
+                     payoff_at: float | None = None, video: str = "", negative_tags: str = BED_NEGATIVE,
+                     duration: int = 0, model: str = "V6", style_weight: float = 0.8, take_id: str = "bed",
+                     bed_rules: bool = True, dry_run: bool = True, reroll: bool = False, task_id: str = "",
+                     project_dir: str = "", out_dir: str = "",
+                     extra_input: dict[str, Any] | None = None) -> dict[str, Any]:
+    def fn(member, h):
+        if not slug:
+            raise ValueError("slug is required (one budget per ad)")
+        cut = float(cut_seconds or 0)
+        if not cut and video and is_local():
+            cut = _music_mod().duration(_file(video, "video"))
+        if task_id:
+            out, urls = _audio_poll(member, h, task_id, "music")
+            if not urls or "error" in out:
+                return out
+            dest = _audio_dir(slug, "music", project_dir, out_dir)
+            stem = re.sub(r"[^A-Za-z0-9_-]+", "-", str(take_id or "bed")) or "bed"
+            if not is_local():
+                d = f"ads/{db.slugify(slug)}/music"
+                files = [f"{d}/{stem}-{i}{_ext(u)}" for i, u in enumerate(urls, start=1)]
+                out["next"] = ([f"python -m drama_kit download '{u}' {f}" for u, f in zip(urls, files)]
+                               + [f"python -m drama_kit takes {' '.join(files)}"
+                                  + (f" --payoff-at {payoff_at:g} --video-s {cut:g}" if payoff_at is not None and cut
+                                     else "") + "  (measures both takes and picks the best swell)",
+                                  "python -m drama_kit music <clean.mp4> <picked take> <out.mp4> --start-at <start_at>"])
+                out["expires"] = "Kie keeps generated files ~14 days: download now"
+                return out
+            paths = _download_takes(urls, dest, stem)
+            mm = _music_mod()
+            pick = mm.pick_take([mm.analyze_track(p) for p in paths], payoff_at, cut or None)
+            out.update(takes=pick["takes"], pick=pick["pick"], path=pick["path"], start_at=pick["start_at"],
+                       why=pick["why"], downloaded=paths)
+            nxt = f"music video=<edit/clean.mp4> music_path={pick['path']} start_at={pick['start_at']:g}"
+            out["next"] = (nxt + " (listen to both takes if you like; swap music_path to the other one if it "
+                           "fits the story better)")
+            return out
+        if not cut and not duration:
+            raise ValueError("pass cut_seconds (length of the cut) or video=<cut> (local), or duration=<seconds>")
+        mv = str(model or "V6").strip()
+        dur = int(duration) if duration else bed_duration(cut)
+        lim = prices.KIE_AUDIO["music"]
+        if not lim["min_s"] <= dur <= lim["max_s"]:
+            raise ValueError(f"duration must be {lim['min_s']}-{lim['max_s']} s, got {dur}")
+        sty = bed_style(style, payoff_at, cut or None, bed_rules)
+        ttl = (str(title or "").strip() or f"{db.slugify(slug).replace('-', ' ').title()} bed")[:80]
+        sw = round(max(0.0, min(1.0, float(style_weight))), 2)
+        inp = {"custom_mode": True, "instrumental": True, "model": mv, "title": ttl, "style": sty,
+               "negative_tags": str(negative_tags or "").strip(), "duration": dur, "style_weight": sw}
+        if not inp["negative_tags"]:
+            inp.pop("negative_tags")
+        inp.update(extra_input or {})
+        cost = prices.audio_credits("music")
+        clip = f"music:{take_id or 'bed'}"
+        plan = {"slug": db.slugify(slug), "clip": clip, "kie_model": lim["api"], "input": inp, "credits": cost,
+                "takes": lim["takes"], "usd": round(cost * prices.CREDIT_USD, 3), "cut_seconds": cut or None,
+                "payoff_at": payoff_at}
+        return _audio_submit(member, h, "music", slug, clip, lim["api"], inp, cost, plan, dry_run, reroll)
+    return await _call(ctx, "make_music", fn)
+
+
+@mcp.tool(description="Generate ONE short sound effect (a slam, glass breaking, a door, a phone buzz) with Kie's Suno "
+          "sounds model on YOUR Kie key (~2.5 credits, the ledger reserves 3). Optional: count them in the Stop 1 "
+          "estimate with sfx=<number>. prompt = the sound in plain words ('a heavy wooden door slams shut in a small "
+          "kitchen'); one_shot=true adds 'one short single sound effect, no music, no voice'. sfx_id names it "
+          "(one ledger line per id: a resubmit never bills again, reroll=true for a new one). dry_run defaults to "
+          "true; refuses without/over the approved budget. Poll with task_id=<id>: on success (local) it is "
+          "downloaded to <project>/ads/<slug>/sfx/; then place it with music sfx=[{path, at}] or the sfx tool.")
+async def make_sfx(ctx: Context, slug: str, sfx_id: str = "", prompt: str = "", model: str = "V6",
+                   one_shot: bool = True, loop: bool = False, tempo: int = 0, sound_key: str = "",
+                   at: float | None = None, dry_run: bool = True, reroll: bool = False, task_id: str = "",
+                   project_dir: str = "", out_dir: str = "",
+                   extra_input: dict[str, Any] | None = None) -> dict[str, Any]:
+    def fn(member, h):
+        if not slug:
+            raise ValueError("slug is required (one budget per ad)")
+        sid = re.sub(r"[^A-Za-z0-9_-]+", "-", str(sfx_id or "").strip()).strip("-")
+        if task_id:
+            out, urls = _audio_poll(member, h, task_id, "sfx")
+            if not urls or "error" in out:
+                return out
+            stem = sid or str(out.get("clip", "sfx")).replace("sfx:", "") or "sfx"
+            if not is_local():
+                out["next"] = [f"python -m drama_kit download '{u}' ads/{db.slugify(slug)}/sfx/{stem}-{i}{_ext(u)}"
+                               for i, u in enumerate(urls, start=1)] + [
+                    "python -m drama_kit sfx <clean.mp4> <out.mp4> --sfx <file> <seconds>"]
+                return out
+            paths = _download_takes(urls, _audio_dir(slug, "sfx", project_dir, out_dir), stem)
+            out["downloaded"] = paths
+            out["path"] = paths[0]
+            where = f"{at:g}" if at is not None else "<seconds in the cut>"
+            out["next"] = (f"listen to it (keep the one that sounds right if there are two), then place it: music "
+                           f"... sfx=[{{\"path\": \"{paths[0]}\", \"at\": {where}}}] or sfx video=<cut> "
+                           f"sfx=[{{\"path\": \"{paths[0]}\", \"at\": {where}}}]")
+            return out
+        if not sid:
+            raise ValueError("sfx_id is required (e.g. 'door-slam'): one ledger line per effect")
+        text = re.sub(r"\s+", " ", str(prompt or "")).strip()
+        if not text:
+            raise ValueError("prompt is required: the sound in plain words (e.g. 'a glass shatters on a tile floor')")
+        if one_shot:
+            text = f"{text.rstrip('.')}. {SFX_SUFFIX}"
+        if len(text) > 500:
+            raise ValueError(f"prompt is {len(text)} characters; the model takes up to 500")
+        lim = prices.KIE_AUDIO["sfx"]
+        inp = {"prompt": text, "model": str(model or "V6").strip(), "sound_loop": bool(loop)}
+        if tempo:
+            if not 1 <= int(tempo) <= 300:
+                raise ValueError("tempo must be 1-300 BPM (or 0 for automatic)")
+            inp["sound_tempo"] = int(tempo)
+        if str(sound_key or "").strip():
+            inp["sound_key"] = str(sound_key).strip()
+        inp.update(extra_input or {})
+        cost = prices.audio_credits("sfx")
+        clip = f"sfx:{sid}"
+        plan = {"slug": db.slugify(slug), "clip": clip, "kie_model": lim["api"], "input": inp, "credits": cost,
+                "price_note": f"{lim['credits']:g} credits per effect, reserved as {cost} (whole credits)",
+                "usd": round(lim["credits"] * prices.CREDIT_USD, 4), "at": at}
+        return _audio_submit(member, h, "sfx", slug, clip, lim["api"], inp, cost, plan, dry_run, reroll)
+    return await _call(ctx, "make_sfx", fn)
 
 
 # ---------------------------------------------------------------- research: stories, product, ad breakdowns (free)
@@ -1660,7 +1956,8 @@ async def captions(ctx: Context, video: str, out: str, cues: list[dict[str, Any]
 async def music(ctx: Context, video: str, music_path: str = "", preset: str = "", out: str = "",
                 level_db: float | None = None, duck: bool = True, fade_in: float | None = None,
                 fade_out: float | None = None, start_at: float | None = None, payoff_at: float | None = None,
-                sections: list[list[float]] | None = None, project_dir: str = "") -> dict[str, Any]:
+                sections: list[list[float]] | None = None, project_dir: str = "",
+                sfx: list[dict[str, Any]] | None = None, sfx_level_db: float = -3.0) -> dict[str, Any]:
     def fn(member, h):
         src = _file(video, "video")
         pid, song, used = (preset or "").strip(), None, None
@@ -1684,14 +1981,38 @@ async def music(ctx: Context, video: str, music_path: str = "", preset: str = ""
         dest = pathlib.Path(out).expanduser() if out else src.with_name(src.stem + "-music.mp4")
         if sections and any(len(x) != 2 for x in sections):
             raise ValueError("sections must be [[start, end], ...] in seconds")
+        fx = _sfx_items(sfx)
         r = _music_mod().mix_preset(src, dest, str(song) if song else None, pid or None, payoff_at, lvl, duck, fade_in,
-                                    fade_out, start_at, sections)
+                                    fade_out, start_at, sections, fx, sfx_level_db)
         if used:
             r["style"] = used
         r["next"] = (f"listen to a few lines: every word must stay clear over the music; then captions video={r['out']} "
                      "(captions go on AFTER the music)")
         return r
     return await _call(ctx, "music", fn)
+
+
+def _sfx_items(sfx):
+    if not sfx:
+        return None
+    out = []
+    for i, it in enumerate(sfx, start=1):
+        if not isinstance(it, dict) or "path" not in it or "at" not in it:
+            raise ValueError(f"sfx item {i}: pass {{path, at}} (seconds in the cut), optional level_db, max_s")
+        out.append({**it, "path": str(_file(it["path"], f"sfx item {i} path"))})
+    return out
+
+
+async def sfx(ctx: Context, video: str, sfx: list[dict[str, Any]], out: str = "", level_db: float = -3.0,
+              duck: bool = True) -> dict[str, Any]:
+    def fn(member, h):
+        src = _file(video, "video")
+        r = _music_mod().place_sfx(src, _out(out, src.with_name(src.stem + "-sfx.mp4")), _sfx_items(sfx), level_db,
+                                   duck)
+        r["next"] = ("listen around every effect: each line must stay clear; then music (or captions if the bed is "
+                     "already in). To do both in one pass, give music the same sfx list instead")
+        return r
+    return await _call(ctx, "sfx", fn)
 
 
 async def review_pack(ctx: Context, video: str, outdir: str = "", script_path: str = "", facts_path: str = "",
@@ -1943,8 +2264,17 @@ LOCAL_TOOLS = [
             "fade_in/fade_out (1.5 s, or the preset's), start_at (seconds into the song; default the preset's), loops "
             "a short song, trims to the video, "
             "sections=[[start, end], ...] for music only in montage stretches. Video stream copied, final -14 LUFS. "
-            "Returns out + measured music vs dialogue loudness. Own tracks: only music you have the rights to. Needs "
-            "ffmpeg. Free."),
+            "Returns out + measured music vs dialogue loudness. Own tracks: only music you have the rights to. "
+            "A custom bed from make_music works the same way (music_path=<picked take> start_at=<its start_at>). "
+            "sfx=[{path, at, level_db?}] lays sound effects (make_sfx or your own files) into the same mix at those "
+            "seconds, just under the voices (sfx_level_db, default -3) and pulled further down while someone talks; "
+            "the bed ducks under them too. Needs ffmpeg. Free."),
+    (sfx, "Lay short sound effects into a cut at timestamps (local paths): sfx=[{path, at, level_db?, max_s?}] with "
+          "at = seconds in the cut. Each effect is set relative to the dialogue (level_db, default -3 = just under the "
+          "voices), trimmed to max_s (4 s) with a short fade, and duck=true pulls it further down while someone is "
+          "talking so a slam never covers a line. Video copied, final -14 LUFS. Use make_sfx to generate effects, or "
+          "your own files. To add music too, pass the same list to music sfx=... instead (one mix). Needs ffmpeg. "
+          "Free."),
     (captions, "Burn caption cues into a video at 1080 by 1920 (local paths), posting size (~30 MB/min). cues: "
                "[{at, end, text}] from caption_cues, or cues_path to a saved cues.json ({cues: [...]} or a plain list). "
                "Needs ffmpeg. Free."),
@@ -2123,10 +2453,13 @@ def prompt_edit_video(slug: str = "", project_dir: str = "") -> str:
     if project_dir:
         where = f"{project_dir.rstrip('/')}/{where}"
     return (f"Edit my ad in {where} yourself, the way a human editor would: you watch and read the material and make "
-            "every creative decision; the drama-studio tools (words, review_pack, frames, cut, sync_check, captions) "
+            "every creative decision; the drama-studio tools (words, review_pack, frames, cut, sync_check, music, sfx, "
+            "captions) "
             "do the precise parts. Open and look at every frame sheet and PNG they return. Follow this guide step by "
             "step, write edit/edl.json with a one-line reason per cut, and finish with the final check list. When "
-            "something looks off, make a v2 and tell me what changed.\n\n" + _read(CONTENT / "editing.md"))
+            "something looks off, make a v2 and tell me what changed. For music, a free preset is the default; only "
+            "make a custom bed or sound effects (make_music / make_sfx) when they are in my approved budget, and "
+            "write the music description yourself from the story.\n\n" + _read(CONTENT / "editing.md"))
 
 
 @mcp.prompt(name="review_video", description="Review the cut (or the pilot) yourself like a human editor: sheets, "

@@ -122,7 +122,8 @@ strip of the frames around it. Open every one.
   is any hold too long, does the close come fast?
 
 ## 9. Music (optional)
-Mix music on `clean.mp4` BEFORE captions. Dialogue always wins. Pick a preset or bring your own track.
+Mix music on `clean.mp4` BEFORE captions. Dialogue always wins. Pick a preset (free, the default), bring your own
+track, or make a bed for this ad (below).
 
 Presets ship with drama-studio: `list_music` shows each one's id, mood, best_for, length, recommended `start_at` and
 its swells (where the track gets louder). Pick by the ad's feeling, not by habit:
@@ -152,6 +153,36 @@ edit/clean-music.mp4 --preset sad`; `python -m drama_kit music --list`). Your ow
 Bring your own: royalty-free sources are the YouTube Audio Library, Pixabay Music, the TikTok and Meta commercial
 sound libraries, or your own licensed or generated track. Match the mood: for emotional family dramas a soft piano or
 strings bed; no lyrics under dialogue.
+
+### A bed made for this ad (optional, paid)
+The presets are free and always work. When the member wants music written for this story, and the Stop 1 budget has
+it (`estimate custom_music=true`), make one with `make_music` on their own Kie key: about 12 credits for 2 takes.
+1. Write the music description yourself, from the story, in plain words: the feeling, the genre, two or three
+   instruments, and how it moves (e.g. "quiet, tense family drama; felt piano and low cello; holds back, then opens
+   into a warm release"). No artist or song names. The tool adds the bed rules (no vocals, room for the voices, soft
+   start, one clear swell near `payoff_at`) and asks for a track a bit longer than the cut.
+2. `make_music slug=<ad> style="..." video=edit/clean.mp4 payoff_at=<s>` dry run first, then `dry_run=false`. Same
+   budget rules as a render: it refuses without an approved budget or over it, and sending the same take again never
+   bills twice (`reroll=true` makes a new one, billed again).
+3. Poll with `make_music slug=<ad> task_id=<id> video=edit/clean.mp4 payoff_at=<s>` every ~20 s. When it is done,
+   both takes are saved to `ads/<slug>/music/`, measured the same way as the presets (swells, loudness, loudest
+   second), and the take whose swell lands best on the payoff is picked, with the `start_at` that lands it.
+4. Mix it like any track: `music video=edit/clean.mp4 music_path=<picked take> start_at=<start_at>`. Listen to both
+   takes when you can; use the other one if it suits the story better.
+Kit (hosted): download both takes, then `python -m drama_kit takes <take1> <take2> --payoff-at <s> --video-s <len>`.
+
+### Sound effects (optional, paid)
+A few short effects on key actions (a door slam, glass breaking, a phone buzz) make a scene feel real. Keep them to
+the moments that matter, two to four per ad; count them at Stop 1 (`estimate sfx=<n>`, 3 credits each).
+1. `make_sfx slug=<ad> sfx_id=door-slam prompt="a heavy wooden door slams shut in a small hallway"` (dry run first,
+   then `dry_run=false`; one ledger line per `sfx_id`, a resubmit never bills twice). Poll with `task_id=<id>`: the
+   effect is saved to `ads/<slug>/sfx/`. Your own effect files work too.
+2. Place them at the second the action happens on screen (find it with `frames`): in the same pass as the music,
+   `music ... sfx=[{"path": "ads/<slug>/sfx/door-slam.mp3", "at": 12.4}]`, or alone with `sfx video=... sfx=[...]`
+   (kit: `python -m drama_kit sfx <video> <out> --sfx <file> <seconds>`).
+3. Each effect sits just under the voices (`level_db`, default -3) and is pulled further down while someone talks,
+   so a slam never covers a line; the music ducks under it too. Listen around every effect: if a word gets covered,
+   move the effect a little or lower its `level_db`.
 
 Then caption the music version (`captions video=edit/clean-music.mp4 ...`).
 

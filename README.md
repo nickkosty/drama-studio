@@ -317,7 +317,10 @@ transcribed for the first 6 min + last 2 min (configurable), with a smaller mode
 | `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS); `cover` inserts over a line; removes stray flash frames and fills dead silence with room tone | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |
 | `list_music` | Music presets that ship with drama-studio: mood, best for, length, start, swells | free |
-| `music` | Pick a preset or bring your own track: bed under a cut (ducked under dialogue, -14 LUFS), `payoff_at` lands the swell, before captions | free |
+| `music` | Pick a preset or bring your own track: bed under a cut (ducked under dialogue, -14 LUFS), `payoff_at` lands the swell, `sfx=[{path, at}]` adds sound effects in the same mix, before captions | free |
+| `make_music` | Optional: a music bed made for this ad (instrumental, from your AI's description of the story) on your Kie key; 2 takes, both measured, the one whose swell lands on the payoff is picked | ~12 credits |
+| `make_sfx` | Optional: one short sound effect (door slam, glass, a phone buzz) on your Kie key | ~2.5 credits (3 in the ledger) |
+| `sfx` | Place sound effects at timestamps under and around the dialogue (ducked under lines, -14 LUFS) | free |
 | `captions` | Burn caption cues at 1080 by 1920 | free |
 | `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
 | `phone_insert` | Phone order as one screen recording: pick the color, type the name, quantity, Add to cart, cart, Checkout, Place order, Order confirmed (headless Chrome, no invented price), on a phone mock, your green-screen hand still or full screen; `mode=in_hand` keys it onto a green-screen take; `pack=<id>` = a brand pack's page | free |
@@ -335,7 +338,7 @@ transcribed for the first 6 min + last 2 min (configurable), with a smaller mode
 `drama://kit/files`, `drama://kit/file/{name}`.
 
 ### Editing and review
-Your AI edits like a human editor: it reads the timings, looks at the frames, picks every cut with a reason (`edit/edl.json`), and the tools do the precise parts (`words`, `frames`, `cut`, `sync_check`, `music`, `captions`; its own ffmpeg from `drama://kit/recipes` for anything extra). Guide: `drama://guide/editing`.
+Your AI edits like a human editor: it reads the timings, looks at the frames, picks every cut with a reason (`edit/edl.json`), and the tools do the precise parts (`words`, `frames`, `cut`, `sync_check`, `music`, `sfx`, `captions`; its own ffmpeg from `drama://kit/recipes` for anything extra). Guide: `drama://guide/editing`.
 
 Then it reviews like a senior editor checking a cut before it runs: your AI builds the review pack and
 opens every frame sheet, looks at the frames at every cut, reads the transcript against the script line by line,
@@ -400,6 +403,10 @@ OpenAI images served from `/files/<uuid>.png` for 48 h, and a usage log.
 ## Prices
 `src/drama_studio/engine/prices.py` holds the rates for the recommended models (lines marked `verify`). Verify at
 https://kie.ai/pricing and https://developers.openai.com/api/docs/pricing.
+
+Music: the bundled presets are free. A custom bed (`make_music`) is about 12 credits (~$0.06) for 2 takes; a sound
+effect (`make_sfx`) is about 2.5 credits (~$0.0125), kept as 3 in the ledger because it counts whole credits. Both
+are optional lines in the Stop 1 estimate (`custom_music=true`, `sfx=<n>`) and count against the same budget.
 
 ## Layout
 ```
