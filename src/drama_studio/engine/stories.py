@@ -30,8 +30,8 @@ ENGINES = {
         "core_conflict": "Someone trusted acts behind the main character's back.",
         "who_wants_what": "The betrayed wants the truth and respect; the betrayer wants to keep the benefit and hide it.",
         "typical_turn": "Proof surfaces in public or at the worst moment; the betrayed stops pleading and acts.",
-        "product_role": "The product is the honest thing in the story: the real gift, the record that proves who "
-                        "cared, or the replacement for what was taken.",
+        "product_role": "The product is the honest thing in the story: the real gift, the thing that actually "
+                        "worked, the record that proves who cared, or the replacement for what was taken.",
         "hook_types": ["the discovery moment", "a calm line that hides a storm", "a question that accuses"],
         "keywords": ["cheat", "cheated", "affair", "behind my back", "lied", "betray", "stole", "secretly",
                      "best friend", "texts", "caught"],
@@ -41,8 +41,8 @@ ENGINES = {
         "core_conflict": "A secret has shaped everyone's choices; it comes out.",
         "who_wants_what": "The keeper wants it buried; the one in the dark wants to understand what really happened.",
         "typical_turn": "An object, message or slip reveals it; the meaning of earlier moments flips.",
-        "product_role": "The product carries or uncovers the secret (an engraving, a note inside, a photo), or is "
-                        "the thing the keeper was quietly doing all along.",
+        "product_role": "The product carries or uncovers the secret (a message on it, a note inside, a label, a "
+                        "result nobody can explain), or is the thing the keeper was quietly doing all along.",
         "hook_types": ["the object nobody explains", "\"you were never supposed to see this\"", "a mid-reveal freeze"],
         "keywords": ["secret", "found out", "turns out", "dna", "adopted", "real father", "never told", "the truth",
                      "hidden", "revealed", "years later"],
@@ -92,7 +92,8 @@ ENGINES = {
         "core_conflict": "Someone gives a lot and nobody sees it.",
         "who_wants_what": "The giver wants to be seen (or wants nothing); the others take it for granted.",
         "typical_turn": "The sacrifice is revealed and the room goes quiet.",
-        "product_role": "The product makes the invisible effort visible, or is the thank-you that finally lands.",
+        "product_role": "The product makes the invisible effort visible (the care nobody noticed), or is the "
+                        "thank-you that finally lands.",
         "hook_types": ["\"you never do anything\"", "tired hands, no thanks", "a forgotten birthday"],
         "keywords": ["never thanked", "take for granted", "worked two jobs", "sacrificed", "gave up", "single mom",
                      "single dad", "unappreciated", "always there", "paid for"],
@@ -102,7 +103,8 @@ ENGINES = {
         "core_conflict": "Two people compete for the same love, title or approval.",
         "who_wants_what": "Each wants to win; one plays dirty.",
         "typical_turn": "The one who played fair wins in a way the other can't argue with.",
-        "product_role": "The product is the choice that wins honestly (the better gift, the thoughtful one).",
+        "product_role": "The product is the choice that wins honestly (the better gift, the thoughtful one, the fix "
+                        "that actually worked).",
         "hook_types": ["\"mine's better\"", "a side-by-side comparison", "two gifts on one table"],
         "keywords": ["golden child", "favorite", "favourite", "jealous", "compete", "sibling", "outdo", "upstage",
                      "show off", "one-up"],
@@ -145,7 +147,8 @@ ENGINES = {
         "core_conflict": "Someone lives with a loss others want them to move past.",
         "who_wants_what": "The grieving wants to keep the person close; others want things back to normal.",
         "typical_turn": "A small object or ritual lets the grief be shared instead of hidden.",
-        "product_role": "The product keeps the person present (a keepsake, a name, a voice, a photo).",
+        "product_role": "The product keeps the person present (a keepsake, a name, a voice, a photo), or keeps the "
+                        "one still here (an aging parent, an old dog) well for longer.",
         "hook_types": ["an empty chair", "a voicemail kept", "\"it's been a year, move on\""],
         "keywords": ["died", "passed away", "funeral", "grief", "lost my", "memorial", "cancer", "ashes",
                      "anniversary of", "miss her", "miss him"],

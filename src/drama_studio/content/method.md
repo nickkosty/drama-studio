@@ -50,7 +50,8 @@ Every member ends up with their OWN story. Guides: `drama://guide/research` (pro
 `drama://guide/ideation` (prompt `ideas`). Everything lands in `<project>/research/`. In short:
 1. Setup first: `use_pack` when the member has a brand pack, and the STYLE.md interview (`my_style`).
 2. `research_product` (product name/URL; then again with pasted reviews, Q&A, comments): verbatim buyer words, pain
-   points, objections, gift occasions, angles, and a FACTS draft.
+   points, objections, gift occasions, buying triggers, angles, and a FACTS draft. Any product works: the category
+   (pet, skincare, supplement, kitchen, baby, clothing, jewelry...) is picked up from the reviews.
 3. Competitor ads: `competitors` (keywords + brands to watch), then `scrape_ads source=meta` with the member's optional
    ScrapeCreators key (dry run first: show the credit estimate, ~1 credit per 30 ads) or, free, the Meta Ad Library
    URLs it returns -> your browser -> `scrape_ads source=manual pasted=...`. Ranked by proof: days live + copies,

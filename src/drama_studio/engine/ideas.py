@@ -12,13 +12,14 @@ research/
 """
 import collections, datetime, json, pathlib, re
 
-from . import adlib, originality as orig_mod, product as product_mod
+from . import adlib, categories as cat_mod, originality as orig_mod, product as product_mod
 from .stories import ENGINES, story_text
 
 DECISIONS = ("approve", "tweak", "reject")
 BRIEF = ("Good idea = a stranger gets the hook in 2 seconds (someone shouting, accusing, throwing or storming in, with "
-         "the reason in the line); the product causes the turn; a viewer wants one for herself or someone she loves. "
-         "Learn structure from the competitor drama ads; never copy their story.")
+         "the reason in the line); the product causes the turn; a viewer wants it for herself or for someone she "
+         "looks after (a partner, a parent, a kid, a pet). Learn structure from the competitor drama ads; never copy "
+         "their story.")
 REQUIRED = ("title", "logline", "hooks")
 CARD_FIELDS = {
     "title": "short working title",
@@ -32,11 +33,14 @@ CARD_FIELDS = {
 }
 RESERVED = ("id", "status", "decision", "note", "batch", "cites", "decided")
 PLACEHOLDER = re.compile(r"none in the pack|<[^>]*>|never invent|fill in|collect real ones", re.I)
-PRODUCT_TYPES = ("necklace", "bracelet", "ring", "earrings", "earring", "anklet", "pendant", "locket", "watch",
-                 "charm", "keychain", "brooch", "cufflinks", "choker")
-MATERIALS = ("14k", "18k", "24k", "gold-filled", "gold filled", "solid gold", "sterling", "platinum", "titanium",
-             "stainless steel", "copper", "leather", "diamond", "pearl", "crystal", "silver", "gold", "rose gold",
-             "brass", "wood", "resin")
+# product forms / materials per category live in categories.py; these two stay for older imports (jewelry lists)
+PRODUCT_TYPES = cat_mod.CATEGORIES["jewelry"]["forms"]
+MATERIALS = cat_mod.CATEGORIES["jewelry"]["materials"]
+# claims that need FACTS behind them, for any product (warned when a card makes one FACTS doesn't)
+CLAIMS = re.compile(r"\b(?:vet[- ](?:approved|recommended)|doctor[- ](?:approved|recommended)|dermatologist[- ]"
+                    r"(?:approved|recommended|tested)|clinically (?:proven|tested|shown)|fda[- ](?:approved|cleared)|"
+                    r"cures?|miracle|guaranteed results|100% natural|all[- ]natural|no side effects|lab[- ]tested|"
+                    r"made in (?:the )?usa|organic|grain[- ]free|hypoallergenic|money[- ]back guarantee)\b", re.I)
 
 
 # ---------------------------------------------------------------- loaders
@@ -316,8 +320,9 @@ def build_digest(research_dir, style_text="", facts_text="", facts_path="", styl
 
 
 def buyer_quotes(pr, n=10):
-    """research_product quotes, purchase signals first (a secret message only she knows, gift reactions, 'reminds me',
-    'never take it off'), generic praise (quality, shipping, service) last -> [(quote, field)]."""
+    """research_product quotes, purchase signals first (a secret message only she knows, gift reactions, 'never take
+    it off', 'no longer limps', 'the vet noticed'), generic praise (quality, shipping, service) last ->
+    [(quote, field)]."""
     pool = []
     for field in ("secret_message", "desires_outcomes", "buyer_phrases"):
         for q in pr.get(field) or []:
@@ -326,6 +331,9 @@ def buyer_quotes(pr, n=10):
     for o in pr.get("gift_occasions") or []:
         if isinstance(o, dict) and o.get("example"):
             pool.append((o["example"].strip(), "gift_occasions"))
+    for t in pr.get("buying_triggers") or []:
+        if isinstance(t, dict) and t.get("example"):
+            pool.append((t["example"].strip(), "buying_triggers"))
     seen, ranked = set(), []
     for i, (q, field) in enumerate(pool):
         k = re.sub(r"[^a-z0-9]+", " ", q.lower()).strip()
@@ -453,7 +461,7 @@ def validate(cards, digest=None, refs=(), usual=(), n=None):
 
 OFFER_ANCHOR = re.compile(r"\b(?:buys?|bought|buying|purchas\w*|buy (?:2|two|one|it|them|a set)|get (?:1|one) free|free shipping|links? below|"
                           r"half off|order(?:s|ed|ing)?|offer|close|cta|add to cart|for sale|engraved with|spells?|"
-                          r"personali[sz]ed)\b", re.I)
+                          r"personali[sz]ed|subscri\w*|autoship|reorder\w*)\b", re.I)
 POSSESSED = re.compile(r"(?:\b\w+(?:'s|\u2019s)|\b(?:his|their|her (?:old|late|own old))|\b(?:brings?|brought|"
                        r"shows? off|flaunts?) (?:a|an|her|his|their))\s+(?:[a-z-]+\s+){0,2}$", re.I)
 
@@ -469,12 +477,15 @@ def _anchors(facts_text):
 
 
 def claim_warnings(cards, facts_text="", never_say=()):
-    """Warnings (never errors) for card text that claims a product type / material not in FACTS, or hits the brand
+    """Warnings (never errors) for card text that claims a product type / material not in FACTS (the lists come from
+    the product category FACTS points to: jewelry forms, pet-supplement forms, skincare...; unknown category = all
+    lists), makes a claim FACTS doesn't back (vet-recommended, clinically proven, cures...), or hits the brand
     pack's never-say list. A product type / material only counts when it is presented AS the advertised product: in
     the same sentence as the brand / product words / the offer or close (or in product_role / purchase_trigger), and
     not owned by another character (a sister-in-law's bracelet is a story prop). never_say: [(label, regex)]."""
     facts = (facts_text or "").lower()
     anchors = _anchors(facts_text)
+    types, mats = cat_mod.forms_materials(cat_mod.detect(facts_text or "")["id"]) if facts.strip() else ((), ())
     out = []
     for i, c in enumerate(cards or [], 1):
         if not isinstance(c, dict):
@@ -484,7 +495,7 @@ def claim_warnings(cards, facts_text="", never_say=()):
         fields += [("hook", hook_text(h)) for h in c.get("hooks") or []]
         txt = " ".join(v for _, v in fields)
         if facts.strip():
-            for w in PRODUCT_TYPES + MATERIALS:
+            for w in types + mats:
                 if re.search(rf"\b{re.escape(w)}", facts):
                     continue
                 rx = re.compile(rf"\b{re.escape(w)}s?\b", re.I)
@@ -505,9 +516,13 @@ def claim_warnings(cards, facts_text="", never_say=()):
                     if hit:
                         break
                 if hit:
-                    kind = "product type" if w in PRODUCT_TYPES else "material"
+                    kind = "product type" if w in types else "material"
                     out.append(f"card {i} ({c.get('title')}): {kind} '{w}' is not in FACTS (presented as the "
                                "product): claim only what FACTS says the product is")
+            for m in dict.fromkeys(x.group(0).lower() for x in CLAIMS.finditer(txt)):
+                if not re.search(re.escape(m).replace(r"\ ", "[ -]").replace(r"\-", "[ -]"), facts):
+                    out.append(f"card {i} ({c.get('title')}): claim '{m}' is not in FACTS: only claim what FACTS "
+                               "backs")
         for label, rx in never_say or ():
             m = rx.search(txt)
             if m:

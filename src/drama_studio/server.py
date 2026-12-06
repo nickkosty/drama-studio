@@ -1352,10 +1352,13 @@ async def find_stories(ctx: Context, keywords: str = "", engines: list[str] | No
 
 
 @mcp.tool(description="Build your FACTS draft from real buyer text (free, local text processing, no AI calls). "
+          "Works for any product: it detects the category from the text (pet, skincare, supplement, kitchen, baby, "
+          "clothing, jewelry, or general) and adds that category's complaint types and buying moments. "
           "With text (pasted reviews, Q&A, comments): verbatim buyer phrases, pain points, objections (from negative "
-          "reviews, 1-3 stars), desires/outcomes, gift occasions, proof claims ONLY if present in the text, words "
-          "buyers repeat, the 'secret message' signal, and story angles mapped to engines (your STYLE.md angles "
-          "first); text may also be review-app JSON (Judge.me, Loox, Okendo, Yotpo, Stamped...). The FACTS draft is "
+          "reviews, 1-3 stars, plus the complaint inside mixed reviews), desires/outcomes, gift occasions, buying "
+          "triggers (the moment or problem that made them buy: an aging dog, a breakout, a move), proof claims ONLY "
+          "if present in the text, words buyers repeat, the 'secret message' signal when it is there, and story "
+          "angles mapped to engines (your STYLE.md angles first); text may also be review-app JSON (Judge.me, Loox, Okendo, Yotpo, Stamped...). The FACTS draft is "
           "prefilled from your active brand pack (brand, offer, rules); plus a FACTS.md draft (local mode with project_dir: written to "
           "<project_dir>/FACTS.md, or FACTS.draft.md when FACTS.md exists). Without text: a research plan with exact "
           "URLs (Amazon critical/recent reviews, Reddit, TikTok, YouTube) for your own browser/web tool; then call "
@@ -1391,7 +1394,7 @@ async def research_product(ctx: Context, product: str = "", url: str = "", text:
             if research_v2.save_product(member, a):
                 out["research_json"] = "your member data: research/product.json (research_digest reads it)"
         out["next"] = ("check the draft with the member, fill every <...> line (brand, offer, where to buy), then "
-                       "find_stories with the occasions/angles as keywords")
+                       "find_stories with the occasions / buying triggers / angles as keywords")
         return out
     return await _call(ctx, "research_product", fn)
 

@@ -3,10 +3,10 @@
      Claim nothing that is not written here. Delete the hints in <angle brackets> as you fill each line. -->
 - Brand: <brand name exactly as it should be said and shown>
 - Brand pronunciation: <how it is said out loud, if it's not obvious>
-- Product: <short product name, e.g. "engraved name bracelet">
-- Product words: <comma-separated words that would make a hook sound like an ad, e.g. bracelet, engraved>
-- What it is: <one plain sentence: what it is, what's personalised, what it looks like in real life>
-- Options: <colours / sizes / materials you are allowed to mention>
+- Product: <short product name, e.g. "engraved name bracelet" or "salmon oil for dogs">
+- Product words: <comma-separated words that would make a hook sound like an ad, e.g. bracelet, engraved / fish oil, pump>
+- What it is: <one plain sentence: what it is, what makes it different, what it looks like in real life>
+- Options: <colours / sizes / flavours / materials you are allowed to mention>
 - Offer: <the live offer, exactly as the brand runs it>
 - Offer phrases: <ways the offer may be said, separated by | , e.g. buy 2 get 1 free | buy two, get one free>
 - Where to buy: <link below / tap below / link in bio>

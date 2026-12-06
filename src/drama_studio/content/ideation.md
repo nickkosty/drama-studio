@@ -32,8 +32,8 @@ It also lists **gaps** (no ads yet, no results yet...). Fill the ones that matte
 
 ## 3. Write the cards (generate_ideas)
 Good idea = a stranger gets the hook in 2 seconds (someone shouting, accusing, throwing or storming in, with the
-reason in the line); the product causes the turn; a viewer wants one for herself or someone she loves. Learn structure
-from the competitor drama ads; never copy their story.
+reason in the line); the product causes the turn; a viewer wants it for herself or for someone she looks after (a
+partner, a parent, a kid, a pet). Learn structure from the competitor drama ads; never copy their story.
 
 `generate_ideas n=10` returns the evidence and the schema. Each card needs a title, a logline and hooks; anything else
 (engine, beats, buyer, why with evidence ids...) is kept and shown in IDEAS.md. `save_ideas` rejects only a broken

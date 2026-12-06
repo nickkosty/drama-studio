@@ -31,9 +31,13 @@ Ask the member one decision at a time: which story, which engine, which directio
    story conflict. Shopify-style stores: the plan's `reviews_json` shows how to grab the reviews app's JSON (Judge.me,
    Loox, Okendo, Yotpo, Stamped...): paste that JSON as `text`, it is read directly.
 3. `research_product product=... text="<everything you copied>" project_dir=<project>` returns buyer phrases (verbatim),
-   pain points, objections, desires, gift occasions, proof claims (only if they are in the text) and angles mapped to
-   engines (your STYLE.md angles first; "only I know what it says" / secret-message reviews point to hidden_secret),
-   and writes a FACTS draft (`FACTS.md`, or `FACTS.draft.md` if you already have one), prefilled from the active brand
+   pain points, objections, desires, gift occasions, buying triggers, proof claims (only if they are in the text) and
+   angles mapped to engines (your STYLE.md angles first; "only I know what it says" / secret-message reviews point to
+   hidden_secret). It works for any product: it reads the category from the reviews (pet, skincare, supplement,
+   kitchen, baby, clothing, jewelry, or general) and looks for that category's complaints ("my dog won't eat it",
+   "it broke me out", "hard to clean") and buying triggers (an aging dog, a breakout, a move). Objections also come
+   from the complaint inside a good review ("love it, but the pump leaks"). It also
+   writes a FACTS draft (`FACTS.md`, or `FACTS.draft.md` if you already have one), prefilled from the active brand
    pack (brand, offer, rules). Rating tokens never count as buyer words; positive benefits ("it calms me down") are
    desires, not pain points.
 4. Fill the `<...>` lines with the member (brand, offer, where to buy). Proof stays "none" until there is a real
@@ -43,13 +47,17 @@ Never invent reviews or quotes. Only paste what you actually read.
 
 ## 2. Buyer words
 Pick 3-5 quotes for `Buyer's own words`. Characters should talk like these buyers: their words, their worries,
-their occasions. The top objection is a ready-made conflict ("it looked cheap" -> a class clash; "it arrived wrong"
--> a wrongful accusation).
+their occasions or the moment that made them buy. The top objection is a ready-made conflict ("it looked cheap" -> a
+class clash; "it arrived wrong" -> a wrongful accusation; "my dog won't touch it" -> a rivalry with the brand that
+failed; "it did nothing" -> the doubter proven wrong). A buying trigger is a ready-made setup: the old dog who can't
+do the stairs any more, the breakout before the wedding, the in-laws coming to a new home.
 
 ## 3. Find 10 stories (find_stories)
-`find_stories keywords="<occasion, relationship, theme words from step 1>"` searches real Reddit stories across
+`find_stories keywords="<occasion or trigger, relationship, theme words from step 1>"` searches real Reddit stories across
 drama-rich communities and ranks them by a drama score (conflict, family roles, a reveal, a heated thread) and fit.
-- Try 2-3 keyword sets (the gift occasion, the relationship, the objection) and `timeframe=all` for classics.
+- Try 2-3 keyword sets (the gift occasion or buying trigger, the relationship, the objection) and `timeframe=all`
+  for classics. For a pet product, stories about the dog (`dog, vet, in-laws`) work; add `subs=["dogs", "DogAdvice"]`
+  next to the default drama subs if you want owner stories.
   Commas separate OR groups; words inside a group are AND: `husband secret necklace, affair` = (husband AND secret AND
   necklace) OR affair. Quote a "fixed phrase".
 - Engine tags need 2+ signals each (max 2 per story); protective_parent needs a parent-child role.

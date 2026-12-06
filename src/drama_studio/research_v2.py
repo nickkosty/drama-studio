@@ -433,16 +433,22 @@ async def scrape_ads(ctx: Context, source: str = "meta", query: str = "", querie
 
 # ---------------------------------------------------------------- competitors
 
-GENERIC_MODS = ["gift", "gift for her", "gift for mom", "personalized", "review", "unboxing", "story"]
+GENERIC_MODS = ["review", "unboxing", "story"]
 
 
-def _keywords(product, category, extra, pack_kw, occasions):
+def _keywords(product, category, extra, pack_kw, occasions, triggers=()):
+    """Search keywords: product + category, with modifiers that fit the product's category (gift words for giftable
+    products, 'before and after' / 'vet recommended' for a dog supplement...), gift occasions and buying triggers."""
+    from .engine import categories as cat_mod
     base = [x.strip().lower() for x in (product, category) if str(x or "").strip()]
     out = list(dict.fromkeys([k.strip().lower() for k in (extra or []) + (pack_kw or []) if str(k).strip()]))
+    sp = cat_mod.spec(cat_mod.detect("", " ".join(base))["id"])
+    mods = list(dict.fromkeys(list(sp["search_mods"]) + GENERIC_MODS))[:4]
     for b in base:
         out.append(b)
-        out += [f"{b} {m}" for m in GENERIC_MODS[:4]]
-        out += [f"{b} {o} gift" for o in occasions[:3]]
+        out += [f"{b} {m}" for m in mods]
+        out += [f"{b} {o} gift" for o in occasions[:3]] if sp["giftable"] else []
+        out += [f"{b} {t.split(' / ')[0]}" for t in list(triggers)[:3]]
     return list(dict.fromkeys(out))[:16]
 
 
@@ -468,8 +474,10 @@ async def competitors(ctx: Context, action: str = "suggest", product: str = "", 
         if a == "suggest":
             pr = ideas_mod._load(rdir / "product.json") or {}
             occ = [o["occasion"] for o in pr.get("gift_occasions", [])]
+            trg = [t["trigger"] for t in pr.get("buying_triggers", []) if t.get("trigger") and
+                   t["trigger"] not in ("tried others first", "a professional recommended it", "word of mouth")]
             prod = product or (d or {}).get("product", "") or pr.get("product", "")
-            kws = _keywords(prod, category, keywords, pack_kw, occ)
+            kws = _keywords(prod, category, keywords, pack_kw, occ, trg)
             saved = ideas_mod._load(cf)
             pages = [p for p in adlib.page_counts(rdir) if p["page"].lower() not in own
                      and not adlib.is_own(p["page"], own_l)]

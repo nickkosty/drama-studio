@@ -44,12 +44,13 @@ QUESTIONS = [
     {"section": "audience", "ask": "Who buys it?", "choices": ["women 18-34", "women 35-54", "women 55+", "men 18-34",
                                                              "men 35-54", "anyone", "other (type it)"]},
     {"section": "audience", "ask": "Do they buy it for themselves or for someone else?",
-     "choices": ["for themselves", "as a gift (for whom?)", "both"]},
+     "choices": ["for themselves", "as a gift (for whom?)", "for someone they look after (kid, parent, pet)",
+                 "both"]},
     {"section": "offer_claims", "ask": "Your live offer, and the claims you are allowed to make (anything else is off "
      "limits).", "choices": None},
     {"section": "angles", "ask": "Which angles do you run? (pick any)", "choices": [
         "gift", "relationship", "self-care / calm", "cheating / betrayal", "grief", "protective parent", "family / in-laws",
-        "money / class", "comeback / second chance", "other (type it)"]},
+        "money / class", "comeback / second chance", "health scare / caring for someone", "other (type it)"]},
     {"section": "engines", "ask": "Any story engines you love or never want? (drama://story-engines)",
      "choices": [f"{k}: {e['name']}" for k, e in ENGINES.items()] + ["no preference"]},
     {"section": "tone", "ask": "Tone?", "choices": ["quiet and real", "heated and dramatic", "warm and hopeful",
@@ -76,7 +77,8 @@ ANGLE_ENGINES = {"repair": ["second_chance"], "estrang": ["second_chance"], "rec
                  "money": ["class_clash"], "class": ["class_clash"], "second chance": ["second_chance"],
                  "comeback": ["second_chance", "humiliation_flipped"], "rival": ["rivalry"], "secret": ["hidden_secret"],
                  "accus": ["wrongful_accusation"], "inherit": ["inheritance_fight"],
-                 "memorial": ["grief_loss"]}
+                 "memorial": ["grief_loss"], "health": ["grief_loss", "second_chance"],
+                 "caring for": ["sacrifice_unnoticed", "grief_loss"]}
 
 
 def template():

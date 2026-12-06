@@ -2,8 +2,8 @@
 
 ## Concept and hook
 Good idea = a stranger gets the hook in 2 seconds (someone shouting, accusing, throwing or storming in, with the
-reason in the line); the product causes the turn; a viewer wants one for herself or someone she loves. Learn structure
-from the competitor drama ads; never copy their story (check with `originality_check`).
+reason in the line); the product causes the turn; a viewer wants it for herself or for someone she looks after (a
+partner, a parent, a kid, a pet). Learn structure from the competitor drama ads; never copy their story (check with `originality_check`).
 
 ## Script format
 See `drama://templates/script`. One beat = one video take. The last beat is the close.
