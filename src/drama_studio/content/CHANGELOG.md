@@ -2,6 +2,20 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.9.0
+
+- Works for any product now, not only jewelry. `research_product` spots the category (pet, skincare, supplement,
+  kitchen/home, baby, clothing, jewelry or general) and pulls the complaints, buying triggers (aging pet, vet visit,
+  itchy skin, tried others first...) and outcomes buyers actually write about. New `buying_triggers` field, also in the
+  FACTS draft. Complaints hidden inside good reviews are caught; praise like "no upset stomach" isn't read as a complaint.
+- Idea cards and the claim check follow the product's category, and warn on claims FACTS doesn't back (clinically
+  proven, vet recommended, cures).
+- Character faces look real: the face lock is a candid phone photo of the character in their own place (new `setting`
+  and `moment` inputs), not a gray studio portrait. Profile, outfit and full body come from it in the same light.
+- Custom music: `make_music` makes a bed just for your ad (2 takes, your Kie key, inside the Stop 1 budget) and picks
+  the take whose swell lands on the payoff. `make_sfx` makes sound effects and `sfx` / `music sfx=` place them in the
+  mix. The bundled presets stay free. `estimate custom_music=true sfx=N` adds them to the budget.
+
 ## 0.8.4
 
 - `[phone in-hand]` tested on a real rendered take (Leah, wan-3.0 480p) and fixed: her thumb now stays solid in
