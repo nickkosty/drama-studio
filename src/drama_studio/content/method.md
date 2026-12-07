@@ -122,7 +122,12 @@ Fixes that need a re-roll use `reroll=true` and must fit the budget.
 Submit all remaining takes (`render_clip dry_run=false`), then poll each `task_status`. Inside the budget, re-roll
 takes the review flags as BLOCKER and say what and why. A refusal for over budget goes back to the member.
 Model per take is your call. What works well today: Seedance for people talking to each other; Wan for
-object/product/hand inserts and the to-camera close with the speaker's voice ref (max ~4 shots per 15 s). Any other
+object/product/hand inserts and the to-camera close with the speaker's voice ref (max ~4 shots per 15 s), and VO takes
+(a `[vo NAME]` beat: one Wan 720p take that renders the shots and speaks the narration in NAME's voice from their voice
+clip; `build_vo_prompt`, make the voice clip with `voice_clip` first). VO is for backstory and time skips, dialogue for
+the fights; narration bleeds viewers when it runs long, so keep it short. Optional: with their own ElevenLabs account
+(paid plan, Starter or higher) the member can clone a voice (`voice_clone`) for cleaner narration over any footage or
+to fix a close's voice (`voiceover provider=elevenlabs`); that bills their ElevenLabs plan, never Kie credits. Any other
 Kie video model id works too (`credits_per_second` for its price, `extra_input` for fields it needs).
 
 ### The phone order, in her hand (`[phone in-hand]`)

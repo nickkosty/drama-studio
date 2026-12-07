@@ -30,6 +30,19 @@ clips/T6.words.json --text "..."`).
 - Bind it as the same audio ref slot in every take of that character (always the first audio ref, for example).
   Under 6 s still works (it warns); a calm line from another take is better than a short one.
 
+## Narration (VO takes and ElevenLabs)
+- A VO take already has the narration in the character's voice: cut it like any take (its shots are separate hard
+  cuts inside it).
+- Lift the narration onto other footage: give a clip `"audio": {"src": "../clips/T3.mp4", "in": 1.0}` in the EDL; that
+  clip shows its own picture and plays T3's sound from 1.0 s for the same length. sync_check skips its audio.
+- ElevenLabs narration (optional, `voiceover provider=elevenlabs`): add it to the EDL's top-level list
+  `"vo": [{"src": "../vo/DANA-xxxx.mp3", "at": 7.5, "duck_db": -14}]` (`at` = seconds in the cut). The takes' own
+  sound drops 14 dB while it plays; run `music` after the cut and the bed ducks under the narration too.
+- A to-camera close that came out in a different voice: `voiceover provider=elevenlabs name=<who> take=clips/T9.mp4`
+  (speech to speech) gives the same take with the cloned voice; same timing, so lip sync holds. Use the new file in
+  the EDL.
+- Keep narration short. Viewers leave when it runs long; dialogue holds them.
+
 ## 2. Word timings per clip
 `words video=clips/T1.mp4` for every take you use.
 - With faster-whisper installed you get word times `[{w, s, e}]`. Without it you get speech spans and silences from

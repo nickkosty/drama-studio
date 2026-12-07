@@ -91,7 +91,14 @@ Get your key at [kie.ai/api-key](https://kie.ai/api-key), then run:
 ~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
 ```
 Paste your key and press Enter. **The typing is hidden, so you won't see it.** Press Enter again to skip OpenAI
-(optional). Your key stays on your computer. Never paste it in a chat.
+(optional), ScrapeCreators (optional) and ElevenLabs (optional). Your key stays on your computer. Never paste it in a
+chat. `drama-studio keys` shows which keys are set.
+
+ElevenLabs is only for members who want it: voiceover takes work without it (Wan speaks the narration in the
+character's own voice from their voice clip). With your own ElevenLabs account you can also clone a character's voice
+for cleaner narration over any footage, or fix a to-camera close that came out in a different voice. Voice cloning
+needs a paid ElevenLabs plan (Starter or higher), and the API key needs Voices read+write, Text to Speech and Speech
+to Speech permissions. It bills characters on your ElevenLabs plan, never Kie credits.
 
 ### Step 7. Start
 **Quit Hermes and open it again**, start a new chat and type:
@@ -295,11 +302,12 @@ then restart your client, or re-add it with the command above.
 | `originality_check` | Is your script too close to a reference ad? Overlap, copied phrases, shared names | free |
 | `list_models` | Recommended models + prices, and how to use any other model id | free |
 | `script_check` | Lint a script (talk runs, non-events, long lines, narration, ad-sounding hook, close, hard words; optional originality vs a reference) | free |
-| `estimate` | Stop 1: takes, models, seconds, credits, re-roll room, total + `stop1_md` | free |
+| `estimate` | Stop 1: takes, models, seconds, credits, re-roll room, total + `stop1_md`; `[vo NAME]` beats priced as Wan VO takes (ElevenLabs characters on a separate line with `vo_provider=elevenlabs`) | free |
 | `budget` | `status` / `approve` (needs `member_confirmed=true`) / `mark_failed` / `kie_credits` | free |
 | `build_character_prompt` | Face lock as a candid phone photo in the character's own place (pass `setting`), then profile, outfit, full body or sheet from it | free |
 | `build_room_prompt` | Empty room master + derived angles | free |
 | `build_video_prompt` | Take prompt from one script beat + character/room notes, model + duration + warnings | free |
+| `build_vo_prompt` | Prompt for a VO take from a `[vo NAME]` beat: one Wan 3.0 take that renders the shots AND speaks the narration in NAME's voice (voice clip as Audio1); render_clip args in order + a silent companion | free |
 | `build_phone_hold_prompt` | Fallback for `[phone in-hand]`: prompt for a take where the character holds a phone with a solid green screen (then `phone_composite`) | free |
 | `make_image` | Reference still: `provider=hermes` (your AI app's own image tool, e.g. ChatGPT plan) / `kie` / `openai` / `manual` (prompt + steps for any image app) | hermes + manual free / kie + openai paid (your key) |
 | `kie_image` | Alias of `make_image provider=kie` | paid (your key) |
@@ -321,7 +329,7 @@ model) lines each caption's own words up with the cut's audio and puts it on the
 `--from "drama-studio[transcribe,align] @ git+https://github.com/nickkosty/drama-studio"`. Without it captions still
 burn, on the transcriber's times, and the result says so.
 | `frames` | PNG stills for your AI to look at: given times, every cut of a cut, or every in/out of an EDL | free |
-| `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS); `cover` inserts over a line; removes stray flash frames and fills dead silence with room tone | free |
+| `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS); `cover` inserts over a line; per-clip `audio` plays another take's sound (a VO take's narration) under the picture; top-level `vo` lays a narration track with the takes ducked under it; removes stray flash frames and fills dead silence with room tone | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |
 | `list_music` | Music presets that ship with drama-studio: mood, best for, length, start, swells | free |
 | `music` | Pick a preset or bring your own track: bed under a cut (ducked under dialogue, -14 LUFS), `payoff_at` lands the swell, `sfx=[{path, at}]` adds sound effects in the same mix, before captions | free |
@@ -336,6 +344,8 @@ burn, on the transcriber's times, and the result says so.
 | `phone_composite` | Fallback for `[phone in-hand]`: key a take's green phone screen and lay the order recording in (tracked, perspective, blur + glare match) | free |
 | `deflash` | Find and replace 1-3 frame stray flashes at cuts (same length, audio untouched) | free |
 | `voice_clip` | Clean 6-9 s calm voice reference for one character from a take (word boundaries, denoised, normalised) | free |
+| `voice_clone` | Optional: instant ElevenLabs clone of a character's voice from their calm on-screen lines; voice_id saved in the project | your ElevenLabs plan |
+| `voiceover` | Narration in a character's voice: `provider=wan` (default) = the VO-take steps; `provider=elevenlabs` = text to speech into the project (EDL `vo` track), or `take=` speech to speech to fix a close's voice (same timing, lip sync holds) | free / your ElevenLabs plan (characters) |
 | `roomtone` | Fill dead digital-silence gaps with the takes' own room tone | free |
 | `final_check` | Before posting: size/fps, loudness + true peak, black/frozen/flash frames, dropouts, captions, sync; with the cut log + script also words cut off at a cut, dead air after a hard cut, script lines missing from the captions or not heard, runtime vs the script (each with its timestamp) -> PASS/WARN/FAIL | free |
 | `download` | Save a result URL to a local file before it expires | free |

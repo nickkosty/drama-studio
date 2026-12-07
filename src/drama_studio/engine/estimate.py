@@ -10,18 +10,26 @@ credits). [phone in-hand green] = the fallback: a green-screen take (insert mode
 composited in (phone_composite).
 Optional audio lines: custom_music=true adds one custom instrumental bed (make_music, 2 takes per call) and
 sfx=<n> adds n short sound effects (make_sfx); bundled presets stay free. Neither gets re-roll room.
+VO beats (any `[vo NAME]` line) are VO takes: one Wan 3.0 take at 720p (vo_resolution) that renders the b-roll shots
+AND speaks the narration in NAME's voice from their voice clip; seconds = narration words at ~2.3 words/s + 1.5 s
+breathing room (a [Ns] tag wins), split above vo_max_take (27 s worked in production; ~15 s holds identity best).
+vo_provider=elevenlabs (optional, the member's own ElevenLabs account): the same Wan take renders without narration
+and ElevenLabs reads the lines; its cost is characters on the member's ElevenLabs plan, shown as a separate line and
+never part of the Kie budget.
 Models are the member's choice: any id works. Ids outside the price table need credits_per_second={model: rate};
 without it those takes show cost unknown and the budget excludes them (cost_unknown lists them).
 """
 import math, re
 from . import prices
 from .script_check import is_event
-from .scriptfmt import parse_script
+from .scriptfmt import parse_script, vo_lines, vo_seconds
 
 DEFAULTS = {"line_s": 2.8, "action_s": 1.0, "card_s": 1.5, "min_take": 4, "max_take": 15,
             "dialogue_model": "seedance-2.5", "insert_model": "wan-3.0", "close_model": "wan-3.0",
             "resolution": "480p", "pad_ref_video": True, "reroll_pct": 25, "upscale": False,
-            "custom_music": False, "sfx": 0}
+            "custom_music": False, "sfx": 0, "vo_model": "wan-3.0", "vo_resolution": "720p", "vo_max_take": 27,
+            "vo_provider": "wan"}
+VO_PROVIDERS = ("wan", "elevenlabs")
 
 
 GENERIC_LIMITS = {"min_s": 2, "max_s": 30}
@@ -50,7 +58,10 @@ def estimate(script_text, **opts):
     meta, beats = parse_script(script_text)
     if not beats:
         raise ValueError("no BEAT headers found")
+    if o["vo_provider"] not in VO_PROVIDERS:
+        raise ValueError(f"vo_provider must be one of {', '.join(VO_PROVIDERS)}")
     takes, story_s, spoken_total = [], 0.0, 0
+    el_chars, el_lines = 0, []
     pilot_marked = any("pilot" in b["tags"] for b in beats)
     best_pilot = max(range(len(beats)), key=lambda i: sum(1 for it in beats[i]["items"] if it["kind"] == "say"))
     for bi, b in enumerate(beats):
@@ -91,6 +102,34 @@ def estimate(script_text, **opts):
                                      "green-screen take + phone_composite)",
                           "lines": len(say), "pilot": False})
             continue
+        named = vo_lines(b)
+        if named and not say:   # VO take: Wan renders the shots and speaks the narration from the voice clip
+            words = sum(len(it["text"].split()) for it in named)
+            who = sorted({it["narrator"] for it in named})
+            model = _tag_model(b["tags"]) or _norm(o["vo_model"])
+            vres = next((t for t in b["tags"] if t in ("480p", "720p", "1080p")), o["vo_resolution"])
+            lim = prices.KIE_VIDEO.get(model, GENERIC_LIMITS)
+            total = forced or max(o["min_take"], vo_seconds(words) + cards * o["card_s"])
+            cap = min(lim["max_s"], int(o["vo_max_take"]))
+            n = 1 if forced else max(1, math.ceil(total / cap))
+            story_s += total
+            el = o["vo_provider"] == "elevenlabs"
+            if el:
+                ch = sum(len(it["text"]) for it in named)
+                el_chars += ch
+                el_lines += [{"beat": b["name"], "narrator": it["narrator"], "characters": len(it["text"])}
+                             for it in named]
+            for k in range(n):
+                dur = min(lim["max_s"], max(lim["min_s"], math.ceil(total / n)))
+                cr, note = prices.clip_credits(model, vres, dur, pad_ref_video=o["pad_ref_video"],
+                                               credits_per_second=cps.get(model))
+                how = (f"VO b-roll, narration by ElevenLabs ({', '.join(who)})" if el else
+                       f"VO take: {', '.join(who)} narrates from the voice clip")
+                takes.append({"take": f"T{len(takes) + 1}", "beat": b["name"], "title": b["title"][:28],
+                              "model": model, "resolution": vres, "seconds": dur, "credits": cr,
+                              "billing": f"{how} ({note})", "lines": 0, "vo": True, "vo_words": words,
+                              "narrator": who, "pilot": False})
+            continue
         if ptag or b["title"].strip().lower().startswith("insert, phone screen"):
             total = forced or max(o["min_take"], secs)
             story_s += total
@@ -129,7 +168,19 @@ def estimate(script_text, **opts):
     sfx_cr = prices.audio_credits("sfx", n_sfx)
     kie_total = clips + reroll + upscale + music_cr + sfx_cr
     budget = int(math.ceil(kie_total / 10.0) * 10)
-    return {"title": meta.get("title", ""), "beats": len(beats), "takes": takes, "spoken_lines": spoken_total,
+    vo_takes = [t for t in takes if t.get("vo")]
+    vo = None
+    if vo_takes:
+        vo = {"provider": o["vo_provider"], "takes": [t["take"] for t in vo_takes],
+              "narrators": sorted({n for t in vo_takes for n in t["narrator"]})}
+        if o["vo_provider"] == "elevenlabs":
+            vo.update(elevenlabs_characters=el_chars, lines=el_lines,
+                      line=(f"ElevenLabs narration: ~{el_chars} characters on YOUR ElevenLabs plan (not Kie credits, "
+                            "not in this budget); voice_clone once per narrator, then voiceover provider=elevenlabs"))
+        else:
+            vo["line"] = ("VO takes: Wan speaks the narration from each narrator's voice clip (voice_clip from a "
+                          "dialogue take first); no extra account")
+    return {"voiceover": vo, "title": meta.get("title", ""), "beats": len(beats), "takes": takes, "spoken_lines": spoken_total,
             "story_seconds": round(story_s), "render_seconds": sum(t["seconds"] for t in takes),
             "clip_credits": clips, "reroll_pct": o["reroll_pct"], "reroll_credits": reroll, "upscale_credits": upscale,
             "music": ({"line": "custom music bed (make_music: 2 takes, the AI picks the one whose swell lands on the "
@@ -162,6 +213,8 @@ def render_text(e):
                 + (f" | SFX: {e['sfx_count']} x {prices.audio_credits('sfx')} = {e['sfx_credits']} cr "
                    f"({prices.KIE_AUDIO['sfx']['credits']:g} each, rounded up)"
                    if e.get("sfx_count") else ""))
+    if e.get("voiceover"):
+        rows.append(e["voiceover"]["line"])
     rows.append(f"Kie total: {e['kie_credits']} cr (~${e['kie_usd']:.2f}) | review: your AI, free")
     if e.get("cost_unknown"):
         rows.append(f"COST UNKNOWN for {', '.join(e['cost_unknown'])}: pass credits_per_second, budget excludes them")

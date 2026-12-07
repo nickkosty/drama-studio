@@ -107,7 +107,52 @@ pointing or counting on fingers; seats and positions stay the same; no costume c
   Never crop to hide it; re-prompt. Clone the close voice from a calm line, not a crying one.
 - **Insert** (Wan 3.0 today, no dialogue): short prompt, hands and object only, real product photos attached as
   refs, ~3 s (product details start to clump after that).
+- **VO take** (Wan 3.0 at 720p, a `[vo NAME]` beat, `build_vo_prompt`): one take renders 2-5 b-roll shots AND speaks
+  the narration in NAME's own voice from their voice clip (Audio1). Nobody on screen talks: faces in profile, turned
+  away, or listening with lips closed. See "Voiceover (VO) takes" below.
 - Text cards are added in the edit, never asked of the video model.
+
+## Voiceover (VO) takes
+Dialogue holds the fights. Narration is for backstory and time skips ("That was last year."), and it bleeds viewers
+when it runs long: keep each VO take short, one or two sentences.
+
+How the takes that shipped were made: ONE Wan 3.0 720p take, ~15 s (up to ~27 s worked, faces hold best under 15),
+max ~4-5 shots, the narrator's clean voice clip attached as Audio1. The take renders the shots and speaks the lines in
+that voice, so the narration matches the person on screen with no extra account.
+
+1. Write the beat: 2-5 action lines (one per shot, things you can see) and the narration as `[vo NAME] line`.
+2. Make NAME's voice clip first: `voice_clip` from a dialogue take of NAME (6-9 s, calm lines, never crying).
+3. `build_vo_prompt beat_text=<the beat> characters=[{name, age, look, wardrobe, sheet_ref, voice_ref}]
+   room=... room_ref=... product_refs=[...]` (`flashback=true` for a memory). It sizes the take from the words
+   (~2.3-2.6 words/s plus breathing room) and warns when the words don't fit.
+4. `render_clip` with its `render_clip` args (images in REFERENCES order, the voice clip as audio_urls).
+
+The prompt format (the builder writes it):
+```
+A 12-second vertical 9:16 photorealistic video, iPhone drama footage, winter night, a real moment, not an advertisement.
+
+REFERENCES: Image1 = the front porch at night (keep it exactly). Image2 = DANA (34, wavy brown hair, rust-red
+sweater); keep her face, hair and clothes identical. Image3 = the product (exact detail). Audio1 = Dana's voice for
+the narration.
+
+SHOTS:
+Shot 1 (0-4s): inside a parked car at night, seen from the passenger seat: Dana sits behind the wheel in profile.
+Shot 2 (4-7s): close on her hand turning the small box over, then letting it rest.
+Shot 3 (7-12s): from the walkway, Dana walks up the porch steps, seen from behind.
+
+NARRATION, DANA (voiceover narration, calm, quiet, not on screen); nobody on screen speaks and no visible mouth moves
+(faces in profile, turned away, or listening with lips closed):
+"Last year I sat out here for an hour. This year I brought something."
+
+AUDIO: quiet night air, her narration only, no music. Do not add any captions, subtitles or floating on-screen text.
+HARD CUTS only between the numbered shots, each shot one steady handheld framing.
+```
+- A silent companion (same shots, `audio=false`) covers shots that must play without words; in the edit you can lay
+  the VO take's narration over other footage (EDL per-clip `audio`, drama://guide/editing).
+- Optional, the member's own ElevenLabs account: `build_vo_prompt provider=elevenlabs` renders the same b-roll with
+  room tone only, and `voiceover provider=elevenlabs` reads the narration in the cloned voice (cleaner audio, works
+  over any footage). Same tool with `take=` converts a to-camera close that came out in a different voice into the
+  cloned voice (speech to speech: same timing, lip sync holds).
 
 ## Known failure modes (check in review)
 - Wides with 4+ people can duplicate a cast member. Keep wides to 3 people or crop tighter.

@@ -504,6 +504,9 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
     insert = not say and not vo
     lim = prices.KIE_VIDEO.get(mkey, {"min_s": 2, "max_s": 30})
     warns = []
+    if any(it["kind"] == "vo" and it.get("narrator") for it in items):
+        warns.append("this beat has [vo NAME] narration: it is a VO take, build it with build_vo_prompt (Wan speaks the "
+                     "narration from the narrator's voice clip, nobody on screen talks)")
 
     # pace
     p = str(pace or "auto").strip().lower()
@@ -744,3 +747,175 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
                             "line itself when it attaches the 2 s pad clip."),
             "next": ("edit the prompt if needed, then render_clip with dry_run=true to see the final prompt, the cost "
                      "and the preflight warnings (ref order, voices, faces, product, night windows)")}
+
+
+# ---------------------------------------------------------------- VO takes
+# A VO take = ONE Wan 3.0 take (720p, ~15 s, up to ~27 s worked) that renders the b-roll shots AND speaks the narration
+# in the narrator's own voice from their voice clip (Audio1). Format of the takes that shipped: header, REFERENCES
+# (Image1 room, ImageN character sheets, product; Audio1 voice), timed SHOTS, NARRATION, AUDIO + hard-cut rules.
+
+VO_MAX_SHOTS = 5
+VO_SOFT_MAX = 15      # holds identity best; longer worked up to ~27 s
+VO_HARD_MAX = 27
+VO_MOUTHS = "nobody on screen speaks and no visible mouth moves (faces in profile, turned away, or listening with lips closed)"
+VO_TAIL = ("Do not add any captions, subtitles or floating on-screen text. HARD CUTS only between the numbered shots, "
+           "each shot one steady handheld framing.")
+
+
+def _vo_shots(acts, dur, max_shots):
+    """One shot per action line, timed evenly over the take; extra lines fold into the last shot."""
+    acts = [_clean(a).rstrip() for a in acts if _clean(a)]
+    folded = False
+    if len(acts) > max_shots:
+        acts = acts[:max_shots - 1] + [" Then ".join(acts[max_shots - 1:])]
+        folded = True
+    times = _timings([1] * len(acts), dur)
+    return [f"Shot {i} ({t0}-{t1}s): {a if a.endswith('.') else a + '.'}"
+            for i, (a, (t0, t1)) in enumerate(zip(acts, times), 1)], folded
+
+
+def vo_prompt(beat_text, characters=None, narrator="", room="", room_ref=None, product_refs=None, time_of_day="",
+              moment="", duration=None, flashback=False, model=None, provider="wan", sound="", extra="",
+              voice_ref=None):
+    """Prompt for a VO take from ONE script beat with `[vo NAME]` lines (or VO: lines + narrator=).
+    provider=wan (default): Wan speaks the narration from the narrator's voice clip (Audio1).
+    provider=elevenlabs: the same b-roll take renders with room tone only; ElevenLabs reads the lines in the edit."""
+    from .engine.scriptfmt import VO_WPS, VO_WPS_MAX, vo_lines, vo_seconds
+    prov = str(provider or "wan").strip().lower()
+    if prov not in ("wan", "elevenlabs"):
+        raise ValueError("provider must be wan (default: the take speaks the narration) or elevenlabs")
+    text = beat_text if re.search(r"^\s*(#+\s*)?BEAT\b", beat_text or "", re.I | re.M) else "BEAT 1: \n" + (beat_text or "")
+    _, beats = parse_script(text)
+    if not beats or not beats[0]["items"]:
+        raise ValueError("beat_text has no lines: paste one BEAT block with `[vo NAME] line` narration")
+    b = beats[0]
+    named = vo_lines(b)
+    lines = named or [it for it in b["items"] if it["kind"] == "vo"]
+    if not lines:
+        raise ValueError("no narration in this beat: write it as `[vo NAME] the line` (NAME narrates off screen)")
+    who = _clean(narrator).upper() or next((it["narrator"] for it in named), "")
+    if not who:
+        raise ValueError("whose voice? write `[vo NAME] line` or pass narrator=NAME")
+    others = sorted({it["narrator"] for it in named} - {who})
+    warns = []
+    if others:
+        warns.append(f"one narrator per VO take ({who}); lines by {', '.join(others)} need their own VO take")
+        lines = [it for it in lines if it.get("narrator", who) == who]
+    if any(it["kind"] == "say" for it in b["items"]):
+        warns.append("this beat also has dialogue: a VO take has nobody speaking on screen; put dialogue in its own "
+                     "take (build_video_prompt)")
+    said = " ".join(_clean(it["text"]) for it in lines)
+    words = len(said.split())
+    need = vo_seconds(words)
+    mkey = (prices.model_key(model) or str(model).strip()) if model else "wan-3.0"
+    lim = prices.KIE_VIDEO.get(mkey, {"min_s": 2, "max_s": 30})
+    cap = min(lim["max_s"], VO_HARD_MAX)
+    forced = next((int(t[:-1]) for t in b["tags"] if t.endswith("s") and t[:-1].isdigit()), None)
+    dur = int(duration or forced or min(cap, max(4, lim["min_s"], math.ceil(need))))
+    if dur > lim["max_s"]:
+        raise ValueError(f"{mkey} takes max {lim['max_s']} s: split the narration into two VO beats")
+    if need > cap:
+        warns.append(f"the narration ({words} words) needs ~{need:.0f}s at {VO_WPS} words/s: more than one take "
+                     f"(max ~{cap}s). Split it into two VO beats at a sentence end, or cut words")
+    elif words > dur * VO_WPS_MAX:
+        warns.append(f"the narration is {words} words: at {VO_WPS}-{VO_WPS_MAX} words/s it needs ~{need:.0f}s but the "
+                     f"take is {dur}s, so it would be rushed: raise duration to {math.ceil(need)} or cut words")
+    if dur > VO_SOFT_MAX:
+        warns.append(f"{dur}s VO take: ~{VO_SOFT_MAX} s holds faces best (up to ~{VO_HARD_MAX} s worked), and narration "
+                     "bleeds viewers when it runs long: keep it short")
+
+    chars = [dict(c) for c in (characters or [])]
+    for c in chars:
+        c["_n"] = _clean(c.get("name")).upper()
+    narr = next((c for c in chars if c["_n"] == who), {})
+    she, her = _pron(who, f"{narr.get('look', '')} {narr.get('description', '')}")
+
+    # REFERENCES (attach order = the numbers)
+    imgs, auds, refs = [], [], []
+    if room_ref:
+        imgs.append(_ref_url(room_ref, "<room plate URL>"))
+        refs.append(f"Image{len(imgs)} = {_clean(room) or 'the room'} (keep it exactly).")
+    elif room:
+        warns.append("no room_ref: pass the room master/plate (build_room_prompt) so the place holds across shots")
+    for c in chars:
+        sheet = c.get("sheet_ref") or c.get("face_ref")
+        bits = ", ".join(x for x in (_clean(c.get("age")), _clean(c.get("look")), _clean(c.get("wardrobe"))) if x)
+        cs, ch = _pron(c["_n"], f"{c.get('look', '')} {c.get('description', '')}")
+        if sheet:
+            imgs.append(_ref_url(sheet, f"<{c['_n']} character sheet URL>"))
+            refs.append(f"Image{len(imgs)} = {c['_n']}{f' ({bits})' if bits else ''}; keep {ch} face, hair and clothes "
+                        "identical.")
+        else:
+            warns.append(f"no sheet/face ref for {c['_n']}: any face in any ref can bleed onto them; pass sheet_ref "
+                         "(or face_ref)")
+        if c.get("outfit_ref"):
+            imgs.append(_ref_url(c["outfit_ref"], f"<{c['_n']} outfit plate URL>"))
+            refs.append(f"Image{len(imgs)} = {c['_n']}'s clothes (exactly these).")
+    for i, pr in enumerate(product_refs or [], 1):
+        url, job = (pr.get("url"), pr.get("job")) if isinstance(pr, dict) else (pr, None)
+        imgs.append(_ref_url(url, f"<product photo {i} URL>"))
+        refs.append(f"Image{len(imgs)} = {_clean(job) or 'the product'} (exact detail).")
+    ready = True
+    if prov == "wan":
+        vref = voice_ref or narr.get("voice_ref")
+        if not vref:
+            ready = False
+            warns.append(f"NO VOICE CLIP for {who}: a VO take speaks in {who}'s voice only from a clean voice clip. "
+                         f"Make one first with voice_clip from a dialogue take of {who} (6-9 s of calm lines, not "
+                         f"crying), then pass it as voice_ref. Without it Wan invents a voice that won't match "
+                         f"{who} on screen")
+        auds.append(_ref_url(vref, f"<{who} voice clip (6-9 s, calm) from voice_clip>"))
+        refs.append(f"Audio{len(auds)} = {who.title()}'s voice for the narration.")
+
+    acts = [it["text"] for it in b["items"] if it["kind"] == "act"]
+    for it in b["items"]:
+        if it["kind"] == "card":
+            warns.append(f'text card "{it["text"]}": add it in the edit, never ask the video model for text')
+    max_shots = min(VO_MAX_SHOTS, max(1, math.ceil(dur / 15 * 4)))
+    if not acts:
+        acts = [f"{who} in {_clean(room) or 'the room'}, seen from the side, quiet and still, mouth closed"]
+        warns.append("no action lines: write 2-4 visual moments that illustrate the narration (one per shot)")
+    shot_lines, folded = _vo_shots(acts, dur, max_shots)
+    if folded:
+        warns.append(f"more than {max_shots} action lines in {dur}s: the extra ones were folded into the last shot "
+                     "(max ~4-5 shots per take); trim them or split the beat")
+
+    when = _clean(time_of_day)
+    hdr = (f"A {dur}-second vertical 9:16 photorealistic video, iPhone drama footage"
+           + (f", {when}" if when else "") + (f", {_clean(moment)}" if moment else "")
+           + ", a real moment, not an advertisement.")
+    if flashback:
+        hdr += " A memory: slightly softer and warmer, still photorealistic."
+    blocks = [hdr, "REFERENCES: " + (" ".join(refs) if refs else "none attached."), "SHOTS:\n" + "\n".join(shot_lines)]
+    bed = _clean(sound).rstrip(".") or "quiet room tone"
+    if prov == "wan":
+        blocks.append(f"NARRATION, {who} (voiceover narration, calm, quiet, not on screen); {VO_MOUTHS}:\n\"{said}\"")
+        blocks.append(f"AUDIO: {bed}, {her} narration only, no music. {VO_TAIL}")
+    else:
+        blocks.append(f"Nobody speaks: no voices, no narration; {VO_MOUTHS}.")
+        blocks.append(f"AUDIO: {bed} only, no voices, no music. {VO_TAIL}")
+    if extra:
+        blocks.append(_clean(extra))
+    prompt = "\n\n".join(blocks)
+    silent = "\n\n".join(blocks[:3] + [f"Nobody speaks: no voices, no narration; {VO_MOUTHS}.",
+                                       f"AUDIO: {bed} only, no voices, no music. {VO_TAIL}"])
+    s_imgs = list(imgs)
+    attach = {"image_urls": imgs, "audio_urls": auds, "video_urls": []}
+    rc = {"model": mkey, "duration": dur, "resolution": "720p", "image_urls": imgs, "audio_urls": auds,
+          "pad_ref_video": False}
+    nxt = ("render_clip with these args and dry_run=true (check the plan and cost), then live inside the Stop 1 budget"
+           if ready else f"make {who}'s voice clip first (voice_clip from a dialogue take), pass voice_ref, rebuild")
+    if prov == "elevenlabs":
+        nxt = (f"render_clip the b-roll (dry_run first), then voiceover provider=elevenlabs name={who} "
+               f"text=<the narration> (voice_clone {who} once first), and lay it in the EDL `vo` track")
+    return {"beat": b["name"], "kind": "vo", "provider": prov, "narrator": who, "model": mkey, "resolution": "720p",
+            "duration": dur, "words": words, "narration": said, "est_narration_s": round(words / VO_WPS, 1),
+            "timing": f"{VO_WPS}-{VO_WPS_MAX} words/s + ~{1.5} s breathing room", "prompt": prompt,
+            "references": refs, "attach": attach, "render_clip": rc, "ready": ready, "warnings": warns,
+            "silent_companion": {"prompt": silent, "render_clip": {**rc, "image_urls": s_imgs, "audio_urls": [],
+                                                                    "audio": False},
+                                 "use": ("same shots with no words and no sound (audio off): for shots that must "
+                                         "play without narration, or to lay the VO take's narration over in the edit")},
+            "attach_note": ("pass attach.image_urls / audio_urls to render_clip in exactly this order so Image1/Audio1 "
+                            "match the REFERENCES line"),
+            "next": nxt}
