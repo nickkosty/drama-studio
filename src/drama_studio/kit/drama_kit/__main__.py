@@ -43,7 +43,9 @@
                                                clean 6-9 s calm voice reference for one character
   roomtone <video> [out] [--tone-only out.wav --secs 10] [--from other.mp4] [--words words.json]
                                                fill digital-silence gaps with the takes' own room tone
-  check  <final.mp4> [--cues cues.json] [--caption-y 0.72] [--edit clean.mp4]   PASS/WARN/FAIL before posting
+  check  <final.mp4> [--cues cues.json] [--caption-y 0.72] [--edit clean.mp4] [--script SCRIPT.md] [--words w.json]
+                                               PASS/WARN/FAIL before posting (clipped words, dead air, captions
+                                               and heard words vs the script with --edit/--words/--script)
   upload <file>                                temporary public URL on Kie's file host (needs KIE_API_KEY env)
   download <url> <out>                         save a rendered clip
 """
@@ -82,7 +84,7 @@ def main(argv=None):
     s.add_argument("--tone-only"); s.add_argument("--secs", type=float, default=10.0); s.add_argument("--from", dest="tone_from")
     s.add_argument("--words")
     s = sub.add_parser("check"); s.add_argument("video"); s.add_argument("--cues"); s.add_argument("--caption-y", type=float)
-    s.add_argument("--edit")
+    s.add_argument("--edit"); s.add_argument("--script"); s.add_argument("--words")
     s = sub.add_parser("sync"); s.add_argument("video")
     s = sub.add_parser("words"); s.add_argument("video"); s.add_argument("out", nargs="?"); s.add_argument("--model", default="small.en")
     s = sub.add_parser("speech"); s.add_argument("video"); s.add_argument("out", nargs="?")
@@ -142,7 +144,7 @@ def main(argv=None):
                               a.words, a.tone_from)
     elif a.cmd == "check":
         from . import final_check
-        r = final_check.check(a.video, a.cues, a.caption_y, a.edit)
+        r = final_check.check(a.video, a.cues, a.caption_y, a.edit, script=a.script, words=a.words)
         print("\n".join(r["lines"]) + f"\nVERDICT: {r['verdict']}", file=sys.stderr)
     elif a.cmd == "sync":
         from . import sync_check

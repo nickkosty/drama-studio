@@ -40,6 +40,21 @@ half-blink or a mid-gesture freeze at the in or out. Unsure? `frames video=<cut>
   Final = 1080x1920, the takes' fps, the runtime you expect.
 - Loudness about -14 LUFS, true peak under -1 dB:
   `ffmpeg -nostdin -hide_banner -i <video> -af loudnorm=print_format=summary -f null -` (Input Integrated, Input True Peak).
+- `final_check video=<cut> edit=edit/clean.mp4 script_path=ads/<slug>/SCRIPT.md` (add `cues_path=` once captions
+  exist; kit: `python -m drama_kit check <cut> --edit clean.mp4 --script SCRIPT.md --cues cues.json`). It does the
+  number checks for you and gives a time for each problem:
+  - a word cut off at a clip's in or out (needs each take's `words.json` from the `words` tool),
+  - dead air: a line ends, hard cut, then 1.4 s or more of near-silence with nothing under it (mark a planned silent
+    beat with `"hold": true` on that clip in the EDL),
+  - script lines missing from the captions, lines or words not heard, and a runtime far off what the lines need.
+  Go to each time it gives and look/listen yourself: a flag is a place to check, not a verdict.
+
+## 4b. Before a re-render: preflight
+A re-render costs money; a wrong ref costs it twice. `render_clip ... dry_run=true` shows `preflight` lines for the
+take (and `preflight slug=<slug>` checks every take at once). Fix what it warns about before `dry_run=false`: refs
+attached in a different order than the prompt numbers them, a speaker whose voice isn't bound (or sits in another
+@Audio slot or file than in the other takes), someone on screen with no face ref, a product shot without the real
+product photo, a night scene that doesn't say the windows are dark, a take longer than the model allows.
 
 ## 5. AI-video failure checklist
 Go through it on the sheets, `shots.jpg` and the cut frames. Each hit gets a timestamp.

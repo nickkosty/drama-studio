@@ -742,4 +742,5 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
             "attach_note": ("pass attach.image_urls / audio_urls / video_urls to render_clip in exactly this order so "
                             "@Image/@Audio/@Video numbers match. render_clip adds the 'ignore the pad reference video' "
                             "line itself when it attaches the 2 s pad clip."),
-            "next": "edit the prompt if needed, then render_clip with dry_run=true to see the final prompt and cost"}
+            "next": ("edit the prompt if needed, then render_clip with dry_run=true to see the final prompt, the cost "
+                     "and the preflight warnings (ref order, voices, faces, product, night windows)")}

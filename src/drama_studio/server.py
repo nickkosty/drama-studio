@@ -329,11 +329,18 @@ STAGES = [
      "read": ["drama://rules/video-prompting"]},
     {"stage": "pilot", "do": "Render the climax two-hander first; cut each character's voice ref from it (a calm 6-9 s "
      "line, voice_clip locally); review it yourself with "
-     "drama://guide/review (same fix list as the final review) before Stop 2.",
-     "tools": ["build_video_prompt", "render_clip", "task_status"], "member_stop": False},
+     "drama://guide/review (same fix list as the final review) before Stop 2. Read the preflight lines in "
+     "render_clip's dry run before you pay: the pilot is the take that creates the voice refs, so no voice bound "
+     "there is fine.",
+     "tools": ["build_video_prompt", "render_clip", "preflight", "task_status"], "member_stop": False},
     {"stage": "stop2", "do": "Member watches the pilot: render the rest / fix voices / fix faces / stop.", "tools": [],
      "member_stop": True},
-    {"stage": "render", "do": "Submit the remaining takes, poll each task; re-roll BLOCKERs inside the budget. A "
+    {"stage": "render", "do": "Dry-run every remaining take first (render_clip dry_run=true), then run preflight "
+     "slug=<slug> (free) to check them all at once: each ref attached in the order the prompt numbers it, every "
+     "speaker's voice bound in the same @Audio slot with the same clip in every take, a face ref for everyone on "
+     "screen, a real product photo on product shots, dark windows in night scenes, no take over the model's max "
+     "length. Fix the WARN lines you agree with (it never blocks), then submit, poll each task; re-roll BLOCKERs "
+     "inside the budget. A "
      "[phone in-hand] beat is one Wan 3.0 take of her own hand + phone + the REAL product page rendered together "
      "from references (720p, silent, <= 5 s, ~80 cr): make the real page PNG (phone_insert's page / a pack page), a "
      "start-frame still of her hand holding a solid-green-screen phone in the scene's room (make_image), key the page "
@@ -341,7 +348,7 @@ STAGES = [
      "'Do not invent any other website'; i2v (the composite as first frame) if the text garbles. Local app: "
      "build_phone_wan does all of it; local kit: `python -m drama_kit phone-wan` then render_clip with its "
      "prompt.txt + refs. Fallback only: build_phone_hold_prompt (green-screen take) + phone_composite.",
-     "tools": ["build_video_prompt", "render_clip", "task_status", "budget", "build_phone_hold_prompt"],
+     "tools": ["build_video_prompt", "render_clip", "preflight", "task_status", "budget", "build_phone_hold_prompt"],
      "member_stop": False},
     {"stage": "edit", "do": "Your AI edits it; the tools do the precise parts. Follow drama://guide/editing: word times "
      "per clip, look at frame sheets, decide every in/out with a one-line reason in edit/edl.json, kit cut -> clean.mp4, "
@@ -355,7 +362,9 @@ STAGES = [
      "kit pack -> OPEN every sheet; frames at every cut; transcript vs script line by line; kit sync (every clip 0.00); "
      "size/fps/duration/loudness; the AI-video failure checklist. Write a timestamped BLOCKER/MAJOR/MINOR fix list with "
      "the smallest fix each, fix every BLOCKER/MAJOR (re-cut, trim, insert, or re-render one take: dry_run first, inside "
-     "the budget), make v2 and review again. No API key needed.", "tools": ["local_kit"], "agent_led": True,
+     "the budget), make v2 and review again. kit `check` with --edit clean.mp4 --script SCRIPT.md (and --cues) adds "
+     "timestamped flags: words cut off at a clip's in/out, dead air after a hard cut, script lines missing from the "
+     "captions or not heard, runtime vs the script. No API key needed.", "tools": ["local_kit"], "agent_led": True,
      "needs_key": False, "member_stop": False, "read": ["drama://guide/review", "drama://guide/editing"]},
     {"stage": "captions", "do": "Word times (kit words) -> caption_cues -> kit burn at 1080 by 1920. Burn on the "
      "final mix but pass the cut before music as the timing audio (kit burn --align-audio edit/clean.mp4): each "
@@ -413,7 +422,10 @@ def _stages():
                         "the script line by line; sync_check (every clip 0.00); ffprobe size/fps/duration + loudness; "
                         "the AI-video failure checklist. Write a timestamped BLOCKER/MAJOR/MINOR fix list with the "
                         "smallest fix each, fix every BLOCKER/MAJOR (re-cut, trim, insert, or re-render one take with "
-                        "render_clip dry_run first, inside the budget), make v2 and review again. No API key needed.")
+                        "render_clip dry_run first, inside the budget), make v2 and review again. final_check "
+                        "edit=<clean.mp4> script_path=<SCRIPT.md> (cues_path too once captions exist) adds timestamped "
+                        "flags: words cut off at a clip's in/out, dead air after a hard cut, script lines missing from "
+                        "the captions or not heard, runtime vs the script. No API key needed.")
         elif st["stage"] == "edit":
             st["do"] = ("Your AI edits it; the tools do the precise parts. Follow drama://guide/editing (prompt "
                         "edit_video): words per clip, review_pack/frames and LOOK at the frames, decide every in/out "
@@ -937,6 +949,117 @@ def _final_prompt(prompt, n_imgs, n_auds, vids, pad, seedance):
     return out, warns
 
 
+# ---------------------------------------------------------------- preflight (free, advisory)
+
+def _member_dir(member):
+    safe = re.sub(r"[^A-Za-z0-9_.@-]", "_", member)[:40] + "-" + __import__("hashlib").sha1(member.encode()).hexdigest()[:8]
+    return db.data_dir() / "members" / safe
+
+
+def _takes_file(member, slug):
+    """Where the last request per clip of an ad is kept (the member's own data folder), for cross-take checks."""
+    return _member_dir(member) / "takes" / f"{db.slugify(slug)}.json"
+
+
+def _ad_dir(project_dir, slug):
+    """Local: <project_dir>/ads/<slug> when it exists, else project_dir itself when it holds SCRIPT.md/voices/refs."""
+    if not is_local() or not str(project_dir or "").strip():
+        return None
+    d = pathlib.Path(project_dir).expanduser().resolve()
+    for c in (d / "ads" / db.slugify(slug), d / "ads" / str(slug), d):
+        if c.is_dir() and any((c / x).exists() for x in ("SCRIPT.md", "voices", "refs", "takes", "clips")):
+            return c
+    return None
+
+
+def _remember_take(member, slug, take, project_dir=""):
+    f = _takes_file(member, slug)
+    try:
+        cur = json.loads(f.read_text())
+    except (OSError, ValueError):
+        cur = {}
+    cid = take["clip_id"]
+    take = {**take, "first_at": (cur.get(cid) or {}).get("first_at") or time.time(), "at": time.time()}
+    cur[cid] = take
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(cur, indent=1))
+    ad = _ad_dir(project_dir, slug)
+    if ad is not None:
+        (ad / "takes").mkdir(exist_ok=True)
+        (ad / "takes" / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', cid)}.json").write_text(json.dumps(take, indent=1))
+
+
+def _product_words(member, project_dir="", given=None):
+    """Words that mean 'the product is in this shot': yours, else STYLE.md's product / the brand pack's product
+    (its full name + its last word, e.g. 'necklace')."""
+    out = [w for w in (given or []) if str(w).strip()]
+    st = _style(member, project_dir)
+    names = []
+    if st:
+        d = style_mod.defaults(st)
+        names.append(d.get("product") or "")
+        pid = packs_mod.active(st)
+        if pid:
+            names.append(packs_mod.meta(pid).get("product", ""))
+    for n in names:
+        ws = re.findall(r"[A-Za-z]{4,}", n or "")
+        if ws:
+            out += [n.strip(), ws[-1]]
+    return list(dict.fromkeys(out))
+
+
+def _preflight(member, slug, focus="", takes=None, project_dir="", product_words=None, voice_source=None):
+    """Run preflight on an ad: the stored requests per clip (render_clip keeps the last one), the project's
+    takes/*.json, voices/, refs/ and SCRIPT.md (local), and any takes passed in (they win)."""
+    from .engine import preflight as pf
+    pool = {}
+    if slug:
+        try:
+            pool.update(json.loads(_takes_file(member, slug).read_text()))
+        except (OSError, ValueError):
+            pass
+    proj = None
+    ad = _ad_dir(project_dir, slug or "")
+    if ad is not None:
+        proj, ptakes = pf.load_project(ad)
+        for t in ptakes:
+            pool.setdefault(str(t.get("clip_id")), t)
+    for i, t in enumerate(takes or []):
+        t = dict(t)
+        cid = str(t.get("clip_id") or t.get("id") or t.get("beat") or f"take{i + 1}")
+        t["clip_id"] = cid
+        t.setdefault("first_at", (pool.get(cid) or {}).get("first_at") or time.time() + i * 1e-3)
+        pool[cid] = t
+    return pf.check(list(pool.values()), focus=focus, project=proj,
+                    product_words=_product_words(member, project_dir, product_words), voice_source=voice_source)
+
+
+@mcp.tool(description="Preflight before you pay for renders (free, never blocks): checks every take of an ad for "
+          "wrong ref and voice bindings. Per take: each @ImageN/@AudioN/@VideoN the prompt names is attached, in that "
+          "order (a slot bound to MAYA's face that attaches dana.png is flagged), nothing attached is left unnamed; "
+          "every speaking character has their voice bound (the first take they speak in may create it); every "
+          "on-screen character has a face/sheet ref; a take that shows the product binds a real product photo; night "
+          "scenes say the windows are dark; the take fits the model's max seconds and the lines fit the take. Across "
+          "takes: each voice stays in the same @Audio slot and file, and no voice file is shared by two characters. "
+          "takes: [{clip_id, prompt, image_urls, audio_urls, video_urls, model, duration}] (a build_video_prompt result "
+          "with its `attach` works too); without takes it checks what render_clip saw for this slug (every dry run "
+          "is remembered). Local: project_dir adds the ad folder (voices/, refs/, SCRIPT.md, takes/*.json). "
+          "clip_id: report one take. product_words: words that mean the product is in the shot (default: STYLE.md / "
+          "brand pack product). voice_source: {NAME: clip_id} for the take that creates a voice ref. Free.")
+async def preflight(ctx: Context, slug: str = "", clip_id: str = "", takes: list[dict[str, Any]] | None = None,
+                    project_dir: str = "", product_words: list[str] | None = None,
+                    voice_source: dict[str, str] | None = None) -> dict[str, Any]:
+    def fn(member, h):
+        if not slug and not takes:
+            raise ValueError("pass slug (checks the takes render_clip saw for that ad) and/or takes=[...]")
+        r = _preflight(member, slug, clip_id, takes, project_dir, product_words, voice_source)
+        if not r["takes"] and clip_id:
+            raise ValueError(f"no take '{clip_id}' for {slug or 'these takes'}: dry-run it with render_clip or pass takes")
+        r["advisory"] = "nothing is blocked: fix the WARN lines you agree with, then render_clip dry_run=false"
+        return r
+    return await _call(ctx, "preflight", fn)
+
+
 # ---------------------------------------------------------------- paid: Kie
 
 KIE_STATES = {"waiting": "accepted, waiting in Kie's queue (not started yet)",
@@ -1169,7 +1292,7 @@ async def kie_image(ctx: Context, slug: str, ref_id: str, prompt: str, model: st
 def _render_clip(member, h, slug, clip_id, prompt="", model="seedance-2.5", duration=10, resolution="480p",
                  aspect_ratio="9:16", image_urls=None, audio_urls=None, video_urls=None, ref_video_seconds=0,
                  first_frame_url="", pad_ref_video="auto", dry_run=True, reroll=False, task_id="", credits_per_second=0,
-                 extra_input=None, pad_ref=None):
+                 extra_input=None, pad_ref=None, project_dir=""):
     """render_clip's body (budget check, ledger, uploads, createTask), shared with build_phone_wan."""
     key = (h.get("x-kie-key") or "").strip()
     if task_id:
@@ -1226,10 +1349,25 @@ def _render_clip(member, h, slug, clip_id, prompt="", model="seedance-2.5", dura
             "audio_urls": auds, "video_urls": vids, "first_frame_url": first, "pad_ref_video": pad,
             "pad_url": pad_url, "pad_ref": f"@Video{len(vids) + 1}" if pad else None, "prompt": final, "credits": cost, "billing": note,
             "usd": None if cost is None else round(cost * prices.CREDIT_USD, 2), "extra_input": extra_input or {}}
+    take = {"clip_id": clip_id, "prompt": final, "image_urls": imgs, "audio_urls": auds, "video_urls": vids,
+            "model": mk or api, "duration": dur, "pad_ref_video": bool(pad)}
+    try:
+        _remember_take(member, slug, take, project_dir)
+    except OSError:
+        pass
     if _dry(dry_run):
         out = {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
                "already_rendered": bool(prior), "budget": db.budget_status(member, slug),
                "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
+        try:
+            pr = _preflight(member, slug, clip_id, project_dir=project_dir)
+            out["preflight"] = pr["warn_lines"] or ["ok: refs and voice bindings look clean"]
+            if pr["warn_lines"]:
+                out["preflight_note"] = (f"{len(pr['warn_lines'])} preflight warning(s): advisory, nothing blocked. "
+                                         "Fix the ones you agree with before dry_run=false (preflight tool for "
+                                         "every take of this ad)")
+        except Exception as e:  # noqa: BLE001 - advisory: never breaks a dry run
+            out["preflight"] = [f"preflight could not run: {str(e)[:200]}"]
         if warn:
             out["warning"] = warn
         if ref_warns:
@@ -1305,18 +1443,22 @@ def _render_clip(member, h, slug, clip_id, prompt="", model="seedance-2.5", dura
           "audio_urls, video_urls or first_frame_url (exclusive); public URLs, or local file paths in local mode "
           "(uploaded to Kie's file host at the live run). dry_run defaults to true (plan + cost, no network). Live "
           "renders refuse without an approved budget, over budget, or for a clip already rendered unless "
-          "reroll=true. Returns task_id at once; poll task_status (pass task_id here to resume the same way).")
+          "reroll=true. Returns task_id at once; poll task_status (pass task_id here to resume the same way). Every "
+          "dry run also runs preflight (free) on this take against the ad's other takes and returns its WARN lines "
+          "in `preflight` (wrong ref order, unbound voice, missing face/product ref, night windows, too long); "
+          "project_dir (local) adds the ad folder's voices/, refs/ and SCRIPT.md. Advisory: nothing is blocked.")
 async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", model: str = "seedance-2.5",
                       duration: int = 10, resolution: str = "480p", aspect_ratio: str = "9:16",
                       image_urls: list[str] | None = None, audio_urls: list[str] | None = None,
                       video_urls: list[str] | None = None, ref_video_seconds: float = 0, first_frame_url: str = "",
                       pad_ref_video: bool | str | None = "auto", dry_run: bool = True, reroll: bool = False,
                       task_id: str = "", credits_per_second: float = 0,
-                      extra_input: dict[str, Any] | None = None, pad_ref: bool | str | None = None) -> dict[str, Any]:
+                      extra_input: dict[str, Any] | None = None, pad_ref: bool | str | None = None,
+                      project_dir: str = "") -> dict[str, Any]:
     return await _call(ctx, "render_clip", lambda m, h: _render_clip(
         m, h, slug, clip_id, prompt, model, duration, resolution, aspect_ratio, image_urls, audio_urls, video_urls,
         ref_video_seconds, first_frame_url, pad_ref_video, dry_run, reroll, task_id, credits_per_second, extra_input,
-        pad_ref))
+        pad_ref, project_dir))
 
 
 def _task_status(member, h, task_id):
@@ -2409,10 +2551,12 @@ async def hook_check(ctx: Context, videos: list[str], secs: list[float] | None =
 
 
 async def final_check(ctx: Context, video: str, cues_path: str = "", caption_y: float | None = None,
-                      edit: str = "") -> dict[str, Any]:
+                      edit: str = "", script_path: str = "", words_path: str = "") -> dict[str, Any]:
     def fn(member, h):
         r = _prod_mod("final_check").check(_file(video, "video"), str(_file(cues_path, "cues_path")) if cues_path else None,
-                                           caption_y, str(_file(edit, "edit")) if edit else None)
+                                           caption_y, str(_file(edit, "edit")) if edit else None,
+                                           script=str(_file(script_path, "script_path")) if script_path else None,
+                                           words=str(_file(words_path, "words_path")) if words_path else None)
         r["next"] = ("fix every FAIL (deflash / roomtone / re-mix loudness), look at every WARN, then the eye review "
                      "(drama://guide/review) before posting" if r["verdict"] != "PASS" else
                      "numbers are clean: do the eye review (drama://guide/review) and post")
@@ -2513,7 +2657,10 @@ lines of the same speaker are joined with tiny gaps unless concat=false) for ONE
     (final_check, "One check before posting: size/9:16/fps, duration, loudness (-14 LUFS) + true peak, black and "
                   "frozen frames, flash frames left at cuts, audio dropouts, captions (cues_path: none too short or "
                   "past the end; caption_y inside the safe zone), sync_check summary when edit=<clean.mp4 from cut>. "
-                  "Returns PASS/WARN/FAIL lines + a verdict. Still review by eye after."),
+                  "With edit= and each take's words.json (words tool): words cut off at a clip's in/out and dead air "
+                  "after a hard cut. script_path=SCRIPT.md: script lines missing from the captions, lines/words not "
+                  "heard (words_path= or the takes' words) and runtime vs what the lines need. Flagged items carry "
+                  "the time on the video. Returns PASS/WARN/FAIL lines + a verdict. Still review by eye after."),
     (hook_check, "Near-duplicate check for hook variations, before uploading 2+ versions of one ad: compares the "
                  "videos' frames at secs (default 0.3, 1.0, 2.0 s) pairwise and flags pairs that open on "
                  "near-identical frames (ad platforms can group near-duplicate ads and serve them as one, so each "
