@@ -79,7 +79,7 @@ def fix(video, out, report_only=False):
         rep = b + 1 if b + 1 < d["n_frames"] else a - 1
         fixed.append({"first": a, "last": b, "t": round(a / fps, 3), "frames": b - a + 1, "replaced_with": rep})
     res = {"fixed": fixed, "flash_frames": d["frames"], "cuts_checked": len(d["cuts"]), "fps": fps,
-           "frames": d["n_frames"]}
+           "frames": d["n_frames"], "cut_times": d["cuts"]}
     if report_only:
         return res
     out.parent.mkdir(parents=True, exist_ok=True)

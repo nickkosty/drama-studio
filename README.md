@@ -303,7 +303,8 @@ then restart your client, or re-add it with the command above.
 | `build_phone_hold_prompt` | Prompt for a `[phone in-hand]` take: the character holds a phone with a solid green screen | free |
 | `make_image` | Reference still: `provider=hermes` (your AI app's own image tool, e.g. ChatGPT plan) / `kie` / `openai` / `manual` (prompt + steps for any image app) | hermes + manual free / kie + openai paid (your key) |
 | `kie_image` | Alias of `make_image provider=kie` | paid (your key) |
-| `render_clip` | One video take on Kie, any model id, returns `task_id` | paid (your key) |
+| `render_clip` | One video take on Kie, any model id, returns `task_id`; every dry run includes the preflight warnings for that take | paid (your key) |
+| `preflight` | Before you pay: checks every take of an ad for wrong ref order, a speaker with no voice bound (or a voice in a different slot or file than in other takes), an on-screen character with no face ref, a product shot with no real product photo, night scenes without dark windows, takes over the model's max length. Warns only, never blocks | free |
 | `task_status` | Poll a Kie task, settle the ledger, return the result URL | free |
 | `caption_cues` | Script text + word timings -> 2-4 word caption cues | free |
 | `words` | Word times per clip (faster-whisper when installed) or speech spans (ffmpeg silencedetect) | free |
@@ -328,7 +329,7 @@ transcribed for the first 6 min + last 2 min (configurable), with a smaller mode
 | `deflash` | Find and replace 1-3 frame stray flashes at cuts (same length, audio untouched) | free |
 | `voice_clip` | Clean 6-9 s calm voice reference for one character from a take (word boundaries, denoised, normalised) | free |
 | `roomtone` | Fill dead digital-silence gaps with the takes' own room tone | free |
-| `final_check` | Before posting: size/fps, loudness + true peak, black/frozen/flash frames, dropouts, captions, sync -> PASS/WARN/FAIL | free |
+| `final_check` | Before posting: size/fps, loudness + true peak, black/frozen/flash frames, dropouts, captions, sync; with the cut log + script also words cut off at a cut, dead air after a hard cut, script lines missing from the captions or not heard, runtime vs the script (each with its timestamp) -> PASS/WARN/FAIL | free |
 | `download` | Save a result URL to a local file before it expires | free |
 | `local_kit` | The same edit kit as a standalone Python package for your shell | free |
 
