@@ -5,7 +5,9 @@ Clip length per beat = spoken lines x line_s (or words / 2.4 + 0.5 s for long li
 max_take split into several takes. Model per beat: [tag] on the BEAT header wins; otherwise two or more
 speakers -> dialogue model, no speech -> insert model, one speaker in the last beat -> close model. Beats tagged
 [phone] (or titled 'Insert, phone screen') are free: phone_insert makes them, 0 credits. [phone in-hand] = one paid
-green-screen take of the character holding the phone (insert model) + the free flow composited in (phone_composite).
+Wan 3.0 take at 720p, <= 5 s (her hand + phone + the real page rendered together from refs: build_phone_wan; 5 s = 80
+credits). [phone in-hand green] = the fallback: a green-screen take (insert model, beat resolution) + the free flow
+composited in (phone_composite).
 Optional audio lines: custom_music=true adds one custom instrumental bed (make_music, 2 takes per call) and
 sfx=<n> adds n short sound effects (make_sfx); bundled presets stay free. Neither gets re-roll room.
 Models are the member's choice: any id works. Ids outside the price table need credits_per_second={model: rate};
@@ -23,6 +25,7 @@ DEFAULTS = {"line_s": 2.8, "action_s": 1.0, "card_s": 1.5, "min_take": 4, "max_t
 
 
 GENERIC_LIMITS = {"min_s": 2, "max_s": 30}
+PHONE_WAN = {"model": "wan-3.0", "resolution": "720p", "max_s": 5}   # [phone in-hand]: build_phone_wan
 
 
 def _tag_model(tags):
@@ -62,7 +65,7 @@ def estimate(script_text, **opts):
         res = next((t for t in b["tags"] if t in ("480p", "720p", "1080p")), o["resolution"])
         ptag = next((t for t in b["tags"] if t.startswith("phone")), None)
         in_hand = bool(ptag and re.search(r"in[- ]?hand", ptag))
-        if in_hand:   # one paid green-screen take of her holding the phone + the free flow composited in
+        if in_hand and re.search(r"green|composite|key", ptag):   # fallback: green-screen take + free composite
             model = _tag_model(b["tags"]) or _norm(o["insert_model"])
             lim = prices.KIE_VIDEO.get(model, GENERIC_LIMITS)
             dur = min(lim["max_s"], max(lim["min_s"], forced or 5))
@@ -71,7 +74,21 @@ def estimate(script_text, **opts):
             story_s += dur
             takes.append({"take": f"T{len(takes) + 1}", "beat": b["name"], "title": b["title"][:28], "model": model,
                           "resolution": res, "seconds": dur, "credits": cr,
-                          "billing": f"phone in-hand: green-screen take ({note}) + free phone_composite",
+                          "billing": f"phone in-hand (fallback): green-screen take ({note}) + free phone_composite",
+                          "lines": len(say), "pilot": False})
+            continue
+        if in_hand:   # default: one Wan 3.0 take, her hand + phone + the real page rendered together from refs
+            model = _tag_model(b["tags"]) or PHONE_WAN["model"]
+            lim = prices.KIE_VIDEO.get(model, GENERIC_LIMITS)
+            pres = next((t for t in b["tags"] if t in ("480p", "720p", "1080p")), PHONE_WAN["resolution"])
+            dur = min(PHONE_WAN["max_s"], lim["max_s"], max(lim["min_s"], forced or PHONE_WAN["max_s"]))
+            cr, note = prices.clip_credits(model, pres, dur, pad_ref_video=False, credits_per_second=cps.get(model))
+            story_s += dur
+            takes.append({"take": f"T{len(takes) + 1}", "beat": b["name"], "title": b["title"][:28], "model": model,
+                          "resolution": pres, "seconds": dur, "credits": cr,
+                          "billing": f"phone in-hand: Wan hand + phone + real screen from refs, silent, <= "
+                                     f"{PHONE_WAN['max_s']} s ({note}; build_phone_wan; fallback [phone in-hand green] = "
+                                     "green-screen take + phone_composite)",
                           "lines": len(say), "pilot": False})
             continue
         if ptag or b["title"].strip().lower().startswith("insert, phone screen"):

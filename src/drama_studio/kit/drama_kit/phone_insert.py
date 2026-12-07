@@ -24,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import media
 
 VIEW_W, VIEW_H, DSF = 390, 844, 3          # iPhone-sized CSS viewport, 3x device pixels
+RENDER_PAD = 240                            # extra window height for headless Chrome (cropped off, see render_page)
 
 MORSE = {"A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.", "G": "--.", "H": "....", "I": "..",
          "J": ".---", "K": "-.-", "L": ".-..", "M": "--", "N": "-.", "O": "---", "P": ".--.", "Q": "--.-", "R": ".-.",
@@ -249,13 +250,19 @@ def render_page(html_text, png, chrome=None, w=VIEW_W, h=VIEW_H, dsf=DSF):
     try:
         page = tmp / "page.html"
         page.write_text(html_text, encoding="utf-8")
+        # Newer headless Chrome makes the viewport shorter than --window-size and fills the rest of the screenshot
+        # with a repeat of the page top (a stray second status bar at the bottom). Render taller, keep the top w x h.
+        raw = tmp / "raw.png"
         cmd = [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
                "--no-default-browser-check", "--disable-extensions", "--mute-audio", f"--user-data-dir={tmp / 'prof'}",
-               f"--window-size={w},{h}", f"--force-device-scale-factor={dsf}", "--virtual-time-budget=300",
-               f"--screenshot={png}", page.as_uri()]
+               f"--window-size={w},{h + RENDER_PAD}", f"--force-device-scale-factor={dsf}", "--virtual-time-budget=300",
+               f"--screenshot={raw}", page.as_uri()]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=90, stdin=subprocess.DEVNULL)
-        if not png.is_file():
+        if not raw.is_file():
             raise RuntimeError(f"Chrome screenshot failed: {(r.stderr or r.stdout)[-500:]}")
+        media.ffmpeg("-i", str(raw), "-vf", f"crop={round(w * dsf)}:{round(h * dsf)}:0:0", "-frames:v", "1", str(png))
+        if not png.is_file():
+            raise RuntimeError("Chrome screenshot crop failed")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return str(png)
@@ -475,6 +482,26 @@ def _fmt(x):
     return f"{x:.3f}"
 
 
+def key_plate(plate_png, quad, key, width, keyed):
+    """Green-difference key limited to the screen quad (green elsewhere in the picture stays), edge spill pulled to
+    neutral. Writes an RGBA PNG whose screen is transparent; returns its path."""
+    kr, kg, kb = int(key[2:4], 16), int(key[4:6], 16), int(key[6:8], 16)
+    ek = max(30, kg - max(kr, kb))
+    lo, hi = 0.2 * ek, 0.5 * ek
+    m = 0.015 * width
+    cond = []
+    for (px, py), (qx, qy) in zip(quad, quad[1:] + quad[:1]):
+        ln = max(1.0, ((qx - px) ** 2 + (qy - py) ** 2) ** 0.5)
+        cond.append(f"gte(({qx - px:.2f})*(Y-({py:.2f}))-({qy - py:.2f})*(X-({px:.2f})),{-m * ln:.1f})")
+    inq = "*".join(cond)
+    E = "(g(X,Y)-max(r(X,Y),b(X,Y)))"
+    media.ffmpeg("-i", str(plate_png), "-vf",
+                 f"format=rgba,geq=r='r(X,Y)':b='b(X,Y)':"
+                 f"g='if({inq}*gt({E},{lo:.1f}),min(g(X,Y),max(r(X,Y),b(X,Y))),g(X,Y))':"
+                 f"a='255*(1-{inq}*clip(({E}-{lo:.1f})/{hi - lo:.1f},0,1))'", "-frames:v", "1", str(keyed))
+    return keyed
+
+
 def _stage(work, plate, corners, w, h, fps, secs, push, drift, frame_frac, mock_bg):
     """Plate (or mock) at working size, screen quad, keyed plate PNG and the push-in/drift crop expressions."""
     # 2. plate at the working size (2x canvas, capped at 2160 wide), corners in working px
@@ -521,21 +548,7 @@ def _stage(work, plate, corners, w, h, fps, secs, push, drift, frame_frac, mock_
     x1, y1 = f"({x0}+W/{z})", f"({y0}+H/{z})"
     # 4a. key the plate once (green-difference key inside the screen quad, edge spill pulled to neutral),
     #     then one still composite per screen state (warp once, not per frame)
-    kr, kg, kb = int(key[2:4], 16), int(key[4:6], 16), int(key[6:8], 16)
-    ek = max(30, kg - max(kr, kb))
-    lo, hi = 0.2 * ek, 0.5 * ek
-    m = 0.015 * PW
-    cond = []
-    for (px, py), (qx, qy) in zip(quad, quad[1:] + quad[:1]):
-        ln = max(1.0, ((qx - px) ** 2 + (qy - py) ** 2) ** 0.5)
-        cond.append(f"gte(({qx - px:.2f})*(Y-({py:.2f}))-({qy - py:.2f})*(X-({px:.2f})),{-m * ln:.1f})")
-    inq = "*".join(cond)
-    E = "(g(X,Y)-max(r(X,Y),b(X,Y)))"
-    keyed = work / "keyed.png"
-    media.ffmpeg("-i", str(plate_png), "-vf",
-                 f"format=rgba,geq=r='r(X,Y)':b='b(X,Y)':"
-                 f"g='if({inq}*gt({E},{lo:.1f}),min(g(X,Y),max(r(X,Y),b(X,Y))),g(X,Y))':"
-                 f"a='255*(1-{inq}*clip(({E}-{lo:.1f})/{hi - lo:.1f},0,1))'", "-frames:v", "1", str(keyed))
+    keyed = key_plate(plate_png, quad, key, PW, work / "keyed.png")
     return {"PW": PW, "PH": PH, "quad": quad, "key": key, "kind": kind, "z0": z0, "N": N, "keyed": keyed,
             "crop": (x0, y0, x1, y1)}
 

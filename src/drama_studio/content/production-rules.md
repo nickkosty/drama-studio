@@ -5,6 +5,17 @@
   a gray-studio portrait. Every other still of that person comes from it by image-to-image, same place and light.
 - Character sheets keep body panels headless; the only face is the face panel.
 
+## Phone order inserts
+- `[phone in-hand]` (her own hand on the phone): Wan 3.0 renders the hand, the phone and the REAL screen together
+  from references (`build_phone_wan`): a green-screen start frame of her hand in the scene's room with the real page
+  keyed in + the flat page PNG, a prompt that names every element on the screen and says "Do not invent any other
+  website", one tap, silent, 720p. A green-screen take with the page composited on as the final pixels reads fake:
+  fallback only (`[phone in-hand green]`, `build_phone_hold_prompt` + `phone_composite`).
+- At most 5 s on screen. Never let a model invent a screen from scratch. No price unless it is real.
+- Never AI-upscale the insert; splice it with a plain lanczos scale. Check the screen text frame by frame; if Wan
+  garbles it, re-render with `mode=i2v` (the composite as the first frame).
+- `[phone]` (the whole order as a full-screen recording, `phone_insert`) is free, no AI.
+
 ## Cut
 - The kit's `cut` cuts in one ffmpeg graph with each clip's video and audio trimmed together. Rendering segments
   separately and joining them drifts picture 0.1-0.25 s off the voices after ~20 s.

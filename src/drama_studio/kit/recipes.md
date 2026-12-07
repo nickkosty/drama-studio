@@ -35,6 +35,15 @@ python -m drama_kit deflash ads/<slug>/edit/clean.mp4 --report        # stray 1-
 python -m drama_kit roomtone ads/<slug>/edit/clean.mp4                # fill dead-silence gaps (cut runs it)
 python -m drama_kit check ads/<slug>/out/final.mp4 --cues ads/<slug>/edit/cues.json --caption-y 0.72 --edit ads/<slug>/edit/clean.mp4
 ```
+`[phone in-hand]` on Wan (her hand + phone + the real page rendered together):
+```bash
+python -m drama_kit phone-wan ads/<slug>/phone_wan --brand Acme --product "Name Bracelet" --text Margaret \
+    --option "Color: Gold" --name June --hand "her hands, oatmeal cardigan cuff, short nails, thin gold band" \
+    --room "dark guest bedroom, lamp glow" [--cart] [--secs 5] [--mode r2v|i2v]
+    # 1st run: screen-product.png + still_prompt.txt -> make the green still, save it as hand-green.png
+    # 2nd run: in-hand-product.png + prompt.txt + request.json -> render_clip model=wan-3.0 resolution=720p
+    #          duration=5 extra_input={"audio": false} with the refs in request.json (dry run first)
+```
 The phone insert needs Chrome/Chromium/Edge to render the pages (or `--mode page --screen your.png`) and Pillow.
 
 ## Recipes (copy exactly; every command has -nostdin so it can't stall in the background)

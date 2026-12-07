@@ -23,6 +23,11 @@
          [--mode flow|page|in_hand --take hold.mp4 --at 0.5] [--full-screen] [--screen shot.png ...]
                                                phone order: the whole order as a screen recording (flow), typing
                                                only (page), or keyed onto a green-screen hold take (in_hand)
+  phone-wan <dir> --text Margaret [--pack <id> | --brand B --product P --option "Color: Gold" ...] --hand "her
+         hands, cardigan cuff, short nails, thin gold band" [--name June] [--room "dark bedroom, lamp"] [--green
+         hand-green.png] [--screen shot.png] [--cart] [--secs 5] [--mode r2v|i2v]
+                                               [phone in-hand] on Wan 3.0: real page PNG, the green start-frame still
+                                               prompt, the composite, prompt.txt + request.json (render: render_clip)
   deflash <video> [out] [--report]             replace 1-3 frame stray flashes at cuts (same length, audio untouched)
   voice  <video> <out.wav> [--words words.json] [--text "her line" ...] [--within 3.2 9.8 ...] [--min 6 --max 9]
                                                clean 6-9 s calm voice reference for one character
@@ -50,6 +55,13 @@ def main(argv=None):
     s.add_argument("--no-typing", action="store_true"); s.add_argument("--push", type=float, default=0.05)
     s.add_argument("--mode", choices=("flow", "page", "in_hand"), default="flow"); s.add_argument("--qty", type=int, default=1)
     s.add_argument("--take"); s.add_argument("--at", type=float, default=0.0); s.add_argument("--full-screen", action="store_true")
+    s = sub.add_parser("phone-wan"); s.add_argument("dir"); s.add_argument("--text", default="")
+    for k in ("brand", "product", "field-label", "photo", "price", "badge", "note", "sub", "button", "pack",
+              "template", "name", "hand", "wardrobe", "room", "room-ref", "face-ref", "green", "screen", "action"):
+        s.add_argument("--" + k, default="")
+    s.add_argument("--option", action="append"); s.add_argument("--corners", nargs=4); s.add_argument("--qty", type=int)
+    s.add_argument("--cart", action="store_true"); s.add_argument("--secs", type=int, default=5)
+    s.add_argument("--mode", choices=("r2v", "i2v"), default="r2v")
     s = sub.add_parser("deflash"); s.add_argument("video"); s.add_argument("out", nargs="?")
     s.add_argument("--report", action="store_true")
     s = sub.add_parser("voice"); s.add_argument("video"); s.add_argument("out"); s.add_argument("--words")
@@ -93,6 +105,8 @@ def main(argv=None):
     elif a.cmd == "phone":
         from . import phone_insert as pi
         r = phone(pi, a)
+    elif a.cmd == "phone-wan":
+        r = phone_wan(a)
     elif a.cmd == "deflash":
         from . import deflash
         v = pathlib.Path(a.video)
@@ -212,6 +226,30 @@ def phone(pi, a):
         return phone_composite.composite(a.take, rec["out"], out, corners=corners, at=a.at)
     return pi.place_video(out, rec["out"], plate=a.plate, corners=corners, w=w, h=h, fps=fps, push=a.push,
                           full_screen=a.full_screen)
+
+
+def phone_wan(a):
+    from . import phone_insert as pi, phone_wan as pw
+    pack_dir = None
+    if a.pack:
+        pack_dir = pi.find_pack_dir(a.pack)
+        if not pack_dir:
+            raise SystemExit(f"pack '{a.pack}' not found next to this kit: use the build_phone_wan MCP tool (pack=...) "
+                             "or --template <page.html>")
+    page = pi.build_page(pack_dir, a.template or None, brand=a.brand, product=a.product, text=a.text,
+                         field_label=a.field_label, options=a.option, photo=a.photo, price=a.price, badge=a.badge,
+                         note=a.note, sub=a.sub, button=a.button, qty=a.qty if (a.qty or 1) > 1 else None)
+    corners = [[float(v) for v in p.split(",")] for p in a.corners] if a.corners else None
+    r = pw.build(a.dir, page, name=a.name, hand=a.hand, wardrobe=a.wardrobe, room=a.room, room_ref=a.room_ref,
+                 face_ref=a.face_ref, green=a.green or None, corners=corners, screen=a.screen or None, cart=a.cart,
+                 qty=a.qty, secs=a.secs, mode=a.mode, action=a.action)
+    r["next"] = ([f"make the start-frame still from {r['dir']}/still_prompt.txt (your image app; attach the room and "
+                  f"face refs), save it as {r['green_still']}, run this again"] if not r["composite"] else
+                 [f"render_clip model=wan-3.0 resolution=720p duration={r['secs']} prompt=<prompt.txt> "
+                  + ("image_urls=<the refs, in order, uploaded>" if r["mode"] == "r2v" else
+                     "first_frame_url=<in-hand-product.png uploaded>")
+                  + ' extra_input={"audio": false} (dry_run first; inside the Stop 1 budget)'])
+    return r
 
 
 if __name__ == "__main__":

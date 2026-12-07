@@ -114,9 +114,16 @@ pointing or counting on fingers; seats and positions stay the same; no costume c
 - Wides reseat people between takes. When a scene is assembled from several takes, open it on a medium and drop any
   wide whose seating contradicts the other takes.
 - Last line misattributed to the other person in frame: give it its own single (the builder does this).
-- Phones and ordering: never let the video model show a phone screen (AI screens are nonsense). Shoot face and hands
-  with the phone held low, then cut to a real screen insert so the viewer SEES the order: `phone_insert` (the whole
-  order as a screen recording; `[phone in-hand]`: a green-screen hold take + phone_composite; drama://guide/editing 5b).
+- Phones and ordering: never let the video model INVENT a phone screen (made-up screens are nonsense). In dialogue
+  takes keep the phone low or off the screen, then cut to a real screen so the viewer SEES the order: `[phone]` =
+  `phone_insert` (the whole order as a screen recording, free); `[phone in-hand]` = `build_phone_wan` (Wan renders
+  her hand + phone + the REAL page together from refs: the green-screen start frame with the page keyed in + the flat
+  page PNG; drama://guide/editing 5b).
+- Wan phone prompt: name both refs ('phone in hand product page', 'phone screen product page'), a PHONE_SCREEN
+  paragraph listing every UI element on the screen in order (brand, photo, product name, pills, the picked option,
+  the field with the typed name, the button), "No prices anywhere" (or the one real price), "Do not invent any other
+  website, app, text or layout", ONE tap (e.g. the index finger taps Add to Cart once), one continuous shot, silent,
+  720p, <= 5 s. Text garbled -> `mode=i2v` (the composite as first frame). Never AI-upscale it.
 - No costume changes inside a take; a change of clothes means a new take with a new outfit ref.
 - Voices: the same voice ref in the same audio slot for each character in every take; cut 6-9 s of clean speech
   (no music, no overlap) for each voice sample.

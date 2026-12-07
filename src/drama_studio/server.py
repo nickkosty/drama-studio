@@ -75,7 +75,8 @@ load a brand's facts, offer, rules and real product photos into the project for 
 (e.g. "Set me up with the Tulas pack"); the story stays theirs. Free tools: start_here, my_style,
 list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_phone_hold_prompt,
 caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, sfx, captions,
-review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
+review_pack, download (local paths, need ffmpeg). A [phone in-hand] beat = build_phone_wan (her hand + phone + the real
+page rendered together on Wan from refs; the render goes through the same budget as render_clip). You edit the video yourself like a human editor (drama://guide/editing,
 prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
 cut yourself the same way (drama://guide/review, prompt review_video): frame sheets, transcript vs script, sync, a
 timestamped BLOCKER/MAJOR/MINOR fix list, then fix it. Paid tools use the member's own keys from env vars KIE_API_KEY /
@@ -333,8 +334,14 @@ STAGES = [
     {"stage": "stop2", "do": "Member watches the pilot: render the rest / fix voices / fix faces / stop.", "tools": [],
      "member_stop": True},
     {"stage": "render", "do": "Submit the remaining takes, poll each task; re-roll BLOCKERs inside the budget. A "
-     "[phone in-hand] beat is one green-screen take (build_phone_hold_prompt).",
-     "tools": ["build_video_prompt", "build_phone_hold_prompt", "render_clip", "task_status", "budget"],
+     "[phone in-hand] beat is one Wan 3.0 take of her own hand + phone + the REAL product page rendered together "
+     "from references (720p, silent, <= 5 s, ~80 cr): make the real page PNG (phone_insert's page / a pack page), a "
+     "start-frame still of her hand holding a solid-green-screen phone in the scene's room (make_image), key the page "
+     "into it, then Wan reference-to-video with that still + the flat page, a prompt naming every UI element and "
+     "'Do not invent any other website'; i2v (the composite as first frame) if the text garbles. Local app: "
+     "build_phone_wan does all of it; local kit: `python -m drama_kit phone-wan` then render_clip with its "
+     "prompt.txt + refs. Fallback only: build_phone_hold_prompt (green-screen take) + phone_composite.",
+     "tools": ["build_video_prompt", "render_clip", "task_status", "budget", "build_phone_hold_prompt"],
      "member_stop": False},
     {"stage": "edit", "do": "Your AI edits it; the tools do the precise parts. Follow drama://guide/editing: word times "
      "per clip, look at frame sheets, decide every in/out with a one-line reason in edit/edl.json, kit cut -> clean.mp4, "
@@ -381,6 +388,8 @@ def _stages():
         st = dict(st)
         if st["stage"] in ("pilot", "final"):
             st["tools"] = st["tools"] + ["voice_clip" if st["stage"] == "pilot" else "final_check"]
+        if st["stage"] == "render":   # the Wan phone insert builds local files (screens, composite): local tool
+            st["tools"] = st["tools"][:2] + ["build_phone_wan"] + st["tools"][2:]
         if "local_kit" in st["tools"]:
             st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
                 "setup": ["list_models", "list_packs", "use_pack"], "edit": ["words", "review_pack", "cut", "sync_check", "frames",
@@ -734,7 +743,9 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "", ref
           "Models are your choice (defaults are suggestions; any id works). For ids not in the price table pass "
           "credits_per_second={model_id: credits per second} or those takes show cost unknown. Optional audio "
           "lines: custom_music=true adds one custom music bed (make_music, ~12 cr for 2 takes; presets stay free), "
-          "sfx=<n> adds n sound effects (make_sfx, 3 cr each in the ledger).")
+          "sfx=<n> adds n sound effects (make_sfx, 3 cr each in the ledger). Phone beats: [phone] = the free "
+          "full-screen order recording (phone_insert); [phone in-hand] = one Wan 3.0 take, 720p, <= 5 s (~80 cr: "
+          "build_phone_wan); [phone in-hand green] = the old green-screen take + phone_composite (fallback).")
 async def estimate(ctx: Context, script_text: str, slug: str = "", resolution: str = "480p",
                    dialogue_model: str = "seedance-2.5", insert_model: str = "wan-3.0", close_model: str = "wan-3.0",
                    reroll_pct: float = 25, pad_ref_video: bool = True, upscale: bool = False,
@@ -876,9 +887,11 @@ async def build_video_prompt(ctx: Context, beat_text: str, characters: list[dict
     return await _call(ctx, "build_video_prompt", fn)
 
 
-@mcp.tool(description="Prompt for a [phone in-hand] take: the character (face_ref) holds a phone toward the camera "
+@mcp.tool(description="FALLBACK for a [phone in-hand] beat (the default is build_phone_wan: Wan renders her hand, "
+          "the phone and the real screen together, which reads real; this green-screen key reads more 2D). Prompt "
+          "for a take where the character (face_ref) holds a phone toward the camera "
           "(view: over_shoulder | pov | front), the screen ONE solid bright green, hands still, phone barely moving, no "
-          "talking. Render it with render_clip (one paid take, in the Stop 1 estimate), then phone_composite (local, "
+          "talking. Render it with render_clip (one paid take), then phone_composite (local, "
           "free) lays the phone_insert order flow onto the green screen. Free.")
 async def build_phone_hold_prompt(ctx: Context, name: str, view: str = "over_shoulder", face_ref: str = "",
                                   outfit_ref: str = "", room: str = "", room_ref: str = "", duration: int = 5,
@@ -1137,6 +1150,134 @@ async def kie_image(ctx: Context, slug: str, ref_id: str, prompt: str, model: st
         extra_input))
 
 
+def _render_clip(member, h, slug, clip_id, prompt="", model="seedance-2.5", duration=10, resolution="480p",
+                 aspect_ratio="9:16", image_urls=None, audio_urls=None, video_urls=None, ref_video_seconds=0,
+                 first_frame_url="", pad_ref_video="auto", dry_run=True, reroll=False, task_id="", credits_per_second=0,
+                 extra_input=None, pad_ref=None):
+    """render_clip's body (budget check, ledger, uploads, createTask), shared with build_phone_wan."""
+    key = (h.get("x-kie-key") or "").strip()
+    if task_id:
+        return _task_status(member, h, task_id)
+    if not slug or not clip_id:
+        raise ValueError("slug and clip_id are required (one budget per ad)")
+    if not prompt.strip():
+        raise ValueError("prompt is required (build one with build_video_prompt)")
+    if not str(model or "").strip():
+        raise ValueError("model is required (list_models shows recommended ones; any Kie model id works)")
+    mk = prices.model_key(model)
+    m = prices.KIE_VIDEO[mk] if mk else None
+    res = resolution.lower()
+    dur = int(duration)
+    if m:
+        if res not in m["per_s"]:
+            raise ValueError(f"{mk} has no {res} (have: {', '.join(m['per_s'])})")
+        if not m["min_s"] <= dur <= m["max_s"]:
+            raise ValueError(f"{mk} takes {m['min_s']}-{m['max_s']} s, got {dur}")
+    elif dur < 1:
+        raise ValueError("duration must be at least 1 s")
+    api = prices.video_api_id(model)
+    imgs, auds, vids = _urls("image_urls", image_urls), _urls("audio_urls", audio_urls), _urls("video_urls", video_urls)
+    first = _urls("first_frame_url", [first_frame_url])[0] if first_frame_url else None
+    if first and (imgs or auds or vids):
+        raise ValueError("first_frame_url can't be combined with reference images/audio/video (Kie: mutually exclusive)")
+    if vids and not ref_video_seconds:
+        raise ValueError("pass ref_video_seconds (total length of video_urls) so the cost is exact")
+    base = None if is_local() else _base_url(h)
+    rate = m["per_s"][res] if m else None
+    pv = _tristate(pad_ref if pad_ref is not None else pad_ref_video, "pad_ref_video")
+    want_pad = (not vids) if pv is None else pv   # auto: only when no own video
+    pad = (want_pad and bool(m) and not credits_per_second and not first
+           and rate["with_video"] < rate["no_video"] and (is_local() or bool(base)))
+    if not pad:
+        pad_url = None
+    elif is_local():
+        pad_url = "uploaded to Kie's file host at the live run"
+    else:
+        pad_url = f"{base}/assets/pad-2s.mp4"
+    final, ref_warns = _final_prompt(prompt, len(imgs), len(auds), vids, pad, bool(m) and m["family"] == "seedance")
+    ref_s = (ref_video_seconds or 0) + (prices.PAD_SECONDS if pad and vids else 0)
+    cost, note = prices.clip_credits(mk or model, res, dur, pad_ref_video=pad, ref_video_s=ref_s,
+                                     credits_per_second=credits_per_second or None)
+    warn = None if cost is not None else _unknown("credits_per_second")
+    if cost is None:
+        ok, reason = None, warn
+    else:
+        ok, reason = db.check(member, slug, cost)
+    prior = db.find(member, slug, clip_id)
+    plan = {"slug": db.slugify(slug), "clip_id": clip_id, "model": mk or api, "kie_model": api,
+            "known_model": bool(m), "resolution": res,
+            "duration": dur, "aspect_ratio": aspect_ratio, "prompt_chars": len(final), "image_urls": imgs,
+            "audio_urls": auds, "video_urls": vids, "first_frame_url": first, "pad_ref_video": pad,
+            "pad_url": pad_url, "pad_ref": f"@Video{len(vids) + 1}" if pad else None, "prompt": final, "credits": cost, "billing": note,
+            "usd": None if cost is None else round(cost * prices.CREDIT_USD, 2), "extra_input": extra_input or {}}
+    if _dry(dry_run):
+        out = {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
+               "already_rendered": bool(prior), "budget": db.budget_status(member, slug),
+               "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
+        if warn:
+            out["warning"] = warn
+        if ref_warns:
+            out["ref_warnings"] = ref_warns
+        if not m:
+            out["model_note"] = ("not a built-in model: it is sent to Kie as-is with a generic input; if Kie "
+                                 "rejects a field, pass extra_input={...} with what the model's page asks for")
+        return out
+    if prior and not reroll:
+        p = prior[-1]
+        if p["status"] == "reserved":
+            return {"already_submitted": True, "clip_id": clip_id, "task_id": p["task_id"], "credits": p["credits"],
+                    "note": f"{clip_id} is already submitted (task_id {p['task_id']}) and still rendering; nothing "
+                            "new was sent or billed.", "next": f"task_status task_id={p['task_id']}"}
+        return {"already_rendered": True, "clip_id": clip_id, "task_id": p["task_id"], "url": p.get("result_url"),
+                "note": f"{clip_id} is already rendered (task_id {p['task_id']}); nothing new was sent or billed.",
+                "next": "download it (task_status gives the URL), or pass reroll=true to render it again"}
+    if cost is None:
+        return {"error": "refused", "reason": warn, "plan": plan}
+    if not key:
+        return {"error": "refused", "reason": _missing("kie"), "plan": plan}
+    if not ok:
+        return {"error": "refused", "reason": reason, "plan": plan}
+    try:
+        imgs, auds, vids = _public(key, imgs), _public(key, auds), _public(key, vids)
+        first = _public(key, [first])[0] if first else None
+        if pad and is_local():
+            pad_url = _pad_url(key)
+    except Exception as e:  # noqa: BLE001 - nothing reserved yet
+        return {"error": "reference upload failed (not billed)", "reason": _scrub(e, h)[:400]}
+    entry = db.reserve(member, slug, "video", cost, clip=clip_id, model=mk or api,
+                       extra={"reroll": bool(reroll), "seconds": dur, "resolution": res})
+    inp = {"prompt": final, "duration": dur, "aspect_ratio": aspect_ratio}
+    if m and m["family"] == "seedance":
+        inp.update(resolution=res, generate_audio=True)
+    elif m:
+        inp.update(resolution=res.upper(), audio=True)
+    else:
+        inp["resolution"] = res
+    if first:
+        inp["first_frame_url"] = first
+    elif m:
+        if imgs:
+            inp["reference_image_urls"] = imgs
+        if auds:
+            inp["reference_audio_urls"] = auds
+        if vids or pad_url:
+            inp["reference_video_urls"] = vids + ([pad_url] if pad_url else [])
+    else:
+        for k, v in (("image_urls", imgs), ("audio_urls", auds), ("video_urls", vids)):
+            if v:
+                inp[k] = v
+    inp.update(extra_input or {})
+    try:
+        tid = kie.create_task(key, api, inp)
+    except Exception as e:  # noqa: BLE001 - nothing billed
+        db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
+        return {"error": "submit failed (not billed)", "reason": _scrub(e, h)[:400]}
+    db.update(member, entry, task_id=tid)
+    return {"ok": True, "submitted": tid, "clip_id": clip_id, "credits": cost, "_spent": cost,
+            "next": f"task_status task_id={tid} (poll every ~30 s; never re-bills)",
+            "budget": db.budget_status(member, slug)}
+
+
 @mcp.tool(description="Render ONE video take on Kie with YOUR key. model: your choice, any Kie video model id "
           "(recommended today: seedance-2.5 for people talking to each other, wan-3.0 for inserts and the to-camera "
           "close, seedance-2-fast for cheap drafts; list_models). Ids not in the price table are passed to Kie as-is "
@@ -1156,129 +1297,10 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
                       pad_ref_video: bool | str | None = "auto", dry_run: bool = True, reroll: bool = False,
                       task_id: str = "", credits_per_second: float = 0,
                       extra_input: dict[str, Any] | None = None, pad_ref: bool | str | None = None) -> dict[str, Any]:
-    def fn(member, h):
-        key = (h.get("x-kie-key") or "").strip()
-        if task_id:
-            return _task_status(member, h, task_id)
-        if not slug or not clip_id:
-            raise ValueError("slug and clip_id are required (one budget per ad)")
-        if not prompt.strip():
-            raise ValueError("prompt is required (build one with build_video_prompt)")
-        if not str(model or "").strip():
-            raise ValueError("model is required (list_models shows recommended ones; any Kie model id works)")
-        mk = prices.model_key(model)
-        m = prices.KIE_VIDEO[mk] if mk else None
-        res = resolution.lower()
-        dur = int(duration)
-        if m:
-            if res not in m["per_s"]:
-                raise ValueError(f"{mk} has no {res} (have: {', '.join(m['per_s'])})")
-            if not m["min_s"] <= dur <= m["max_s"]:
-                raise ValueError(f"{mk} takes {m['min_s']}-{m['max_s']} s, got {dur}")
-        elif dur < 1:
-            raise ValueError("duration must be at least 1 s")
-        api = prices.video_api_id(model)
-        imgs, auds, vids = _urls("image_urls", image_urls), _urls("audio_urls", audio_urls), _urls("video_urls", video_urls)
-        first = _urls("first_frame_url", [first_frame_url])[0] if first_frame_url else None
-        if first and (imgs or auds or vids):
-            raise ValueError("first_frame_url can't be combined with reference images/audio/video (Kie: mutually exclusive)")
-        if vids and not ref_video_seconds:
-            raise ValueError("pass ref_video_seconds (total length of video_urls) so the cost is exact")
-        base = None if is_local() else _base_url(h)
-        rate = m["per_s"][res] if m else None
-        pv = _tristate(pad_ref if pad_ref is not None else pad_ref_video, "pad_ref_video")
-        want_pad = (not vids) if pv is None else pv   # auto: only when no own video
-        pad = (want_pad and bool(m) and not credits_per_second and not first
-               and rate["with_video"] < rate["no_video"] and (is_local() or bool(base)))
-        if not pad:
-            pad_url = None
-        elif is_local():
-            pad_url = "uploaded to Kie's file host at the live run"
-        else:
-            pad_url = f"{base}/assets/pad-2s.mp4"
-        final, ref_warns = _final_prompt(prompt, len(imgs), len(auds), vids, pad, bool(m) and m["family"] == "seedance")
-        ref_s = (ref_video_seconds or 0) + (prices.PAD_SECONDS if pad and vids else 0)
-        cost, note = prices.clip_credits(mk or model, res, dur, pad_ref_video=pad, ref_video_s=ref_s,
-                                         credits_per_second=credits_per_second or None)
-        warn = None if cost is not None else _unknown("credits_per_second")
-        if cost is None:
-            ok, reason = None, warn
-        else:
-            ok, reason = db.check(member, slug, cost)
-        prior = db.find(member, slug, clip_id)
-        plan = {"slug": db.slugify(slug), "clip_id": clip_id, "model": mk or api, "kie_model": api,
-                "known_model": bool(m), "resolution": res,
-                "duration": dur, "aspect_ratio": aspect_ratio, "prompt_chars": len(final), "image_urls": imgs,
-                "audio_urls": auds, "video_urls": vids, "first_frame_url": first, "pad_ref_video": pad,
-                "pad_url": pad_url, "pad_ref": f"@Video{len(vids) + 1}" if pad else None, "prompt": final, "credits": cost, "billing": note,
-                "usd": None if cost is None else round(cost * prices.CREDIT_USD, 2), "extra_input": extra_input or {}}
-        if _dry(dry_run):
-            out = {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
-                   "already_rendered": bool(prior), "budget": db.budget_status(member, slug),
-                   "note": "No network call made. Set dry_run=false to render (only inside the approved budget)."}
-            if warn:
-                out["warning"] = warn
-            if ref_warns:
-                out["ref_warnings"] = ref_warns
-            if not m:
-                out["model_note"] = ("not a built-in model: it is sent to Kie as-is with a generic input; if Kie "
-                                     "rejects a field, pass extra_input={...} with what the model's page asks for")
-            return out
-        if prior and not reroll:
-            p = prior[-1]
-            if p["status"] == "reserved":
-                return {"already_submitted": True, "clip_id": clip_id, "task_id": p["task_id"], "credits": p["credits"],
-                        "note": f"{clip_id} is already submitted (task_id {p['task_id']}) and still rendering; nothing "
-                                "new was sent or billed.", "next": f"task_status task_id={p['task_id']}"}
-            return {"already_rendered": True, "clip_id": clip_id, "task_id": p["task_id"], "url": p.get("result_url"),
-                    "note": f"{clip_id} is already rendered (task_id {p['task_id']}); nothing new was sent or billed.",
-                    "next": "download it (task_status gives the URL), or pass reroll=true to render it again"}
-        if cost is None:
-            return {"error": "refused", "reason": warn, "plan": plan}
-        if not key:
-            return {"error": "refused", "reason": _missing("kie"), "plan": plan}
-        if not ok:
-            return {"error": "refused", "reason": reason, "plan": plan}
-        try:
-            imgs, auds, vids = _public(key, imgs), _public(key, auds), _public(key, vids)
-            first = _public(key, [first])[0] if first else None
-            if pad and is_local():
-                pad_url = _pad_url(key)
-        except Exception as e:  # noqa: BLE001 - nothing reserved yet
-            return {"error": "reference upload failed (not billed)", "reason": _scrub(e, h)[:400]}
-        entry = db.reserve(member, slug, "video", cost, clip=clip_id, model=mk or api,
-                           extra={"reroll": bool(reroll), "seconds": dur, "resolution": res})
-        inp = {"prompt": final, "duration": dur, "aspect_ratio": aspect_ratio}
-        if m and m["family"] == "seedance":
-            inp.update(resolution=res, generate_audio=True)
-        elif m:
-            inp.update(resolution=res.upper(), audio=True)
-        else:
-            inp["resolution"] = res
-        if first:
-            inp["first_frame_url"] = first
-        elif m:
-            if imgs:
-                inp["reference_image_urls"] = imgs
-            if auds:
-                inp["reference_audio_urls"] = auds
-            if vids or pad_url:
-                inp["reference_video_urls"] = vids + ([pad_url] if pad_url else [])
-        else:
-            for k, v in (("image_urls", imgs), ("audio_urls", auds), ("video_urls", vids)):
-                if v:
-                    inp[k] = v
-        inp.update(extra_input or {})
-        try:
-            tid = kie.create_task(key, api, inp)
-        except Exception as e:  # noqa: BLE001 - nothing billed
-            db.update(member, entry, status="failed", credits=0, error=_scrub(e, h)[:300])
-            return {"error": "submit failed (not billed)", "reason": _scrub(e, h)[:400]}
-        db.update(member, entry, task_id=tid)
-        return {"ok": True, "submitted": tid, "clip_id": clip_id, "credits": cost, "_spent": cost,
-                "next": f"task_status task_id={tid} (poll every ~30 s; never re-bills)",
-                "budget": db.budget_status(member, slug)}
-    return await _call(ctx, "render_clip", fn)
+    return await _call(ctx, "render_clip", lambda m, h: _render_clip(
+        m, h, slug, clip_id, prompt, model, duration, resolution, aspect_ratio, image_urls, audio_urls, video_urls,
+        ref_video_seconds, first_frame_url, pad_ref_video, dry_run, reroll, task_id, credits_per_second, extra_input,
+        pad_ref))
 
 
 def _task_status(member, h, task_id):
@@ -2153,8 +2175,11 @@ async def phone_insert(ctx: Context, out: str, text: str = "", pack: str = "", b
             if not take:
                 return {"mode": "in_hand", "screen_recording": rec["out"], "timeline": rec["timeline"],
                         "needs_take": True,
-                        "next": ["build_phone_hold_prompt name=<character> face_ref=<face lock> (a take of her "
-                                 "holding a phone with a solid green screen)",
+                        "recommended": ("build_phone_wan (the default for [phone in-hand]: Wan renders her hand, "
+                                        "the phone and this real page together; the green-screen key below reads "
+                                        "more 2D)"),
+                        "next": ["fallback: build_phone_hold_prompt name=<character> face_ref=<face lock> (a take of "
+                                 "her holding a phone with a solid green screen)",
                                  "render_clip it (dry_run first: one paid take, it's in the Stop 1 estimate as the "
                                  "[phone in-hand] beat), download it",
                                  f"phone_composite take=<that take> screen={rec['out']} out={dest}"]}
@@ -2186,6 +2211,115 @@ async def phone_composite(ctx: Context, take: str, screen: str, out: str = "", c
                                                    corners=corners, at=at)
         return _phone_next(r)
     return await _call(ctx, "phone_composite", fn)
+
+
+PHONE_WAN_RULES = ["<= 5 s on screen: one tap, trim in the edit",
+                   "never AI-upscale the insert: splice it with a plain lanczos scale (the cut / captions do that)",
+                   "never let a model invent a screen from scratch: the real page is always a reference",
+                   "no price unless the page has a real one (FACTS)"]
+
+
+async def build_phone_wan(ctx: Context, slug: str, out_dir: str = "", project_dir: str = "", clip_id: str = "phone-wan",
+                          name: str = "", hand: str = "", wardrobe: str = "", room: str = "", room_ref: str = "",
+                          face_ref: str = "", time_of_day: str = "", text: str = "", pack: str = "", brand: str = "",
+                          product: str = "", field_label: str = "", options: list[str] | None = None, photo: str = "",
+                          price: str = "", badge: str = "", note: str = "", sub: str = "", button: str = "",
+                          template_path: str = "", qty: int = 1, screen: str = "", cart_screen: str = "",
+                          green_still: str = "", corners: list[list[float]] | None = None, cart: bool = False,
+                          secs: int = 5, mode: str = "r2v", action: str = "",
+                          screen_elements: list[str] | None = None, image_provider: str = "hermes",
+                          dry_run: bool = True, reroll: bool = False) -> dict[str, Any]:
+    def fn(member, h):
+        pw, pi = _prod_mod("phone_wan"), _prod_mod("phone_insert")
+        if not str(slug or "").strip():
+            raise ValueError("slug is required (one budget per ad)")
+        s = db.slugify(slug)
+        md = str(mode or "r2v").strip().lower()
+        if md not in pw.MODES:
+            raise ValueError("mode must be r2v (two refs, the default) | i2v (the composite as first frame: the "
+                             "fallback when r2v garbles the screen text)")
+        lim = prices.KIE_VIDEO[pw.MODEL]
+        n = pw.check_secs(secs, lim["min_s"])
+        prov = str(image_provider or "hermes").strip().lower()
+        if prov not in PROVIDERS:
+            raise ValueError(f"image_provider must be one of {', '.join(PROVIDERS)}")
+        if str(out_dir or "").strip():
+            d = pathlib.Path(out_dir).expanduser()
+        elif str(project_dir or "").strip():
+            d = pathlib.Path(project_dir).expanduser() / "ads" / s / "phone_wan"
+        else:
+            d = db.data_dir() / "phone_wan" / s
+        page = pi.build_page(packs_mod._dir(pack) if pack else None,
+                             str(_file(template_path, "template_path")) if template_path else None,
+                             brand=brand, product=product, text=text, field_label=field_label, options=options,
+                             photo=str(_file(photo, "photo")) if photo else "", price=price, badge=badge, note=note,
+                             sub=sub, button=button, qty=int(qty) if int(qty or 1) > 1 else None)
+        if not page.get("product") and not page.get("brand") and not screen_elements:
+            raise ValueError("pass the page: pack=<id> (or brand + product), and text = what she types; the prompt "
+                             "names every element of that page")
+        still_refs = _urls("room_ref", [room_ref]) + _urls("face_ref", [face_ref])
+        try:
+            r = pw.build(d, page, name=name, hand=hand, wardrobe=wardrobe, room=room, room_ref=room_ref,
+                         face_ref=(_urls("face_ref", [face_ref]) or [""])[0], time_of_day=time_of_day,
+                         green=str(_file(green_still, "green_still")) if green_still else None, corners=corners,
+                         screen=str(_file(screen, "screen")) if screen else None,
+                         cart_screen_png=str(_file(cart_screen, "cart_screen")) if cart_screen else None,
+                         cart=bool(cart), qty=qty, secs=n, mode=md, action=action, elements=screen_elements)
+        except pi.NoChrome as e:
+            return {"error": str(e), "fix": "pass screen=<a 390x844 screenshot of the real product page, final state> "
+                    "(and cart_screen= for cart=true); never a made-up screen"}
+        cost, billing = prices.clip_credits(pw.MODEL, pw.RESOLUTION, n, pad_ref_video=False)
+        mi = {"provider": prov, "prompt": r["still_prompt"], "image_urls": still_refs, "aspect_ratio": "9:16",
+              "slug": s, "ref_id": "phone-hand-green", **({"project_dir": project_dir} if project_dir else {})}
+        out = {"dir": r["dir"], "mode": md, "model": pw.MODEL, "resolution": pw.RESOLUTION, "seconds": n,
+               "screen": r["screen"], "cart_screen": r["cart_screen"], "screen_elements": r["screen_elements"],
+               "still": {"prompt": r["still_prompt"], "attach": still_refs, "aspect_ratio": "9:16",
+                         "save_to": r["green_still"], "make_image": mi,
+                         "why": "the character's OWN hand (sleeve, nails, rings from the wardrobe) in the scene's room; "
+                                "the screen stays solid green so the real page goes in, never an AI screen"},
+               "composite": r["composite"], "in_hand": r["in_hand"], "refs": r["refs"], "first_frame": r["first_frame"],
+               "prompt": r["prompt"], "prompt_path": r["prompt_path"], "request": r["request"],
+               "request_path": r["request_path"], "notes": r["notes"], "rules": PHONE_WAN_RULES,
+               "estimate": {"credits": cost, "usd": round(cost * prices.CREDIT_USD, 2), "billing": billing,
+                            "note": "inside the ad's Stop 1 budget (estimate counts a [phone in-hand] beat as this "
+                                    "Wan take)"},
+               "fallback": ("the old green-screen path still works if Wan fails twice: build_phone_hold_prompt -> "
+                            "render_clip -> phone_composite (it reads more 2D: keep it short)")}
+        if not r["composite"]:
+            ok, reason = db.check(member, s, cost)
+            out.update(ready=False, dry_run=True, budget_ok=ok, budget_reason=reason)
+            nxt = [f"make the start-frame still: make_image {json.dumps({k: v for k, v in mi.items() if k != 'prompt'})} "
+                   "with still.prompt (look at it: her hand, the room, phone big, the WHOLE screen solid green and "
+                   "uncovered)", f"save it to {r['green_still']} (or pass green_still=<path>)",
+                   "call build_phone_wan again with the same arguments: it composites the real screen in and renders "
+                   "(dry_run first)"]
+            out["next"] = nxt
+            if not _dry(dry_run):
+                return {**out, "error": "refused", "dry_run": False,
+                        "reason": f"no green-screen start frame yet ({r['green_still']}): nothing was sent"}
+            return out
+        imgs = [x["path"] for x in r["refs"]] if md == "r2v" else None
+        rr = _render_clip(member, h, s, clip_id, r["prompt"], pw.MODEL, n, pw.RESOLUTION, "9:16", imgs, None, None, 0,
+                          r["first_frame"] or "", False, dry_run, reroll, "", 0, {"audio": False})
+        spent = rr.pop("_spent", 0)
+        out.update(ready=True, render=rr, dry_run=bool(rr.get("dry_run")))
+        if spent:
+            out["_spent"] = spent
+        if "error" in rr:
+            out.update(error=rr["error"], reason=rr.get("reason"))
+            return out
+        if rr.get("dry_run"):
+            out["next"] = [f"open {r['in_hand']} and look (her hand, screen sharp and right); then call again with "
+                           f"dry_run=false (one paid {n} s take: {cost} cr)"]
+        else:
+            tid = rr.get("submitted") or rr.get("task_id")
+            out["next"] = [f"task_status task_id={tid}, then download it to {pathlib.Path(r['dir']) / 'phone-wan.mp4'}",
+                           "frames on it and check the screen text frame by frame against screen_elements (name "
+                           "spelled right, nothing invented, no price unless real)",
+                           "text garbled? build_phone_wan mode=i2v reroll=true (the composite becomes the first frame)",
+                           "in the EDL: its own mute clip or a cover, <= 5 s; plain lanczos scale only, never AI-upscale"]
+        return out
+    return await _call(ctx, "build_phone_wan", fn)
 
 
 async def deflash(ctx: Context, video: str, out: str = "", report_only: bool = False) -> dict[str, Any]:
@@ -2286,12 +2420,28 @@ LOCAL_TOOLS = [
                    "keyboard -> quantity (qty) -> Add to cart -> cart drawer -> Checkout -> Place order -> Order "
                    "confirmed, with touch dots; ~7-8 s (secs rescales it, durations={step: s} per step). No price or "
                    "review count unless you pass them. Shown on a built-in phone mock, your green-screen hand still "
-                   "(plate; corners or auto), or full_screen=true. mode=in_hand: the same flow keyed onto a rendered "
-                   "take of the character holding a green-screen phone (take=; without it you get the steps: "
+                   "(plate; corners or auto), or full_screen=true. For her own hand on the phone ([phone in-hand]) "
+                   "use build_phone_wan (the default: Wan renders hand + phone + the real screen together). "
+                   "mode=in_hand (fallback, reads more 2D): the same flow keyed onto a rendered take of the "
+                   "character holding a green-screen phone (take=; without it you get the steps: "
                    "build_phone_hold_prompt -> render_clip -> this). mode=page: the old typing-only page (screens=[PNG] "
                    "skips Chrome). pack=<id> uses a brand pack's page (list_packs). Canvas from edl_path or w/h/fps. "
                    "Never let the video model show a phone screen: cut to this when the character orders."),
-    (phone_composite, "Lay a screen recording (phone_insert flow) into a take where the character holds a phone with "
+    (build_phone_wan, "THE [phone in-hand] insert (the default): the character's own hand, the phone and the REAL "
+                      "product page rendered together on Wan 3.0 from references, so the finger really taps and the "
+                      "screen sits in the room's light. Steps (all free but the render): 1) the real page as a flat "
+                      "PNG (headless Chrome; pack=<id> or brand/product/text/options..., cart=true adds the cart "
+                      "screen; or screen=<your PNG>); 2) returns still.prompt + still.make_image for a start frame of "
+                      "HER hand (hand= sleeve, nails, rings) holding a phone with a solid green screen in the scene's "
+                      "room (room_ref, face_ref): make it with make_image (provider hermes/kie/openai/manual) and save "
+                      "it to still.save_to; 3) call again: the screen is keyed into that still -> 'phone in hand "
+                      "product page'; 4) Wan 3.0 reference-to-video (refs: that still + the flat screen), a "
+                      "PHONE_SCREEN paragraph naming every UI element, 'Do not invent any other website', one tap, "
+                      "silent, 720p, <= 5 s (secs); writes prompt.txt + request.json and renders through render_clip "
+                      "(same budget + ledger: ~16 cr/s, 5 s = 80 cr, inside Stop 1). dry_run defaults to true. "
+                      "mode=i2v: the composite as the first frame (fallback when r2v garbles the screen text). Never "
+                      "AI-upscale the insert; no price unless real."),
+    (phone_composite, "Fallback for [phone in-hand] (build_phone_wan is the default). Lay a screen recording (phone_insert flow) into a take where the character holds a phone with "
                       "a solid green screen (build_phone_hold_prompt + render_clip): finds and tracks the screen "
                       "(or corners=[[x,y] tl, tr, br, bl]), ffmpeg chromakey limited to the screen, edge spill "
                       "removed, perspective warp, soft blur + glare to sit in the shot; keeps the take's audio. at = "

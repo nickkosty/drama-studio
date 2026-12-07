@@ -6,7 +6,7 @@ times, frame grabs, a sync-safe cut, a lip-sync check, caption burn). Never hand
 judge a cut you haven't looked at.
 
 Tool names below are the local MCP tools; on a hosted server the same steps run with the kit
-(`python -m drama_kit words|speech|frames|pack|cut|sync|cues|burn|phone|deflash|voice|roomtone|check`). Every tool returns absolute file paths: open
+(`python -m drama_kit words|speech|frames|pack|cut|sync|cues|burn|phone|phone-wan|deflash|voice|roomtone|check`). Every tool returns absolute file paths: open
 the images and look at them.
 
 Folder: `ads/<slug>/` with `SCRIPT.md`, `clips/`, `edit/`, `qc/`, `out/`.
@@ -89,7 +89,11 @@ edl_path=ads/<slug>/edit/edl.json` (or brand=... product=... photo=...; kit: `py
   Chrome renders it (no Chrome = `mode=page screens=[your screenshot]`). No price or review count unless real.
 - On a clean built-in phone mock, your green-screen hand still (`plate=`, screen found or `corners`), or
   `full_screen=true`.
-- `[phone in-hand]` = her own hands: `build_phone_hold_prompt` -> `render_clip` (one paid take, in the estimate) ->
+- `[phone in-hand]` = her own hand on her phone: `build_phone_wan` (the default). Wan 3.0 renders the hand, the phone
+  and the REAL page together from refs (a green-screen start frame of her hand in the room with the page keyed in +
+  the flat page PNG), one tap, silent, 720p, <= 5 s, ~80 cr in the estimate. Splice it with a plain lanczos scale,
+  never an AI upscale; check the screen text frame by frame (garbled: `mode=i2v`).
+- Fallback (`[phone in-hand green]`, reads more 2D): `build_phone_hold_prompt` -> `render_clip` ->
   `phone_composite take=<that take> screen=<the flow's -screen.mp4>` keys the green screen and lays the order in.
 - In the EDL: its own `mute` clip, or a `cover` on the clip where she says she's ordering (her line keeps playing).
   Open frames: name spelled right, right color and quantity.

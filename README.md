@@ -300,7 +300,7 @@ then restart your client, or re-add it with the command above.
 | `build_character_prompt` | Face lock as a candid phone photo in the character's own place (pass `setting`), then profile, outfit, full body or sheet from it | free |
 | `build_room_prompt` | Empty room master + derived angles | free |
 | `build_video_prompt` | Take prompt from one script beat + character/room notes, model + duration + warnings | free |
-| `build_phone_hold_prompt` | Prompt for a `[phone in-hand]` take: the character holds a phone with a solid green screen | free |
+| `build_phone_hold_prompt` | Fallback for `[phone in-hand]`: prompt for a take where the character holds a phone with a solid green screen (then `phone_composite`) | free |
 | `make_image` | Reference still: `provider=hermes` (your AI app's own image tool, e.g. ChatGPT plan) / `kie` / `openai` / `manual` (prompt + steps for any image app) | hermes + manual free / kie + openai paid (your key) |
 | `kie_image` | Alias of `make_image provider=kie` | paid (your key) |
 | `render_clip` | One video take on Kie, any model id, returns `task_id` | paid (your key) |
@@ -324,7 +324,8 @@ transcribed for the first 6 min + last 2 min (configurable), with a smaller mode
 | `captions` | Burn caption cues at 1080 by 1920 | free |
 | `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
 | `phone_insert` | Phone order as one screen recording: pick the color, type the name, quantity, Add to cart, cart, Checkout, Place order, Order confirmed (headless Chrome, no invented price), on a phone mock, your green-screen hand still or full screen; `mode=in_hand` keys it onto a green-screen take; `pack=<id>` = a brand pack's page | free |
-| `phone_composite` | Key a take's green phone screen and lay the order recording in (tracked, perspective, blur + glare match) | free |
+| `build_phone_wan` | **The `[phone in-hand]` insert (default)**: her own hand, the phone and the REAL product page rendered together on Wan 3.0 from refs. Renders the real page PNG (+ cart), gives the prompt for a green-screen start frame of her hand in the scene's room (make it with `make_image`), keys the page into it, then Wan reference-to-video with that still + the flat page (prompt names every UI element, "Do not invent any other website", one tap, silent, 720p, <= 5 s); `mode=i2v` = the composite as first frame if the text garbles. Renders through `render_clip`'s budget + ledger | free build / ~80 credits per 5 s take (your key) |
+| `phone_composite` | Fallback for `[phone in-hand]`: key a take's green phone screen and lay the order recording in (tracked, perspective, blur + glare match) | free |
 | `deflash` | Find and replace 1-3 frame stray flashes at cuts (same length, audio untouched) | free |
 | `voice_clip` | Clean 6-9 s calm voice reference for one character from a take (word boundaries, denoised, normalised) | free |
 | `roomtone` | Fill dead digital-silence gaps with the takes' own room tone | free |
