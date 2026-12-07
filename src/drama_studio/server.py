@@ -75,7 +75,7 @@ load a brand's facts, offer, rules and real product photos into the project for 
 (e.g. "Set me up with the Tulas pack"); the story stays theirs. Free tools: start_here, my_style,
 list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_phone_hold_prompt,
 caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, sfx, captions,
-review_pack, download (local paths, need ffmpeg). A [phone in-hand] beat = build_phone_wan (her hand + phone + the real
+review_pack, hook_check, download (local paths, need ffmpeg). A [phone in-hand] beat = build_phone_wan (her hand + phone + the real
 page rendered together on Wan from refs; the render goes through the same budget as render_clip). You edit the video yourself like a human editor (drama://guide/editing,
 prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
 cut yourself the same way (drama://guide/review, prompt review_video): frame sheets, transcript vs script, sync, a
@@ -357,7 +357,12 @@ STAGES = [
      "the smallest fix each, fix every BLOCKER/MAJOR (re-cut, trim, insert, or re-render one take: dry_run first, inside "
      "the budget), make v2 and review again. No API key needed.", "tools": ["local_kit"], "agent_led": True,
      "needs_key": False, "member_stop": False, "read": ["drama://guide/review", "drama://guide/editing"]},
-    {"stage": "captions", "do": "Word times (kit words) -> caption_cues -> kit burn at 1080 by 1920.",
+    {"stage": "captions", "do": "Word times (kit words) -> caption_cues -> kit burn at 1080 by 1920. Burn on the "
+     "final mix but pass the cut before music as the timing audio (kit burn --align-audio edit/clean.mp4): each "
+     "caption is lined up with the words actually spoken, so it appears on the exact frame the line starts "
+     "(install the aligner once: pip install 'drama-studio[align]'; without it captions can show up to 0.4 s early "
+     "or late). Making several hook versions of one ad? Run kit hook on them: each must open on a visibly "
+     "different first frame.",
      "tools": ["caption_cues", "local_kit"], "member_stop": False},
     {"stage": "final", "do": "final_check (local; kit `check`) on the final: fix every FAIL; spot-check captions at 5+ "
      "timestamps, review pack on the final, budget status; send the final with spend vs budget (Stop 3).",
@@ -376,7 +381,7 @@ for _st in STAGES:
     _st["do"] = _st["do"].replace("{STYLE}", SETUP_PACK + SETUP_STYLE)
 
 LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "sfx", "captions", "review_pack", "download",
-                    "phone_insert", "phone_composite", "deflash", "voice_clip", "roomtone", "final_check"]
+                    "phone_insert", "phone_composite", "deflash", "voice_clip", "roomtone", "final_check", "hook_check"]
 
 
 def _stages():
@@ -396,7 +401,7 @@ def _stages():
                                                                  "phone_insert", "phone_composite", "deflash", "roomtone",
                                                                  "music", "sfx"],
                 "review": ["review_pack", "frames", "words", "sync_check", "cut", "final_check"],
-                "captions": ["words", "captions"]}.get(st["stage"], [])
+                "captions": ["words", "captions", "hook_check"]}.get(st["stage"], [])
             st["tools"] = list(dict.fromkeys(st["tools"]))
         if st["stage"] == "setup":
             st["do"] = ("Make the project folder (FACTS.md + ads/<slug>/), fill FACTS from drama://templates/facts "
@@ -421,7 +426,13 @@ def _stages():
                         "at}] or the sfx tool). The voices always stay on top.")
         elif st["stage"] == "captions":
             st["do"] = ("Word times (words tool) -> caption_cues with the script -> save cues.json -> captions (burn "
-                        "at 1080 by 1920) -> frames at 5+ caption times and look (not covering the product).")
+                        "at 1080 by 1920, align_audio=<edit/clean.mp4>, the cut before music) -> frames at 5+ caption "
+                        "times and look (not covering the product). captions lines each caption up with the words "
+                        "actually spoken, so it appears on the exact frame the line starts; that needs the aligner "
+                        "installed once (pip install 'drama-studio[align]'), otherwise captions can show up to 0.4 s "
+                        "early or late and the result says so. Making several hook versions of one ad? hook_check "
+                        "them: each must open on a visibly different first frame, or the platform may treat them "
+                        "as one ad.")
         out.append(st)
     return out
 
@@ -525,6 +536,11 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
                 out["transcription"] = {"faster_whisper": False, "note": WHISPER_HINT + ". Without it breakdown_ad "
                                         "and words give speech spans (where sound is), not the words: you read the "
                                         "frames' captions or transcribe yourself."}
+            from .kit.drama_kit import align as _al
+            if not _al.available():
+                out["caption_timing"] = {"aligner": False, "note": "captions still work, but their timing comes "
+                                         "from the transcriber and can be 0.1-0.4 s early or late. For captions "
+                                         "on the exact frame each line starts: " + _al.HINT}
         missing = [] if out["keys"]["kie"] else ["kie"]   # OpenAI is optional (make_image provider=openai only)
         if missing and is_local():
             out["note"] = (f"no {' / '.join(ENV_KEY[k] for k in missing)} set: free tools, the edit tools and "
@@ -1869,13 +1885,31 @@ async def list_music(ctx: Context) -> dict[str, Any]:
 
 @mcp.tool(description="Caption cues from word timings: words=[{w, s, e}] (seconds, from faster-whisper or any "
           "transcriber) + the script text for spelling and speakers. 2-4 words per cue, breaks on punctuation, gaps "
-          "and speaker changes (never two speakers in one cue), none under 0.7 s. Save the result as cues.json and burn it locally: python -m drama_kit burn <video> cues.json <out>. Free.")
-async def caption_cues(ctx: Context, words: list[dict[str, Any]], script_text: str = "") -> dict[str, Any]:
+          "and speaker changes (never two speakers in one cue), none under 0.7 s. Transcriber word times run "
+          "0.1-0.4 s early or late, so (local) pass video=<the cut, before music> and each cue's text is "
+          "forced-aligned to that audio and snapped to its frame grid (needs the optional aligner: pip install "
+          "'drama-studio[align]'; without it the times stay as given and `timing.note` says so). report=true lists "
+          "every cue's shift. Save the result as cues.json and burn it locally: python -m drama_kit burn <video> "
+          "cues.json <out>. Free.")
+async def caption_cues(ctx: Context, words: list[dict[str, Any]], script_text: str = "", video: str = "",
+                       align: bool = True, report: bool = False) -> dict[str, Any]:
     def fn(member, h):
         ws = [{"w": str(w.get("w", "")), "s": float(w["s"]), "e": float(w["e"])} for w in words if w.get("w")]
         if not ws:
             raise ValueError("words is empty: pass [{w, s, e}, ...]")
         c = cues_mod.cues(ws, script_text or None)
+        if video and is_local():
+            from .kit.drama_kit import align as al
+            r = al.align(c, str(_file(video, "video")), report=report) if align else al.fallback(
+                c["cues"], al.video_fps(str(_file(video, "video"))), "alignment off (align=false): whisper times, "
+                "snapped to the frame grid", report)
+            c = {"cues": r["cues"], "timing": r["align"]}
+        elif video:
+            c["timing"] = {"mode": "transcriber", "note": "alignment runs on your machine: python -m drama_kit cues "
+                           "words.json --script SCRIPT.md --video edit/clean.mp4 (or the kit `align` command)"}
+        elif is_local():
+            c["timing"] = {"mode": "transcriber", "note": "pass video=<edit/clean.mp4> for frame-accurate times "
+                           "(the captions tool also aligns before burning)"}
         c["count"] = len(c["cues"])
         c["next"] = ("captions video=<edit/clean.mp4> out=<out/final.mp4> cues=<these cues>" if is_local() else
                      "save as cues.json, then: python -m drama_kit burn edit/clean.mp4 cues.json out/final.mp4")
@@ -1896,8 +1930,10 @@ def kit_files():
 async def local_kit(ctx: Context, include_files: bool = True) -> dict[str, Any]:
     def fn(member, h):
         out = {"install": ["Install ffmpeg.", "Write every entry of `files` to <project>/<path> exactly as named.",
-                           "Optional: pip install pillow faster-whisper.", "Run: python -m drama_kit --help"],
-               "commands": ["cut", "sync", "words", "speech", "frames", "cues", "music", "burn", "pack", "upload", "download"],
+                           "Optional: pip install pillow faster-whisper; for frame-accurate captions also pip "
+                           "install 'torch<2.9' 'torchaudio<2.9' (forced alignment).", "Run: python -m drama_kit --help"],
+               "commands": ["cut", "sync", "words", "speech", "frames", "cues", "align", "music", "burn", "hook", "pack",
+                            "upload", "download"],
                "editing_guide": "drama://guide/editing (your AI edits the video; the kit does the precise parts)",
                "recipes_md": _read(KIT / "recipes.md")}
         if include_files:
@@ -1955,7 +1991,8 @@ async def sync_check(ctx: Context, video: str) -> dict[str, Any]:
 
 
 async def captions(ctx: Context, video: str, out: str, cues: list[dict[str, Any]] | None = None, cues_path: str = "",
-                   y: float = 0.72, font_path: str = "", font_name: str = "TikTok Sans") -> dict[str, Any]:
+                   y: float = 0.72, font_path: str = "", font_name: str = "TikTok Sans", align: bool = True,
+                   align_audio: str = "", report: bool = False) -> dict[str, Any]:
     def fn(member, h):
         src = _file(video, "video")
         if cues:
@@ -1967,7 +2004,8 @@ async def captions(ctx: Context, video: str, out: str, cues: list[dict[str, Any]
         dest = pathlib.Path(out).expanduser()
         dest.parent.mkdir(parents=True, exist_ok=True)
         r = _kit()[2].burn(str(src), str(cj), str(dest), y,
-                           str(_file(font_path, "font_path")) if font_path else None, font_name)
+                           str(_file(font_path, "font_path")) if font_path else None, font_name, align,
+                           str(_file(align_audio, "align_audio")) if align_audio else None, report)
         r["out"] = str(pathlib.Path(r["out"]).resolve())
         r["next"] = (f"frames video={r['out']} times=[5+ caption times] and look (words match, not covering the "
                      "product), then review_pack on the final")
@@ -2361,6 +2399,15 @@ async def roomtone(ctx: Context, video: str, out: str = "", tone_from: str = "",
     return await _call(ctx, "roomtone", fn)
 
 
+async def hook_check(ctx: Context, videos: list[str], secs: list[float] | None = None,
+                     max_bits: float = 40.0) -> dict[str, Any]:
+    def fn(member, h):
+        if not videos or len(videos) < 2:
+            raise ValueError("pass videos=[2 or more hook variations] (local paths)")
+        return _prod_mod("hook_check").check([str(_file(v, "video")) for v in videos], secs or None, max_bits)
+    return await _call(ctx, "hook_check", fn)
+
+
 async def final_check(ctx: Context, video: str, cues_path: str = "", caption_y: float | None = None,
                       edit: str = "") -> dict[str, Any]:
     def fn(member, h):
@@ -2411,7 +2458,11 @@ LOCAL_TOOLS = [
           "Free."),
     (captions, "Burn caption cues into a video at 1080 by 1920 (local paths), posting size (~30 MB/min). cues: "
                "[{at, end, text}] from caption_cues, or cues_path to a saved cues.json ({cues: [...]} or a plain list). "
-               "Needs ffmpeg. Free."),
+               "Before burning, each cue's text is forced-aligned to the audio so it appears on the frame its first "
+               "word is spoken (align_audio=<the cut before music> is best, else the video's own audio) and snapped "
+               "to the frame grid; needs the optional aligner (pip install 'drama-studio[align]'), without it the "
+               "times stay as given and `timing.note` says so; align=false skips it; report=true lists each cue's "
+               "shift. The cues actually burned are saved as <out>.cues.json. Needs ffmpeg. Free."),
     (review_pack, "Frame-by-frame review pack of a video (local path): contact sheets per window + a reviewer "
                   "checklist; pass script_path / facts_path / words_path to include them. Returns the sheet paths: "
                   "open them and look. Needs ffmpeg. Free."),
@@ -2463,6 +2514,12 @@ lines of the same speaker are joined with tiny gaps unless concat=false) for ONE
                   "frozen frames, flash frames left at cuts, audio dropouts, captions (cues_path: none too short or "
                   "past the end; caption_y inside the safe zone), sync_check summary when edit=<clean.mp4 from cut>. "
                   "Returns PASS/WARN/FAIL lines + a verdict. Still review by eye after."),
+    (hook_check, "Near-duplicate check for hook variations, before uploading 2+ versions of one ad: compares the "
+                 "videos' frames at secs (default 0.3, 1.0, 2.0 s) pairwise and flags pairs that open on "
+                 "near-identical frames (ad platforms can group near-duplicate ads and serve them as one, so each "
+                 "variation should open on a visibly different first frame: angle, who is in frame, setting). "
+                 "Per pair: bits that differ out of 256 per frame (0 = same picture, ~128 = unrelated); mean <= "
+                 "max_bits (40) = TOO SIMILAR. Needs ffmpeg. Free."),
     (download, "Save a rendered result URL (task_status / make_image) to a local file before it expires. Free."),
 ]
 

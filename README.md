@@ -305,7 +305,7 @@ then restart your client, or re-add it with the command above.
 | `kie_image` | Alias of `make_image provider=kie` | paid (your key) |
 | `render_clip` | One video take on Kie, any model id, returns `task_id` | paid (your key) |
 | `task_status` | Poll a Kie task, settle the ledger, return the result URL | free |
-| `caption_cues` | Script text + word timings -> 2-4 word caption cues | free |
+| `caption_cues` | Script text + word timings -> 2-4 word caption cues; pass `video` and each cue is lined up with the words actually spoken (frame-accurate, needs the `[align]` extra) | free |
 | `words` | Word times per clip (faster-whisper when installed) or speech spans (ffmpeg silencedetect) | free |
 
 Optional transcription (word-level transcripts): install with the `[transcribe]` extra, which adds faster-whisper and
@@ -313,6 +313,12 @@ pins `av<18` (PyAV 19 removed an argument faster-whisper uses):
 `uvx --refresh-package drama-studio --with "av<18" --from "drama-studio[transcribe] @ git+https://github.com/nickkosty/drama-studio" drama-studio`.
 If transcription fails at runtime, breakdowns still finish with speech spans and a clear note. Very long ads are
 transcribed for the first 6 min + last 2 min (configurable), with a smaller model over 10 min.
+
+Optional frame-accurate captions: transcriber word times run 0.1-0.4 s early or late, so captions can show up before
+the line is said. The `[align]` extra (torch + torchaudio, CPU is fine; the first use downloads a ~1.2 GB speech
+model) lines each caption's own words up with the cut's audio and puts it on the exact frame the line starts:
+`--from "drama-studio[transcribe,align] @ git+https://github.com/nickkosty/drama-studio"`. Without it captions still
+burn, on the transcriber's times, and the result says so.
 | `frames` | PNG stills for your AI to look at: given times, every cut of a cut, or every in/out of an EDL | free |
 | `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS); `cover` inserts over a line; removes stray flash frames and fills dead silence with room tone | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |
@@ -321,7 +327,8 @@ transcribed for the first 6 min + last 2 min (configurable), with a smaller mode
 | `make_music` | Optional: a music bed made for this ad (instrumental, from your AI's description of the story) on your Kie key; 2 takes, both measured, the one whose swell lands on the payoff is picked | ~12 credits |
 | `make_sfx` | Optional: one short sound effect (door slam, glass, a phone buzz) on your Kie key | ~2.5 credits (3 in the ledger) |
 | `sfx` | Place sound effects at timestamps under and around the dialogue (ducked under lines, -14 LUFS) | free |
-| `captions` | Burn caption cues at 1080 by 1920 | free |
+| `captions` | Burn caption cues at 1080 by 1920; each cue starts on the frame its first word is spoken (`align_audio` = the cut before music; `report=true` lists every cue's shift) | free |
+| `hook_check` | Several hook versions of one ad? Flags pairs that open on near-identical frames (platforms can treat those as one ad), so each opens visibly different | free |
 | `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
 | `phone_insert` | Phone order as one screen recording: pick the color, type the name, quantity, Add to cart, cart, Checkout, Place order, Order confirmed (headless Chrome, no invented price), on a phone mock, your green-screen hand still or full screen; `mode=in_hand` keys it onto a green-screen take; `pack=<id>` = a brand pack's page | free |
 | `build_phone_wan` | **The `[phone in-hand]` insert (default)**: her own hand, the phone and the REAL product page rendered together on Wan 3.0 from refs. Renders the real page PNG (+ cart), gives the prompt for a green-screen start frame of her hand in the scene's room (make it with `make_image`), keys the page into it, then Wan reference-to-video with that still + the flat page (prompt names every UI element, "Do not invent any other website", one tap, silent, 720p, <= 5 s); `mode=i2v` = the composite as first frame if the text garbles. Renders through `render_clip`'s budget + ledger | free build / ~80 credits per 5 s take (your key) |
@@ -339,7 +346,7 @@ transcribed for the first 6 min + last 2 min (configurable), with a smaller mode
 `drama://kit/files`, `drama://kit/file/{name}`.
 
 ### Editing and review
-Your AI edits like a human editor: it reads the timings, looks at the frames, picks every cut with a reason (`edit/edl.json`), and the tools do the precise parts (`words`, `frames`, `cut`, `sync_check`, `music`, `sfx`, `captions`; its own ffmpeg from `drama://kit/recipes` for anything extra). Guide: `drama://guide/editing`.
+Your AI edits like a human editor: it reads the timings, looks at the frames, picks every cut with a reason (`edit/edl.json`), and the tools do the precise parts (`words`, `frames`, `cut`, `sync_check`, `music`, `sfx`, `captions`, `hook_check`; its own ffmpeg from `drama://kit/recipes` for anything extra). Guide: `drama://guide/editing`.
 
 Then it reviews like a senior editor checking a cut before it runs: your AI builds the review pack and
 opens every frame sheet, looks at the frames at every cut, reads the transcript against the script line by line,

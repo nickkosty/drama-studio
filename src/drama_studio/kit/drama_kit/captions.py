@@ -5,6 +5,9 @@ words:  faster-whisper (optional, `pip install faster-whisper`) on each clip or 
         each segment separately (whole-file times drift).
 cues:   script text matched onto the word times (spelling from the script, timing from whisper), 2-4 words per
         cue, breaks on punctuation and gaps, merged so none flashes under 0.7 s.
+timing: whisper word starts drift 0.1-0.4 s, so before burning each cue's text is forced-aligned to the cut's own
+        audio and snapped to the frame grid (align.py; optional `pip install 'drama-studio[align]'`). Without it the
+        cues keep whisper's times (snapped) and the result says so.
 burn:   TikTok-default look (white, thin dark outline, soft shadow, no box, one lane). Drawn at 1080 wide: a smaller
         cut is lanczos-scaled (a plain resize, not an AI upscale) in the same pass. Uses Pillow cards when
         installed, else the ffmpeg `subtitles` (libass) filter.
@@ -312,14 +315,41 @@ def _burn_ass(src, cue_list, out, y, font_name):
     return {"out": str(out), "size": f"{W}x{H}", "renderer": "libass"}
 
 
-def burn(src, cues_json, out, y=0.72, font_path=None, font_name="TikTok Sans"):
+def time_cues(cl, src, align=True, align_audio=None, report=False):
+    """Frame-accurate cue times before burning: forced alignment of each cue's text to the audio (align_audio, e.g.
+    the pre-music clean.mp4, else src) when the optional aligner is installed, snapped to src's frame grid. Without it
+    (or align=False) the cues keep their times, snapped to the grid, with a note. Never raises: captions always burn.
+    -> (cues, timing info)"""
+    from . import align as al
+    fps = al.video_fps(src)
+    if not align:
+        r = al.fallback(cl, fps, "alignment off (align=false): cue times used as given, snapped to the frame grid",
+                        report)
+    elif al.is_aligned(cl):
+        r = {"cues": cl, "align": {"mode": "forced", "note": "cues were already aligned (caption_cues with video)",
+                                   "total": len(cl), "fps": round(fps, 3)}}
+    else:
+        try:
+            r = al.align(cl, align_audio or src, fps=fps, report=report)
+        except Exception as e:  # noqa: BLE001 - never fail the caption step over timing
+            r = al.fallback(cl, fps, f"alignment step failed ({type(e).__name__}), cue times used as given", report)
+    return r["cues"], r["align"]
+
+
+def burn(src, cues_json, out, y=0.72, font_path=None, font_name="TikTok Sans", align=True, align_audio=None,
+         report=False):
+    """Burn cues into src. align=True: cue times are forced-aligned to the audio first (see time_cues); the cues
+    actually burned are saved next to out as <out>.cues.json."""
     d = json.loads(pathlib.Path(cues_json).read_text())
     cl = d.get("cues", []) if isinstance(d, dict) else d
+    cl, timing = time_cues(cl, src, align, align_audio, report)
     try:
         from PIL import Image, ImageDraw  # noqa: F401  (optional; a broken install falls back too)
         has_pil = True
     except Exception:  # noqa: BLE001
         has_pil = False
-    if has_pil:
-        return _burn_pil(src, cl, out, y, font_path)
-    return _burn_ass(src, cl, out, y, font_name)
+    r = _burn_pil(src, cl, out, y, font_path) if has_pil else _burn_ass(src, cl, out, y, font_name)
+    used = pathlib.Path(out).with_suffix(".cues.json")
+    used.write_text(json.dumps({"cues": cl}, indent=1))
+    r.update(timing=timing, cues_used=str(used.resolve()))
+    return r

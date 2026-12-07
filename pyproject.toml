@@ -19,6 +19,14 @@ transcribe = [
     "faster-whisper>=1.0",
     "av<18",   # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper calls
 ]
+# frame-accurate captions: forced alignment of the script text to the cut's own audio (wav2vec2 MMS_FA); first use
+# downloads a ~1.2 GB speech model. Without it captions keep the transcriber's word times.
+# <2.9: torchaudio 2.9 drops forced_align and the MMS_FA pipeline helpers this uses
+align = [
+    "torch>=2.1,<2.9",
+    "torchaudio>=2.1,<2.9",
+    "numpy",
+]
 
 [project.scripts]
 drama-studio = "drama_studio.__main__:main"

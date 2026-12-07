@@ -6,7 +6,12 @@
   words  <video> [out.words.json]              word times via faster-whisper (pip install faster-whisper)
   speech <video> [out.speech.json]             speech spans + silences via ffmpeg silencedetect (no transcriber needed)
   frames <video> [--at 1.2 3.4 ...] [--cuts] [--edl edl.json] [--outdir DIR]   PNG stills to look at
-  cues   <words.json> [--script SCRIPT.md] [out.json]   caption cues (2-4 words, none under 0.7 s)
+  cues   <words.json> [--script SCRIPT.md] [out.json] [--video clean.mp4] [--report]
+                                               caption cues (2-4 words, none under 0.7 s); with --video each cue is
+                                               forced-aligned to that audio + snapped to its frame grid
+  align  <video|audio> <cues.json> [out.json] [--fps 24] [--lead 0] [--report]
+                                               frame-accurate cue times: forced alignment of the cue text to the audio
+                                               (needs pip install 'drama-studio[align]'; else keeps times + says so)
   music  <clean.mp4> <song> <out.mp4> [--level -13] [--no-duck] [--fade-in 1.5] [--fade-out 1.5] [--start-at 0]
          [--section 2 9 --section 20 26] [--payoff-at 24]   music bed under the dialogue (before captions)
   music  <clean.mp4> <out.mp4> --preset story-ill-tell [--payoff-at 24]   a bundled track instead of your own
@@ -15,7 +20,12 @@
   takes  <take1.mp3> <take2.mp3> [--payoff-at 24 --video-s 40]   measure custom-bed takes, pick the best swell
   sfx    <clean.mp4> <out.mp4> --sfx slam.mp3 12.4 [--sfx glass.mp3 20.1] [--level -3] [--no-duck]
                                                sound effects at timestamps, under the dialogue
-  burn   <video> <cues.json> <out.mp4> [--y 0.72] [--font path.ttf]   burn captions at 1080 wide
+  burn   <video> <cues.json> <out.mp4> [--y 0.72] [--font path.ttf] [--align-audio clean.mp4] [--no-align] [--report]
+                                               burn captions at 1080 wide; cue times forced-aligned first when the
+                                               aligner is installed (use the pre-music cut as --align-audio)
+  hook   <a.mp4> <b.mp4> [c.mp4 ...] [--secs 0.3 1.0 2.0] [--max 40]
+                                               near-duplicate check of hook variations: flags pairs that open on
+                                               near-identical frames (exit 1 when any pair is too similar)
   pack   <video> [outdir] [--script SCRIPT.md] [--facts FACTS.md] [--words words.json]   frame-by-frame review pack
   phone  <out.mp4> --text Margaret [--brand B --product P --field-label L --option "Color: Gold" --photo img
          --price "$X" (only if real) --badge --note --sub] [--pack <id> | --template page.html] [--plate hand.png
@@ -79,6 +89,12 @@ def main(argv=None):
     s = sub.add_parser("frames"); s.add_argument("video", nargs="?"); s.add_argument("--at", nargs="*", type=float)
     s.add_argument("--cuts", action="store_true"); s.add_argument("--edl"); s.add_argument("--outdir")
     s = sub.add_parser("cues"); s.add_argument("words"); s.add_argument("out", nargs="?"); s.add_argument("--script")
+    s.add_argument("--video"); s.add_argument("--report", action="store_true")
+    s = sub.add_parser("align"); s.add_argument("video"); s.add_argument("cues"); s.add_argument("out", nargs="?")
+    s.add_argument("--fps", type=float); s.add_argument("--lead", type=float, default=0.0)
+    s.add_argument("--report", action="store_true")
+    s = sub.add_parser("hook"); s.add_argument("videos", nargs="+"); s.add_argument("--secs", nargs="+", type=float)
+    s.add_argument("--max", type=float, default=40.0)
     s = sub.add_parser("music"); s.add_argument("files", nargs="*", help="<video> <song> <out>, or <video> <out> with --preset")
     s.add_argument("--preset"); s.add_argument("--list", action="store_true"); s.add_argument("--payoff-at", type=float)
     s.add_argument("--level", type=float); s.add_argument("--no-duck", action="store_true")
@@ -92,6 +108,7 @@ def main(argv=None):
     s.add_argument("--level", type=float, default=-3.0); s.add_argument("--no-duck", action="store_true")
     s = sub.add_parser("burn"); s.add_argument("video"); s.add_argument("cues"); s.add_argument("out")
     s.add_argument("--y", type=float, default=0.72); s.add_argument("--font"); s.add_argument("--font-name", default="TikTok Sans")
+    s.add_argument("--align-audio"); s.add_argument("--no-align", action="store_true"); s.add_argument("--report", action="store_true")
     s = sub.add_parser("pack"); s.add_argument("video"); s.add_argument("outdir", nargs="?"); s.add_argument("--script")
     s.add_argument("--facts"); s.add_argument("--words"); s.add_argument("--fps", type=float, default=4.0); s.add_argument("--window", type=float, default=5.0)
     s = sub.add_parser("upload"); s.add_argument("file")
@@ -150,9 +167,29 @@ def main(argv=None):
         from . import captions
         ws = json.loads(pathlib.Path(a.words).read_text())["words"]
         c = captions.cues(ws, rd(a.script))
+        timing = None
+        if a.video:
+            from . import align
+            t = align.align(c, a.video, report=a.report)
+            c, timing = {"cues": t["cues"]}, t["align"]
         out = pathlib.Path(a.out) if a.out else pathlib.Path(a.words).with_name("cues.json")
         out.write_text(json.dumps(c, indent=1))
         r = {"out": str(out), "cues": len(c["cues"]), "preview": c["cues"][:6]}
+        if timing:
+            r["timing"] = timing
+    elif a.cmd == "align":
+        from . import align
+        out = a.out or str(pathlib.Path(a.cues).with_name(pathlib.Path(a.cues).stem + ".aligned.json"))
+        r = align.align_file(a.video, a.cues, out, fps=a.fps, lead=a.lead, report=a.report)
+        print(r.get("note", ""), file=sys.stderr)
+    elif a.cmd == "hook":
+        from . import hook_check
+        r = hook_check.check(a.videos, a.secs or hook_check.SECS, a.max)
+        for p in r["pairs"]:
+            print(f"{p['verdict']:11s} {p.get('mean_bits', '-')!s:>5} bits  {pathlib.Path(p['a']).name}  vs  "
+                  f"{pathlib.Path(p['b']).name}", file=sys.stderr)
+        print(json.dumps(r, indent=1, default=str))
+        return 1 if r["too_similar"] else 0
     elif a.cmd == "music":
         from . import music
         if a.list:
@@ -173,7 +210,8 @@ def main(argv=None):
         r = music.place_sfx(a.video, a.out, [{"path": f, "at": float(t)} for f, t in a.sfx], a.level, not a.no_duck)
     elif a.cmd == "burn":
         from . import captions
-        r = captions.burn(a.video, a.cues, a.out, a.y, a.font, a.font_name)
+        r = captions.burn(a.video, a.cues, a.out, a.y, a.font, a.font_name, not a.no_align, a.align_audio, a.report)
+        print(r["timing"].get("note", ""), file=sys.stderr)
     elif a.cmd == "pack":
         from . import review_pack
         outdir = a.outdir or str(pathlib.Path(a.video).parent / f"pack-{pathlib.Path(a.video).stem}")
