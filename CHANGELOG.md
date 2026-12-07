@@ -2,6 +2,25 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.9.1
+
+- Phone orders look real: `[phone in-hand]` is now one Wan 3.0 take where her own hand, the phone and the real
+  product page are rendered together from references, and her thumb taps Add to cart (`build_phone_wan`, 720p, 5 s,
+  about 80 credits inside your budget). The old green-screen composite stays as `[phone in-hand green]`.
+- Voiceover: a `[vo NAME]` line becomes a VO take: Wan renders the shots and speaks the narration in that character's
+  own voice from their voice clip (`build_vo_prompt`). The edit can lay a take's narration over other footage.
+- Optional ElevenLabs (your own account and key, saved in `drama-studio setup`): `voice_clone` a character from their
+  calm lines, `voiceover provider=elevenlabs` for clean narration, and a voice swap that puts the cloned voice on a
+  take with the timing unchanged. Billed on your ElevenLabs plan, never your Kie budget.
+- Captions land on the frame the word starts (forced alignment with the optional `[align]` extra; falls back to the
+  old timing with a note).
+- `preflight` (free) checks every take before you pay: refs in the right order, the same voice clip per character in
+  every take, faces and product photos attached, dark windows at night, takes not too long. Every dry run shows it.
+- `final_check` now flags words cut off at an edit, dead air after a hard cut, script lines missing from the
+  captions and lines not heard.
+- `hook_check` flags hook variations that open on near-identical frames (ad platforms can serve those as one ad).
+- Fix: page screenshots no longer show a stray second status bar at the bottom.
+
 ## 0.9.0
 
 - Works for any product now, not only jewelry. `research_product` spots the category (pet, skincare, supplement,
