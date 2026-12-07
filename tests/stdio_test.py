@@ -236,13 +236,15 @@ def keys_cli_checks(tmp):
     (kh / "keys.env").write_text(f"KIE_API_KEY=test-file-kie-3333\n{GONE.upper()}_API_KEY={OLD_KEY}\n")
     r = cli(kh, "keys")
     line = r.stdout.strip()
-    ok(r.returncode == 0 and line.startswith("Keys: kie set, openai missing, scrapecreators missing")
-       and line.count(",") == 2, "keys: kie, openai, scrapecreators (optional); old extra key line ignored", line[:70])
+    ok(r.returncode == 0 and line.startswith("Keys: kie set, openai missing, scrapecreators missing, elevenlabs missing")
+       and line.count(",") == 3, "keys: kie, openai, scrapecreators + elevenlabs (optional); old extra key line ignored",
+       line[:90])
     r = cli(kh, "setup", stdin="\ntest-file-openai-4444\ntest-file-sc-5555\n")
     out = r.stdout + r.stderr
     ok(r.returncode == 0 and "KIE_API_KEY" in out and "OPENAI_API_KEY" in out and "SCRAPECREATORS_API_KEY" in out
-       and "optional" in out and out.count("[saved]") + out.count("[not set]") == 3 and GONE not in out.lower()
-       and "test-file-sc-5555" not in out, "setup prompts for kie, openai and the optional scrapecreators key (hidden)",
+       and "ELEVENLABS_API_KEY" in out and "optional" in out and out.count("[saved]") + out.count("[not set]") == 4
+       and GONE not in out.lower() and "test-file-sc-5555" not in out,
+       "setup prompts for kie, openai and the optional scrapecreators + elevenlabs keys (hidden)",
        out.strip().splitlines()[-1][:70])
     saved = (kh / "keys.env").read_text()
     ok("KIE_API_KEY=test-file-kie-3333" in saved and "OPENAI_API_KEY=test-file-openai-4444" in saved

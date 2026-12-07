@@ -6,6 +6,8 @@ Script format (markdown is fine):
   Action lines are plain sentences.
   NAME: spoken line               NAME (quietly): line  also works
   VO: narration line              (VO / Narrator / Voiceover)
+  [vo NAME] narration line        a named voiceover: NAME narrates off screen in their own voice (a VO take:
+                                  one Wan take that renders the shots and speaks the lines from NAME's voice clip)
   On screen: TEXT CARD
 Tags in [brackets] on a BEAT header are optional: a model key from engine/prices.py (seedance, wan, ...),
 [pilot] marks the pilot take, [Ns] forces the clip length, [480p]/[720p] forces resolution.
@@ -16,6 +18,7 @@ SPEAKER = re.compile(r"^([A-Z][\w .'-]{0,30}?)(?:\s*\(.*?\))?:\s*(.+)$")
 BEAT = re.compile(r"^(?:#+\s*)?BEAT\s*([\w.-]+)\s*[:.\-]?\s*(.*)$", re.I)
 TAG = re.compile(r"\[([^\]]+)\]")
 VO_NAMES = ("vo", "narrator", "voiceover", "v.o.", "voice over")
+VO_LINE = re.compile(r"^\[\s*(?:vo|v\.o\.|voiceover)\s+([A-Za-z][\w .'-]{0,30}?)\s*\]\s*:?\s*(.+)$", re.I)
 
 
 def parse_script(text):
@@ -39,6 +42,11 @@ def parse_script(text):
             if km:
                 meta[km.group(1).strip().lower()] = km.group(2).strip()
             continue
+        vm = VO_LINE.match(line)
+        if vm:   # [vo NAME] line: named narration ('narrator', never 'speaker': nobody on screen says it)
+            who, said = vm.group(1).strip().upper(), vm.group(2).strip()
+            cur["items"].append({"kind": "vo", "narrator": who, "text": said, "raw": f"{who} (VO): {said}"})
+            continue
         sm = SPEAKER.match(line)
         if line.lower().startswith("on screen"):
             cur["items"].append({"kind": "card", "text": line.split(":", 1)[-1].strip(), "raw": line})
@@ -50,6 +58,21 @@ def parse_script(text):
         else:
             cur["items"].append({"kind": "act", "text": line, "raw": line})
     return meta, beats
+
+
+def vo_lines(beat):
+    """The beat's named narration lines ([vo NAME]): a beat with any of them is a VO take."""
+    return [it for it in beat["items"] if it["kind"] == "vo" and it.get("narrator")]
+
+
+VO_WPS = 2.3          # calm narration pace that shipped (2.3-2.6 words/s); slower reads as grief, faster as an ad
+VO_WPS_MAX = 2.6
+VO_BREATH = 1.5       # room before the first word and after the last
+
+
+def vo_seconds(words):
+    """Take length a narration needs: words at ~2.3 words/s + breathing room."""
+    return words / VO_WPS + VO_BREATH
 
 
 def parse_facts(text):

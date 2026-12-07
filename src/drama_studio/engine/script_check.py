@@ -6,6 +6,8 @@ Checks (FAIL blocks Stop 1, WARN is for the script-doctor pass):
   non-event    action lines that are only looks/pauses/silence don't count as action (WARN)
   long line    a spoken line over 14 words (keep lines short) (WARN)
   narration    max 2 VO lines before the close, each <= 25 words, never in the first beat (FAIL)
+  VO take      a beat with `[vo NAME]` lines: narration at ~2.3-2.6 words/s must fit the take ([Ns] tag) and should
+               stay under ~15 s (narration bleeds viewers when it runs long) (WARN); no dialogue in the same beat
   beat length  a beat over ~30 s can't be one video take: split it (WARN)
   ad hook      the first spoken line names the brand/product/offer = sounds like an ad (FAIL)
   close        last beat must say the brand + the offer + where to buy (link/below/tap) (FAIL);
@@ -14,7 +16,7 @@ Checks (FAIL blocks Stop 1, WARN is for the script-doctor pass):
 Brand, product words and offer phrases come from the member's FACTS.md.
 """
 import re
-from .scriptfmt import contains_phrase, parse_facts, parse_script, split_list
+from .scriptfmt import VO_WPS, VO_WPS_MAX, contains_phrase, parse_facts, parse_script, split_list, vo_lines, vo_seconds
 
 WPS, ACTION_S = 2.4, 1.5
 NON_EVENT = re.compile(
@@ -83,8 +85,22 @@ def check(script_text, facts_text=""):
         if run > 6:
             fails.append(f"talk run: {run} lines with no action in {b['name']}, from \"{run_start}\"")
         forced = next((int(t[:-1]) for t in b["tags"] if t.endswith("s") and t[:-1].isdigit()), None)
+        named = vo_lines(b)
+        if named:   # a VO take: the narration sets its length
+            words = sum(len(it["text"].split()) for it in named)
+            need = vo_seconds(words)
+            secs = max(secs, need)
+            if forced and words > forced * VO_WPS_MAX:
+                warns.append(f"{b['name']} narration is {words} words: at {VO_WPS}-{VO_WPS_MAX} words/s it needs "
+                             f"~{need:.0f}s but the take is [{forced}s]: cut words or raise the tag")
+            elif not forced and need > 15:
+                warns.append(f"{b['name']} narration needs ~{need:.0f}s: VO takes hold best up to ~15 s and narration "
+                             "bleeds viewers when it runs long; cut words or split it into two VO beats")
+            if any(it["kind"] == "say" for it in b["items"]):
+                warns.append(f"{b['name']} mixes [vo] narration and dialogue: put the narration in its own beat (a VO "
+                             "take has nobody speaking on screen)")
         if forced:   # [Ns] on the BEAT header = the take length the writer chose
-            if secs > forced + 2:
+            if secs > forced + 2 and not named:
                 warns.append(f"{b['name']} is tagged [{forced}s] but its lines need ~{secs:.0f}s: raise the tag or cut")
             secs = float(forced)
         if secs > 30:

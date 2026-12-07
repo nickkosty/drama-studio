@@ -1,16 +1,21 @@
 """Local provider keys: saved once with `drama-studio setup` (hidden prompt) to ~/.drama-studio/keys.env (chmod 600).
 
-Env vars (KIE_API_KEY, OPENAI_API_KEY, SCRAPECREATORS_API_KEY) still work and win over the file.
+Env vars (KIE_API_KEY, OPENAI_API_KEY, SCRAPECREATORS_API_KEY, ELEVENLABS_API_KEY) still work and win over the file.
 Keys are read fresh on every call, so a key added later works without restarting the MCP client.
 """
 import getpass, os, pathlib
 
-NAMES = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY", "scrapecreators": "SCRAPECREATORS_API_KEY"}
+NAMES = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY", "scrapecreators": "SCRAPECREATORS_API_KEY",
+         "elevenlabs": "ELEVENLABS_API_KEY"}
 LABELS = {"kie": "Kie.ai (renders, Kie images)  https://kie.ai/api-key",
           "openai": "OpenAI (optional, OpenAI images)  https://platform.openai.com/api-keys",
           "scrapecreators": ("ScrapeCreators (optional, cheap: competitor ads from the Meta Ad Library, ~1 credit per "
-                             "30 ads; free path = paste Ad Library links)  https://scrapecreators.com")}
-ALIASES = {"scrapecreators": ("SCRAPE_CREATORS_API_KEY",)}   # other spellings people already have in their env
+                             "30 ads; free path = paste Ad Library links)  https://scrapecreators.com"),
+          "elevenlabs": ("ElevenLabs (optional: cloned-voice narration + fixing a close's voice; needs a paid plan, "
+                         "Starter or higher, and a key with Voices read+write, Text to Speech and Speech to Speech "
+                         "permissions; the default VO take needs no extra account)  "
+                         "https://elevenlabs.io/app/settings/api-keys")}
+ALIASES = {"scrapecreators": ("SCRAPE_CREATORS_API_KEY",), "elevenlabs": ("XI_API_KEY",)}   # other spellings people already have in their env
 SETUP_CMD = "uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup"
 
 

@@ -37,7 +37,8 @@ def _read(p):
 
 _MODE = {"local": False}
 LOCAL_MEMBER = "local"
-ENV_KEY = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY", "scrapecreators": "SCRAPECREATORS_API_KEY"}
+ENV_KEY = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY", "scrapecreators": "SCRAPECREATORS_API_KEY",
+           "elevenlabs": "ELEVENLABS_API_KEY"}
 
 
 def is_local():
@@ -51,7 +52,7 @@ first (free): research_product, competitors + scrape_ads (competitor ads by bran
 X-ScrapeCreators-Key, or free URLs + paste), find_stories, breakdown_ad (runs locally), research_digest, then the ideas
 loop (generate_ideas -> save_ideas -> review_ideas: the member picks with buttons), import_results for their past
 results, remix_plan, originality_check; every member ends up with their own story. Brand packs (list_packs, use_pack) load a brand's facts, offer, rules and real product
-photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_phone_hold_prompt, caption_cues, local_kit, task_status,
+photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_vo_prompt, build_phone_hold_prompt, caption_cues, local_kit, task_status,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
 X-OpenAI-Key), render_clip, and the optional make_music (custom bed) / make_sfx (sound effects) (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
@@ -73,7 +74,7 @@ import_results for their past results, remix_plan, originality_check, so every m
 not a copy of one ad. Brand packs (list_packs, use_pack)
 load a brand's facts, offer, rules and real product photos into the project for members who make ads for that brand
 (e.g. "Set me up with the Tulas pack"); the story stays theirs. Free tools: start_here, my_style,
-list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_phone_hold_prompt,
+list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_vo_prompt, build_phone_hold_prompt,
 caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, sfx, captions,
 review_pack, download (local paths, need ffmpeg). You edit the video yourself like a human editor (drama://guide/editing,
 prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
@@ -106,7 +107,7 @@ def _bearer(h):
     return a[7:].strip() if a.lower().startswith("bearer ") else ""
 
 
-SECRET_HEADERS = ("x-kie-key", "x-openai-key", "x-scrapecreators-key")
+SECRET_HEADERS = ("x-kie-key", "x-openai-key", "x-scrapecreators-key", "x-elevenlabs-key")
 
 
 def _secrets(h):
@@ -160,7 +161,7 @@ def _local_headers():
     """Local mode: provider keys from the env (the MCP client's env block), shaped like the hosted headers."""
     from . import keys
     return {"x-kie-key": keys.get("kie"), "x-openai-key": keys.get("openai"),
-            "x-scrapecreators-key": keys.get("scrapecreators")}
+            "x-scrapecreators-key": keys.get("scrapecreators"), "x-elevenlabs-key": keys.get("elevenlabs")}
 
 
 def _missing(prov):
@@ -319,7 +320,9 @@ STAGES = [
      "read": ["drama://templates/script", "drama://examples/script"]},
     {"stage": "stop1", "do": "estimate -> show every spoken line + the budget -> member says yes -> budget approve "
      "member_confirmed=true. Music: the bundled presets are free; if the member wants music made just for this ad, "
-     "add custom_music=true (one bed, 2 takes) and sfx=<how many sound effects> so it is inside the one budget.", "tools": ["estimate", "budget"], "member_stop": True},
+     "add custom_music=true (one bed, 2 takes) and sfx=<how many sound effects> so it is inside the one budget. "
+     "[vo NAME] beats are priced as Wan VO takes; vo_provider=elevenlabs shows the ElevenLabs characters as a "
+     "separate line on the member's own plan (never in the Kie budget).", "tools": ["estimate", "budget"], "member_stop": True},
     {"stage": "refs", "do": "Per character (build_character_prompt with setting = their own place and moment = what they "
      "feel and do): face lock as a candid phone photo in that place, then profile + headless outfit plate from it; "
      "per room (build_room_prompt): one empty master + angles; real product photos (a brand pack has them). Render "
@@ -333,8 +336,10 @@ STAGES = [
     {"stage": "stop2", "do": "Member watches the pilot: render the rest / fix voices / fix faces / stop.", "tools": [],
      "member_stop": True},
     {"stage": "render", "do": "Submit the remaining takes, poll each task; re-roll BLOCKERs inside the budget. A "
-     "[phone in-hand] beat is one green-screen take (build_phone_hold_prompt).",
-     "tools": ["build_video_prompt", "build_phone_hold_prompt", "render_clip", "task_status", "budget"],
+     "[phone in-hand] beat is one green-screen take (build_phone_hold_prompt). A [vo NAME] beat is one VO take "
+     "(build_vo_prompt: Wan speaks the narration from NAME's voice clip, 720p).",
+     "tools": ["build_video_prompt", "build_vo_prompt", "build_phone_hold_prompt", "render_clip", "task_status",
+               "budget"],
      "member_stop": False},
     {"stage": "edit", "do": "Your AI edits it; the tools do the precise parts. Follow drama://guide/editing: word times "
      "per clip, look at frame sheets, decide every in/out with a one-line reason in edit/edl.json, kit cut -> clean.mp4, "
@@ -385,7 +390,7 @@ def _stages():
             st["tools"] = [t for t in st["tools"] if t != "local_kit"] + {
                 "setup": ["list_models", "list_packs", "use_pack"], "edit": ["words", "review_pack", "cut", "sync_check", "frames",
                                                                  "phone_insert", "phone_composite", "deflash", "roomtone",
-                                                                 "music", "sfx"],
+                                                                 "music", "sfx", "voiceover"],
                 "review": ["review_pack", "frames", "words", "sync_check", "cut", "final_check"],
                 "captions": ["words", "captions"]}.get(st["stage"], [])
             st["tools"] = list(dict.fromkeys(st["tools"]))
@@ -444,6 +449,9 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
                     "terminal (hidden prompt)." if is_local() else
                     "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, optional "
                     "X-OpenAI-Key)."),
+                   ("Voiceover: dialogue holds the fights; a [vo NAME] VO take (one Wan take that speaks the "
+                    "narration in NAME's own voice from their voice clip) is for backstory and time skips. Keep "
+                    "narration short: it bleeds viewers when it runs long."),
                    "Models are your choice: list_models shows the recommended ones (what works well today), or pass "
                    "any model id your provider supports (unknown ids need your price before a live run).",
                    ("Reference stills: make_image with provider hermes (your AI app's own image tool, e.g. Hermes on "
@@ -461,7 +469,12 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
                              "drama://examples/facts", "drama://kit/recipes", "drama://kit/files"]}
         out["optional_keys"] = {"scrapecreators": bool((h.get("x-scrapecreators-key") or "").strip()),
                                 "note": "optional: competitor ads via scrape_ads source=meta (~1 credit per 30 ads); "
-                                        "free path = Meta Ad Library URLs + paste (source=manual)"}
+                                        "free path = Meta Ad Library URLs + paste (source=manual)",
+                                "elevenlabs": bool((h.get("x-elevenlabs-key") or "").strip()),
+                                "elevenlabs_note": ("optional (local): voice_clone + voiceover provider=elevenlabs "
+                                                    "for cleaner narration over any footage or fixing a close's "
+                                                    "voice; needs the member's own paid ElevenLabs plan (Starter+). "
+                                                    "The default VO take needs no extra account.")}
         if stage:
             st = stage.strip().lower()
             if st not in names:
@@ -734,19 +747,23 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "", ref
           "Models are your choice (defaults are suggestions; any id works). For ids not in the price table pass "
           "credits_per_second={model_id: credits per second} or those takes show cost unknown. Optional audio "
           "lines: custom_music=true adds one custom music bed (make_music, ~12 cr for 2 takes; presets stay free), "
-          "sfx=<n> adds n sound effects (make_sfx, 3 cr each in the ledger).")
+          "sfx=<n> adds n sound effects (make_sfx, 3 cr each in the ledger). `[vo NAME]` beats are VO takes: one Wan "
+          "3.0 take at vo_resolution (720p) sized from the narration (~2.3 words/s + breathing room). "
+          "vo_provider=elevenlabs (optional, the member's own ElevenLabs account) adds a separate line with the "
+          "ElevenLabs characters, billed on their plan, never in the Kie budget.")
 async def estimate(ctx: Context, script_text: str, slug: str = "", resolution: str = "480p",
                    dialogue_model: str = "seedance-2.5", insert_model: str = "wan-3.0", close_model: str = "wan-3.0",
                    reroll_pct: float = 25, pad_ref_video: bool = True, upscale: bool = False,
                    max_take: int = 15, line_s: float = 2.8,
                    credits_per_second: dict[str, float] | None = None, custom_music: bool = False,
-                   sfx: int = 0) -> dict[str, Any]:
+                   sfx: int = 0, vo_provider: str = "wan", vo_resolution: str = "720p") -> dict[str, Any]:
     def fn(member, h):
-        if resolution not in RES:
+        if resolution not in RES or vo_resolution not in RES:
             raise ValueError(f"resolution must be one of {RES}")
         e = est_mod.estimate(script_text, resolution=resolution, dialogue_model=dialogue_model, insert_model=insert_model,
                              close_model=close_model, reroll_pct=reroll_pct, pad_ref_video=pad_ref_video, upscale=upscale, max_take=max_take, line_s=line_s,
-                             credits_per_second=credits_per_second, custom_music=bool(custom_music), sfx=int(sfx or 0))
+                             credits_per_second=credits_per_second, custom_music=bool(custom_music), sfx=int(sfx or 0),
+                             vo_provider=str(vo_provider or "wan").strip().lower(), vo_resolution=vo_resolution)
         meta, beats = parse_script(script_text)
         s = db.slugify(slug or meta.get("slug") or meta.get("title") or "")
         e["slug"] = s
@@ -889,6 +906,28 @@ async def build_phone_hold_prompt(ctx: Context, name: str, view: str = "over_sho
         time_of_day, hand))
 
 
+@mcp.tool(description="Prompt for a VO (voiceover) take from ONE script beat with `[vo NAME] line` narration: one Wan 3.0 "
+          "720p take (~15 s best, up to ~27 s) that renders 2-5 b-roll shots from the beat's action lines AND speaks "
+          "the narration in NAME's own voice from their voice clip (Audio1), nobody on screen talking. Format: header "
+          "(N-second vertical 9:16 photorealistic iPhone drama footage; flashback=true adds 'a memory: slightly softer "
+          "and warmer'), REFERENCES (Image1 room plate, ImageN character sheets, product photos, Audio1 the voice), "
+          "timed SHOTS, NARRATION, AUDIO (room tone, narration only, no music, no captions, hard cuts). characters: "
+          "[{name, age, look, wardrobe, sheet_ref (or face_ref), outfit_ref, voice_ref}]; the narrator's voice_ref is "
+          "REQUIRED (make it with voice_clip from a dialogue take first; it warns clearly when missing). Duration "
+          "from the narration (~2.3-2.6 words/s + breathing room); warns when the words don't fit. Returns the "
+          "prompt, `render_clip` args in REFERENCES order and a silent companion (same shots, audio off). "
+          "provider=elevenlabs: the take renders without narration and the member's own ElevenLabs voice reads it "
+          "in the edit (voiceover). Free.")
+async def build_vo_prompt(ctx: Context, beat_text: str, characters: list[dict[str, Any]] | None = None,
+                          narrator: str = "", room: str = "", room_ref: str = "", product_refs: list[Any] | None = None,
+                          time_of_day: str = "", moment: str = "", duration: int = 0, flashback: bool = False,
+                          model: str = "", provider: str = "wan", sound: str = "", extra: str = "",
+                          voice_ref: str = "") -> dict[str, Any]:
+    return await _call(ctx, "build_vo_prompt", lambda m, h: builders.vo_prompt(
+        beat_text, characters, narrator, room, room_ref or None, product_refs, time_of_day, moment, duration or None,
+        bool(flashback), model or None, provider, sound, extra, voice_ref or None))
+
+
 def _final_prompt(prompt, n_imgs, n_auds, vids, pad, seedance):
     """Prompt sent to the model: adds the pad-ignore line; warns about attached refs the prompt never names."""
     out, warns = prompt.rstrip(), []
@@ -943,7 +982,8 @@ def _settle(member, key, entry):
 
 
 PROVIDERS = ("kie", "openai", "manual", "hermes")
-KEY_HEADER = {"kie": "X-Kie-Key", "openai": "X-OpenAI-Key", "scrapecreators": "X-ScrapeCreators-Key"}
+KEY_HEADER = {"kie": "X-Kie-Key", "openai": "X-OpenAI-Key", "scrapecreators": "X-ScrapeCreators-Key",
+              "elevenlabs": "X-ElevenLabs-Key"}
 
 
 def _manual_image(prompt, imgs, aspect_ratio):
@@ -1148,14 +1188,17 @@ async def kie_image(ctx: Context, slug: str, ref_id: str, prompt: str, model: st
           "audio_urls, video_urls or first_frame_url (exclusive); public URLs, or local file paths in local mode "
           "(uploaded to Kie's file host at the live run). dry_run defaults to true (plan + cost, no network). Live "
           "renders refuse without an approved budget, over budget, or for a clip already rendered unless "
-          "reroll=true. Returns task_id at once; poll task_status (pass task_id here to resume the same way).")
+          "reroll=true. Returns task_id at once; poll task_status (pass task_id here to resume the same way). VO take: "
+          "pass build_vo_prompt's render_clip args (wan-3.0, 720p, images in REFERENCES order, the narrator's voice "
+          "clip as audio_urls); audio=false renders a silent companion take.")
 async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", model: str = "seedance-2.5",
                       duration: int = 10, resolution: str = "480p", aspect_ratio: str = "9:16",
                       image_urls: list[str] | None = None, audio_urls: list[str] | None = None,
                       video_urls: list[str] | None = None, ref_video_seconds: float = 0, first_frame_url: str = "",
                       pad_ref_video: bool | str | None = "auto", dry_run: bool = True, reroll: bool = False,
                       task_id: str = "", credits_per_second: float = 0,
-                      extra_input: dict[str, Any] | None = None, pad_ref: bool | str | None = None) -> dict[str, Any]:
+                      extra_input: dict[str, Any] | None = None, pad_ref: bool | str | None = None,
+                      audio: bool = True) -> dict[str, Any]:
     def fn(member, h):
         key = (h.get("x-kie-key") or "").strip()
         if task_id:
@@ -1211,7 +1254,8 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
                 "duration": dur, "aspect_ratio": aspect_ratio, "prompt_chars": len(final), "image_urls": imgs,
                 "audio_urls": auds, "video_urls": vids, "first_frame_url": first, "pad_ref_video": pad,
                 "pad_url": pad_url, "pad_ref": f"@Video{len(vids) + 1}" if pad else None, "prompt": final, "credits": cost, "billing": note,
-                "usd": None if cost is None else round(cost * prices.CREDIT_USD, 2), "extra_input": extra_input or {}}
+                "usd": None if cost is None else round(cost * prices.CREDIT_USD, 2), "extra_input": extra_input or {},
+                "audio": audio not in (False, "false", "False", 0)}
         if _dry(dry_run):
             out = {"dry_run": True, "plan": plan, "budget_ok": ok, "budget_reason": reason, "kie_key_present": bool(key),
                    "already_rendered": bool(prior), "budget": db.budget_status(member, slug),
@@ -1249,10 +1293,11 @@ async def render_clip(ctx: Context, slug: str, clip_id: str, prompt: str = "", m
         entry = db.reserve(member, slug, "video", cost, clip=clip_id, model=mk or api,
                            extra={"reroll": bool(reroll), "seconds": dur, "resolution": res})
         inp = {"prompt": final, "duration": dur, "aspect_ratio": aspect_ratio}
+        snd = audio not in (False, "false", "False", 0)   # audio=false: a silent companion take
         if m and m["family"] == "seedance":
-            inp.update(resolution=res, generate_audio=True)
+            inp.update(resolution=res, generate_audio=snd)
         elif m:
-            inp.update(resolution=res.upper(), audio=True)
+            inp.update(resolution=res.upper(), audio=snd)
         else:
             inp["resolution"] = res
         if first:
@@ -2213,6 +2258,32 @@ async def voice_clip(ctx: Context, video: str, out: str, words_path: str = "", t
     return await _call(ctx, "voice_clip", fn)
 
 
+def _el_missing():
+    return _missing("elevenlabs") + (" ElevenLabs is optional: the default VO take (build_vo_prompt) needs no extra "
+                                     "account.")
+
+
+async def voice_clone(ctx: Context, name: str, audio_paths: list[str], project_dir: str = "", description: str = "",
+                      remove_background_noise: bool = False, dry_run: bool = True, member_confirmed: bool = False,
+                      reclone: bool = False) -> dict[str, Any]:
+    from . import voiceover as vo_mod
+    return await _call(ctx, "voice_clone", lambda m, h: vo_mod.clone(
+        (h.get("x-elevenlabs-key") or "").strip(), _el_missing(), name, audio_paths, project_dir, description,
+        remove_background_noise, dry_run, member_confirmed, reclone))
+
+
+async def voiceover(ctx: Context, provider: str = "wan", name: str = "", voice_id: str = "", text: str = "",
+                    take: str = "", out: str = "", project_dir: str = "", speed: float = 0.82, model_id: str = "",
+                    language_code: str = "en", output_format: str = "mp3_44100_128",
+                    remove_background_noise: bool = False, swap: bool = True, dry_run: bool = True,
+                    member_confirmed: bool = False) -> dict[str, Any]:
+    from . import voiceover as vo_mod
+    return await _call(ctx, "voiceover", lambda m, h: vo_mod.voiceover(
+        (h.get("x-elevenlabs-key") or "").strip(), _el_missing(), provider, name, voice_id, text, take, out,
+        project_dir, speed, model_id, language_code, output_format, remove_background_noise, swap, dry_run,
+        member_confirmed))
+
+
 async def roomtone(ctx: Context, video: str, out: str = "", tone_from: str = "", words_path: str = "",
                    tone_only_secs: float = 0) -> dict[str, Any]:
     def fn(member, h):
@@ -2249,7 +2320,9 @@ LOCAL_TOOLS = [
              "file paths. Needs ffmpeg. Free."),
     (cut, "Sync-safe cut of your clips from an edl.json (local paths; src paths relative to the EDL): one ffmpeg graph, "
           "video and audio trimmed together, -14 LUFS. Per clip `cover` lays an insert's picture (e.g. phone_insert) "
-          "over the clip while its audio keeps playing. Then deflash=true replaces 1-3 frame stray flashes at cuts "
+          "over the clip while its audio keeps playing; per clip `audio` {src, in} plays another file's sound under "
+          "the clip's picture (a VO take's narration over other footage); top-level `vo` [{src, at, duck_db}] lays "
+          "a narration track over the cut with the takes ducked under it. Then deflash=true replaces 1-3 frame stray flashes at cuts "
           "and roomtone=true fills dead digital-silence gaps with the takes' own room tone (each only when found). "
           "Writes clean.mp4 (or out) + a timeline log for sync_check. Template: drama://templates/edl. Needs ffmpeg. "
           "Free."),
@@ -2306,6 +2379,21 @@ lines of the same speaker are joined with tiny gaps unless concat=false) for ONE
                  "light denoise, loudness-normalised mono wav. words_path = the take's words.json (else faster-whisper "
                  "or speech spans); text = that character's line(s) from the script and/or within=[[s, e]] picks the "
                  "speaker. Bind the wav as the same voice slot in every take so the voice never drifts."),
+    (voice_clone, "OPTIONAL ElevenLabs route (the member's own ElevenLabs account; the default VO take needs none). "
+                  "Instant voice clone of ONE character from their clean on-screen lines (voice_clip outputs: calm "
+                  "lines, not crying; 30 s-2 min is best). Saves the voice_id per character in "
+                  "<project_dir>/voices/elevenlabs.json. Needs a paid ElevenLabs plan (Starter or higher) and a key "
+                  "(drama-studio setup) with Voices read+write. Billed on their ElevenLabs plan, never Kie credits. "
+                  "dry_run=true by default; live needs member_confirmed=true."),
+    (voiceover, "Narration in a character's own voice. provider=wan (default): returns the VO-take steps (a [vo NAME] "
+                "beat -> build_vo_prompt -> render_clip: Wan speaks it from the voice clip, no extra account). "
+                "provider=elevenlabs (optional, the member's own account, voice_clone first): text= -> text to speech "
+                "(eleven_turbo_v2_5, language_code en, speed 0.82 default, 0.7-1.2) saved as mp3/wav in the project, "
+                "laid in the EDL top-level `vo` list over chosen segments (the takes and music duck under it); or "
+                "take=<video> -> speech to speech (eleven_english_sts_v2): the take's spoken audio in the cloned "
+                "voice, same timing so lip sync holds, swapped back onto the take (fixes a Wan close that came out "
+                "in a different voice). Billed in characters / audio length on their ElevenLabs plan, never Kie "
+                "credits; dry_run=true shows the character count, live needs member_confirmed=true."),
     (roomtone, "Fill dead digital-silence gaps (muted inserts, silent clips, hard cuts) with matched low room tone "
                "sampled from the takes' own quietest steady stretch (phase-randomised, so no creak or knock repeats). "
                "Video copied, same length. tone_only_secs=N writes just a room-tone wav. `cut` runs it by default."),

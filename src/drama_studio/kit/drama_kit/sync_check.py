@@ -71,9 +71,13 @@ def check(clean):
                     errs.append((_diff(f, c), o))
             if errs:
                 offs.append(round(min(errs, key=lambda x: (round(x[0], 3), abs(x[1])))[1], 2))  # ties (static shots) -> 0
-        a = _env(m["src"], m["in"], d)
-        b = _env(clean, m["start"], d)
-        lag = _lag(a, b) if a and b and max(a) > 50 else None
+        under_vo = any(v["at"] < m["end"] and v["at"] + v["dur"] > m["start"] for v in log.get("vo") or [])
+        if m.get("audio_from") or under_vo:   # sound from another file / a narration track: picture check only
+            lag = None
+        else:
+            a = _env(m["src"], m["in"], d)
+            b = _env(clean, m["start"], d)
+            lag = _lag(a, b) if a and b and max(a) > 50 else None
         tol = 1.0 / fps + 0.005           # +-1 frame is match noise (static shots, frame snapping), not drift
         ok = all(abs(o) <= tol for o in offs) and (lag is None or abs(lag) <= tol)
         row = {"id": m.get("id"), "start": m["start"], "end": m["end"], "vid_off": [f"{o:+.2f}" for o in offs],
