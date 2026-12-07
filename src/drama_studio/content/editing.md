@@ -191,13 +191,29 @@ Then caption the music version (`captions video=edit/clean-music.mp4 ...`).
    `start` in `clean.mp4.log.json` when the cut has silent inserts.
 2. Cues: `caption_cues words=[...] script_text=<SCRIPT.md>`: spelling from the script, timing from the words, 2-4
    words per cue, none under 0.7 s. Fix any cue that reads wrong before burning.
-3. Burn: `captions video=edit/clean.mp4 out=out/final.mp4 cues=[...]` (1080 by 1920, one lane, lanczos scale).
-4. `frames video=out/final.mp4 times=[...]` at 5+ caption times: the words match what is heard, nothing covers the
+3. Burn on the music version, timed on the cut before music: `captions video=edit/clean-music.mp4
+   out=out/final.mp4 cues=[...] align_audio=edit/clean.mp4` (1080 by 1920, one lane, lanczos scale). Kit:
+   `python -m drama_kit burn edit/clean-music.mp4 edit/cues.json out/final.mp4 --align-audio edit/clean.mp4`.
+4. Timing: the transcriber's word times run 0.1-0.4 s early or late, and a caption that shows up before the line is
+   said looks wrong. So before burning, each caption's own words are lined up with the audio (its neighbours'
+   words help, so it can't grab the next line) and it starts on the exact frame its first word starts, stays up
+   at least 0.7 s, and ends when the next one starts. The music is left out of the timing audio so it can't blur
+   where words begin. This needs the aligner installed once (`pip install 'drama-studio[align]'`; first use
+   downloads a ~1.2 GB speech model). Without it the captions still burn, on the transcriber's times, and
+   `timing.note` says so. `report=true` (kit `--report`) lists how far each caption moved; a cue the aligner can't
+   match (a hum, a gasp) keeps its old time and is listed under `kept`: look at those frames yourself. The captions
+   actually burned are saved as `out/final.cues.json`: pass that file to `final_check`.
+5. `frames video=out/final.mp4 times=[...]` at 5+ caption times: the words match what is heard, nothing covers the
    product or a screen being read (move only those cues, `y=`).
+6. Several hook versions of one ad? `hook_check videos=[out/hook-a.mp4, out/hook-b.mp4, ...]` (kit:
+   `python -m drama_kit hook a.mp4 b.mp4 ...`). Ad platforms can group ads that open on the same picture and serve
+   them as one, so each version must open on a visibly different first frame (another angle, who is in frame, the
+   setting, the first action). It compares the frames at 0.3, 1.0 and 2.0 s and flags TOO SIMILAR pairs: change
+   the opening of one of them and check again.
 
 ## 11. Final check list
-Run `final_check video=out/final.mp4 cues_path=edit/cues.json caption_y=0.72 edit=edit/clean.mp4` (kit:
-`python -m drama_kit check out/final.mp4 --cues edit/cues.json --caption-y 0.72 --edit edit/clean.mp4`): size, 9:16,
+Run `final_check video=out/final.mp4 cues_path=out/final.cues.json caption_y=0.72 edit=edit/clean.mp4` (kit:
+`python -m drama_kit check out/final.mp4 --cues out/final.cues.json --caption-y 0.72 --edit edit/clean.mp4`): size, 9:16,
 fps, duration, loudness (-14 LUFS) and true peak, black and frozen frames, flash frames left at cuts, audio dropouts,
 captions (none too short or past the end, lane inside the safe zone) and the sync summary, as PASS/WARN/FAIL lines.
 Fix every FAIL, look at every WARN. Then by eye:
@@ -206,7 +222,8 @@ Fix every FAIL, look at every WARN. Then by eye:
 - [ ] Resolution 1080x1920: `ffprobe -v error -show_entries stream=width,height -of csv=p=0 out/final.mp4`.
 - [ ] Loudness about -14 LUFS: `ffmpeg -nostdin -i out/final.mp4 -af loudnorm=print_format=summary -f null -`
       (Input Integrated).
-- [ ] Captions match the heard words and never cover the product.
+- [ ] Captions match the heard words, appear on the frame each line starts, and never cover the product.
+- [ ] Hook versions of one ad open on visibly different frames (`hook_check` PASS).
 - [ ] The hook's first 3 s are clean (no one fading into furniture); the close says brand + offer + where to buy.
 - [ ] Final reviewed with `drama://guide/review` (prompt `review_video`): no BLOCKER or MAJOR left in `qc/REVIEW.md`.
 
