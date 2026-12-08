@@ -15,7 +15,7 @@ Auth header: xi-api-key. Voice cloning needs a paid plan (Starter or higher); th
 Text to Speech + Speech to Speech (voice changer) permissions.
 Billing: text to speech is billed in characters on the member's plan; speech to speech by audio length.
 """
-import json, mimetypes, pathlib, urllib.error, urllib.parse, urllib.request, uuid
+import json, mimetypes, pathlib, urllib.error, urllib.parse, urllib.request, uuid, re
 
 API = "https://api.elevenlabs.io"
 TTS_MODEL = "eleven_turbo_v2_5"           # language_code=en: the multilingual model drifted accents
@@ -93,8 +93,21 @@ def check_speed(speed):
     return s
 
 
-def tts_body(text, model_id=TTS_MODEL, language_code=LANGUAGE, speed=SPEED, voice_settings=None):
+_TAG = re.compile(r"\[(?!pause\])[^\]]*\]", re.I)
+
+
+def strip_tags(text):
+    """Remove delivery/emotion tags ([quietly], [softly], [whispers], [sad]...) and keep [pause]. In production these
+    tags pushed cloned voices into a whisper or rasp, lowered the pitch and made the read quieter; the plain line on
+    the natural setting (stability 0.5) matched the on-camera voice better. Returns (clean_text, removed_tags)."""
+    tags = _TAG.findall(text or "")
+    return re.sub(r"\s{2,}", " ", _TAG.sub("", text or "")).strip(), tags
+
+
+def tts_body(text, model_id=TTS_MODEL, language_code=LANGUAGE, speed=SPEED, voice_settings=None, keep_tags=False):
     vs = {**(voice_settings or {}), "speed": check_speed(speed)}
+    if not keep_tags:
+        text, _ = strip_tags(text)
     body = {"text": text, "model_id": model_id or TTS_MODEL, "voice_settings": vs}
     if language_code:
         body["language_code"] = language_code
@@ -102,10 +115,10 @@ def tts_body(text, model_id=TTS_MODEL, language_code=LANGUAGE, speed=SPEED, voic
 
 
 def tts(key, voice_id, text, model_id=TTS_MODEL, language_code=LANGUAGE, speed=SPEED, output_format=OUTPUT,
-        voice_settings=None):
-    """Text to speech in the cloned voice. Returns audio bytes."""
+        voice_settings=None, keep_tags=False):
+    """Text to speech in the cloned voice. Delivery tags are stripped unless keep_tags. Returns audio bytes."""
     q = urllib.parse.urlencode({"output_format": output_format or OUTPUT})
-    body = tts_body(text, model_id, language_code, speed, voice_settings)
+    body = tts_body(text, model_id, language_code, speed, voice_settings, keep_tags)
     return _post(key, f"/v1/text-to-speech/{urllib.parse.quote(voice_id)}?{q}", json.dumps(body).encode(),
                  "application/json")
 

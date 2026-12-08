@@ -29,12 +29,16 @@ Pass 1, WATCHING (who, what, why):
 - the opening should make you wonder; flag any line there that explains the answer instead of letting you wonder;
 - an object or detail the camera or a line points at: do I get what it means that THIS person has or uses it right \
 now? If I'd ask "ok, so what's the significance?", flag it;
-- an action that wouldn't read on screen (a push with no contact, a feeling with no visible action).
+- an action that wouldn't read on screen (a push with no contact, a feeling with no visible action, an object slammed or \
+thrown that we never actually see), or one that couldn't physically happen in the room as described;
+- a jump to a new place, time or close-up with nothing said or shown to carry me there (where are we now, and why?).
 
 Pass 2, LISTENING (every spoken line, by ear):
 - a line that repeats or re-asks something just said or shown, even in other words or by another speaker or the \
 narrator (twice the same info = I check out);
 - a line that's odd for that person to say, or a judgment with no reason given: why would she put it that way?
+- a line whose job I can't tell: what is it telling me that matters to the story? If I'd ask "why is she telling me \
+this?", flag it;
 - one word or name said again and again across nearby lines until it sounds odd;
 - a sentence that's clumsy, tangled or ungrammatical out loud.
 
