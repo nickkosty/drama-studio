@@ -2,8 +2,8 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
-## Unreleased
-
+## 0.9.2
+- Close still must say the brand, the offer and where to buy (FAIL): an ad has to sell.
 - Music that sits under a story: `make_music` strips the words that turn Suno into a pirate/action orchestra
   ("dramatic", "epic", "cinematic", "powerful", "intense", "amplify the emotion", "orchestral") and says so in
   `style_notes`; describe instruments + key + bpm + dynamics instead. New default negative tags block drums,

@@ -778,7 +778,7 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "", ref
                     " (rewrite originality.results[].lines_to_rewrite)"]
                 r["ok"] = False
         r["text"] = sc_mod.render_text("SCRIPT", r)
-        r["next"] = ("fix every FAIL, then one script-doctor pass (drama://rules/concept-and-script), then estimate"
+        r["next"] = ("fix every FAIL, then story_check (cold-viewer questions) and one script-doctor pass (drama://rules/concept-and-script), then estimate"
                      if r["fails"] else "optional: story_check (cold-viewer questions) and a script-doctor pass on "
                      "the WARN lines you agree with (they are advice, not rules), then estimate for Stop 1")
         return r

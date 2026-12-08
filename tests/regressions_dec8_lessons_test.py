@@ -339,9 +339,10 @@ def test_rules():
     facts = "Brand: Velora\nOffer phrases: buy 2 get 1\n"
     r = sc.check(SCRIPT, facts)
     print("[script_check]\n" + sc.render_text("SCRIPT", r))
-    ok(r["ok"] and not r["fails"], "dec8 script_check: creative rules never FAIL", str(r["fails"]))
+    cf = [f for f in r["fails"] if not f.startswith("close:")]
+    ok(not cf, "dec8 script_check: creative rules never FAIL (only the close brand/offer/where-to-buy can)", str(r["fails"]))
     W = " | ".join(r["warns"])
-    ok("ad hook" in W and "talk run" in W and "close:" in W, "dec8 script_check: hook / talk run / close are WARN", W)
+    ok("ad hook" in W and "talk run" in W, "dec8 script_check: hook / talk run are WARN (close brand/offer/where stays FAIL: an ad must sell)", W)
     ok(any("narration" in n and "info only" in n for n in r["notes"]) and not any("narration" in w for w in r["warns"])
        and "advice" in r["advisory"], "dec8 script_check: narration length/count is a NOTE (info only)", str(r["notes"]))
     ok(not sc.check("no beats here")["ok"], "dec8 script_check: a script with no beats still FAILs (mechanical)")

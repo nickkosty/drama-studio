@@ -13,7 +13,7 @@ are patterns, not laws: a hook or structure that breaks one can still win, so th
                mechanical, the take would cut it off); over ~15 s is a NOTE; no dialogue in the same beat (WARN)
   beat length  a beat over ~30 s can't be one video take: split it (WARN)
   ad hook      the first spoken line names the brand/product/offer = may sound like an ad (WARN)
-  close        last beat says the brand + the offer + where to buy (link/below/tap) (WARN each);
+  close        last beat says the brand + the offer + where to buy (link/below/tap) (FAIL each: an ad must sell);
                no reason to buy now (WARN)
   hard words   4+ syllable words in dialogue (WARN): characters talk like the buyer, not smarter
 Brand, product words and offer phrases come from the member's FACTS.md.
@@ -119,14 +119,14 @@ def check(script_text, facts_text=""):
                          f"story lands: \"{said[0]['raw']}\"")
     close = " ".join(it["text"] for it in beats[-1]["items"])
     if brand and not contains_phrase(close, brand):
-        warns.append(f"close: last beat never says the brand ({brand})")
+        fails.append(f"close: last beat never says the brand ({brand})")
     if offer_phrases:
         if not any(contains_phrase(close, p) for p in offer_phrases):
-            warns.append("close: last beat never says the offer (" + " / ".join(offer_phrases) + ")")
+            fails.append("close: last beat never says the offer (" + " / ".join(offer_phrases) + ")")
     elif not GENERIC_OFFER.search(close):
-        warns.append("close: last beat never states an offer (add `Offer phrases:` to FACTS.md)")
+        fails.append("close: last beat never states an offer (add `Offer phrases:` to FACTS.md)")
     if not WHERE.search(close):
-        warns.append("close: last beat never says where to buy (link/below/tap)")
+        fails.append("close: last beat never says where to buy (link/below/tap)")
     if not URGENT.search(close):
         warns.append("close: no reason to buy now (true only: the offer, a dateless holiday nudge; never a calendar date)")
     for it in said:
