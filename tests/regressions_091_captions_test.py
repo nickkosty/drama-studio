@@ -144,10 +144,11 @@ def test_pure():
     ok(out[0]["at"] == 1.25 and out[1]["at"] == 2.0 and out[3]["at"] == 3.417, "finish: start on the word's frame",
        str([o["at"] for o in out]))
     ok(out[0]["end"] == 1.917 and out[0]["end"] <= out[1]["at"],
-       "finish: a cue ends at its last word + hold (>= 0.7 s up), before the next", str(out[:2]))
+       "finish: a cue ends at its last word + hold (0.1 s), before the next", str(out[:2]))
     ok(out[1]["end"] == out[2]["at"], "finish: a cue is cut where the next starts (never overlaps)", str(out[1:3]))
     ok(out[1]["end"] == 2.25 and out[2]["at"] == 2.25, "finish: a kept cue keeps its own start (snapped)", str(out))
-    ok(out[3]["end"] >= round(out[3]["at"] + 0.7 - FRAME, 3), "finish: a short last line stays up >= 0.7 s",
+    ok(out[3]["end"] == align.snap(4.0, FPS),
+       "finish: a short last line ends at its last word + 0.1 s (updated: no 0.7 s minimum)",
        str(out[3]))
     ok(all(on_grid(o["at"]) and on_grid(o["end"]) for o in out), "finish: every start/end on the 24 fps grid",
        str(out))

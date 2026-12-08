@@ -28,7 +28,7 @@ SECTIONS = [
     ("look", "Visual look", "- Settings: <e.g. lived-in homes, kitchens, cars; or offices, gyms>\n"
      "- Wardrobe: <e.g. everyday casual, muted colors>\n- Cast age range: <e.g. 30-50>"),
     ("music", "Music", "- Preset: <preset id from list_music, or empty>\n- Own file: <path to your own track, or empty>\n"
-     "- Level dB: <-13 default; lower = quieter bed>"),
+     "- Level dB: <empty = the bed is measured and set ~18 dB under the voices; or a number, lower = quieter>"),
     ("captions", "Captions style", "- <e.g. 2-4 words, white with black outline, lower third, no emojis>"),
     ("hooks_worked", "Hooks that worked FOR ME", ""),
     ("failed", "What failed FOR ME", ""),

@@ -14,7 +14,7 @@ pulls the newest commit on `main`. Anyone on an older version also sees an "upda
    ```bash
    cp CHANGELOG.md src/drama_studio/content/CHANGELOG.md
    ```
-4. **Run the 12 tests** (all must say PASS):
+4. **Run the 13 tests** (all must say PASS):
    ```bash
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/stdio_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/e2e_test.py
@@ -28,6 +28,7 @@ pulls the newest commit on `main`. Anyone on an older version also sees an "upda
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_091_captions_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_091_preflight_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_091_vo_test.py
+   env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_dec8_lessons_test.py
    ```
    The stdio test fails if the two version numbers or the two CHANGELOG copies don't match.
 5. **Commit and push** to `main`:

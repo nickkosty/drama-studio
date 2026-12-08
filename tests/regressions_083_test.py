@@ -92,8 +92,9 @@ def test_engine():
     ws = [{"w": "Mom", "s": 0.0, "e": 0.3}, {"w": "Who", "s": 0.5, "e": 0.7}, {"w": "is", "s": 0.7, "e": 0.8},
           {"w": "Sam", "s": 0.8, "e": 1.0}, {"w": "No", "s": 3.0, "e": 3.2}]
     c = cues_mod.cues(ws, "BEAT 1: x\nLEAH: Mom!\nMARK: Who is Sam?\nLEAH: No.")["cues"]
-    ok([x["speaker"] for x in c] == ["LEAH", "MARK", "LEAH"] and c[-1]["end"] - c[-1]["at"] >= 0.7 - 1e-6
-       and c[1]["end"] - c[1]["at"] >= 0.7 - 1e-6, "0.8.3 cues_speakers_min: never two speakers in a cue, min 0.7 s",
+    ok([x["speaker"] for x in c] == ["LEAH", "MARK", "LEAH"] and abs(c[-1]["end"] - 3.3) < 1e-6
+       and abs(c[1]["end"] - 1.1) < 1e-6,
+       "0.8.3 cues_speakers: never two speakers in a cue (updated: no 0.7 s minimum, on while spoken + 0.1 s)",
        str(c))
     m = packs.meta("tulas")
     labeled = [p for p in packs.photos("tulas") if p["labeled"]]

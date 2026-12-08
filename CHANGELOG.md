@@ -2,6 +2,34 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## Unreleased
+
+- Music that sits under a story: `make_music` strips the words that turn Suno into a pirate/action orchestra
+  ("dramatic", "epic", "cinematic", "powerful", "intense", "amplify the emotion", "orchestral") and says so in
+  `style_notes`; describe instruments + key + bpm + dynamics instead. New default negative tags block drums,
+  percussion, beat, vocals, choir, guitar, brass, horns, epic/heroic/adventure/action, orchestral hits, pirate, battle,
+  trailer, uplifting pop, corporate and electronic. `section=hook|backstory|fight|build|grief|together|cta` uses a
+  tested prompt; `list_music` shows them all (one cue per story section, silence on the reveal).
+- Music level: the bed is now measured and set ~18 dB under the voices (after the duck); 10 dB under was far too loud.
+  A quiet bed under the whole story is fine. `level_db=<n>` still sets it by hand.
+- Captions: a cue is on while its words are spoken (+0.1 s) and off in the pauses. No minimum length and no merging of
+  short cues (a single pass, so split/merge rules can never loop). Still never two speakers in one cue.
+- Raw dialogue: `voice_clip` no longer denoises (denoising generated dialogue made the hiss worse, and a clone copies
+  the artifacts); clone voices from the raw scene audio. `denoise=true` is still there if you want it.
+- The cut levels each clip's speech toward the other lines (max +-6 dB, `"level": false` or per clip `gain_db` to
+  override), and the background ducks -17 dB under narration instead of being filtered.
+- `final_check` catches more of what a viewer hears: a short voice blip at a cut (FAIL), hiss-floor jumps between
+  clips, lines at different loudness, captions that start before or after the words (FAIL > 250 ms, WARN > 120 ms),
+  frozen picture from 0.8 s (FAIL in a cut unless the clip is a planned still), and a brand that isn't heard as often as
+  the script says it (`brand=`, default your STYLE.md brand). No minimum caption length any more. Looking at the lens is
+  never a defect.
+- `script_check` only FAILs on mechanical problems. Hook framing, talk runs and the close are WARN advice; narration
+  length and count are NOTE lines (info only: long narration held viewers).
+- New `story_check` (free, prompt only): a cold-viewer read of the script that your own AI runs, listing every spot a
+  stranger would think "wait, what?", with a fix per line. Notes only.
+- Upscale: still off by default; `estimate upscale=true` now warns that upscalers garble product and screen text, and
+  that only variations of a proven ad should be upscaled.
+
 ## 0.9.1
 
 - Phone orders look real: `[phone in-hand]` is now one Wan 3.0 take where her own hand, the phone and the real

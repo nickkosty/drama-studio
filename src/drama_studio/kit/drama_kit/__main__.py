@@ -7,12 +7,12 @@
   speech <video> [out.speech.json]             speech spans + silences via ffmpeg silencedetect (no transcriber needed)
   frames <video> [--at 1.2 3.4 ...] [--cuts] [--edl edl.json] [--outdir DIR]   PNG stills to look at
   cues   <words.json> [--script SCRIPT.md] [out.json] [--video clean.mp4] [--report]
-                                               caption cues (2-4 words, none under 0.7 s); with --video each cue is
+                                               caption cues (2-4 words, on while spoken, off in pauses); with --video each cue is
                                                forced-aligned to that audio + snapped to its frame grid
   align  <video|audio> <cues.json> [out.json] [--fps 24] [--lead 0] [--report]
                                                frame-accurate cue times: forced alignment of the cue text to the audio
                                                (needs pip install 'drama-studio[align]'; else keeps times + says so)
-  music  <clean.mp4> <song> <out.mp4> [--level -13] [--no-duck] [--fade-in 1.5] [--fade-out 1.5] [--start-at 0]
+  music  <clean.mp4> <song> <out.mp4> [--level -18 (default: measured to ~18 dB under the voices)] [--no-duck] [--fade-in 1.5] [--fade-out 1.5] [--start-at 0]
          [--section 2 9 --section 20 26] [--payoff-at 24]   music bed under the dialogue (before captions)
   music  <clean.mp4> <out.mp4> --preset story-ill-tell [--payoff-at 24]   a bundled track instead of your own
   music  --list                                the bundled tracks (id, mood, best for, length)
@@ -40,7 +40,7 @@
                                                prompt, the composite, prompt.txt + request.json (render: render_clip)
   deflash <video> [out] [--report]             replace 1-3 frame stray flashes at cuts (same length, audio untouched)
   voice  <video> <out.wav> [--words words.json] [--text "her line" ...] [--within 3.2 9.8 ...] [--min 6 --max 9]
-                                               clean 6-9 s calm voice reference for one character
+                                               raw 6-9 s calm voice reference for one character (--denoise: off)
   roomtone <video> [out] [--tone-only out.wav --secs 10] [--from other.mp4] [--words words.json]
                                                fill digital-silence gaps with the takes' own room tone
   check  <final.mp4> [--cues cues.json] [--caption-y 0.72] [--edit clean.mp4] [--script SCRIPT.md] [--words w.json]
@@ -79,12 +79,13 @@ def main(argv=None):
     s = sub.add_parser("voice"); s.add_argument("video"); s.add_argument("out"); s.add_argument("--words")
     s.add_argument("--text", action="append"); s.add_argument("--within", nargs=2, type=float, action="append")
     s.add_argument("--min", type=float, default=6.0); s.add_argument("--max", type=float, default=9.0)
-    s.add_argument("--no-denoise", action="store_true")
+    s.add_argument("--denoise", action="store_true", help="off by default: raw audio clones better")
+    s.add_argument("--no-denoise", action="store_true", help=argparse.SUPPRESS)   # old flag: raw is the default now
     s = sub.add_parser("roomtone"); s.add_argument("video"); s.add_argument("out", nargs="?")
     s.add_argument("--tone-only"); s.add_argument("--secs", type=float, default=10.0); s.add_argument("--from", dest="tone_from")
     s.add_argument("--words")
     s = sub.add_parser("check"); s.add_argument("video"); s.add_argument("--cues"); s.add_argument("--caption-y", type=float)
-    s.add_argument("--edit"); s.add_argument("--script"); s.add_argument("--words")
+    s.add_argument("--edit"); s.add_argument("--script"); s.add_argument("--words"); s.add_argument("--brand")
     s = sub.add_parser("sync"); s.add_argument("video")
     s = sub.add_parser("words"); s.add_argument("video"); s.add_argument("out", nargs="?"); s.add_argument("--model", default="small.en")
     s = sub.add_parser("speech"); s.add_argument("video"); s.add_argument("out", nargs="?")
@@ -133,7 +134,7 @@ def main(argv=None):
     elif a.cmd == "voice":
         from . import voice_clip
         r = voice_clip.extract(a.video, a.out, words_path=a.words, text=a.text, within=a.within, min_s=a.min,
-                               max_s=a.max, denoise=not a.no_denoise)
+                               max_s=a.max, denoise=a.denoise and not a.no_denoise)
     elif a.cmd == "roomtone":
         from . import roomtone
         if a.tone_only:
@@ -144,7 +145,7 @@ def main(argv=None):
                               a.words, a.tone_from)
     elif a.cmd == "check":
         from . import final_check
-        r = final_check.check(a.video, a.cues, a.caption_y, a.edit, script=a.script, words=a.words)
+        r = final_check.check(a.video, a.cues, a.caption_y, a.edit, script=a.script, words=a.words, brand=a.brand)
         print("\n".join(r["lines"]) + f"\nVERDICT: {r['verdict']}", file=sys.stderr)
     elif a.cmd == "sync":
         from . import sync_check

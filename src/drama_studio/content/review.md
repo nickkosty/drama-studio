@@ -68,7 +68,12 @@ Go through it on the sheets, `shots.jpg` and the cut frames. Each hit gets a tim
   lens are normal: don't flag them.
 - Lighting jumps: the light, time of day or color changes between shots of one scene; daylight in a night window.
 - Wardrobe, hair, props changing inside a scene; a finished action undone.
-- Captions covering the product, a face or a screen being read; captions that don't match the words.
+- Captions covering the product, a face or a screen being read; captions that don't match the words; a caption that
+  shows up before its words are spoken (final_check caption_sync) or stays up through a pause.
+- Sound: a word clipped at a cut, a short stray syllable/blip at a cut, hiss or static on one clip only, lines at
+  different loudness, two characters sharing one voice, the brand name said wrong (final_check flags most of these;
+  listen at the times it gives). Never fix hiss by denoising: swap or re-level the take.
+- Crying: at most one person tears up per ad, at the payoff; no bloodshot eyes.
 - Dead air, late cuts, rushed lines, anything slow after the payoff; the close not in the speaker's own voice.
 - Story on mute: would a stranger follow it from the pictures and captions alone?
 

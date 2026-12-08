@@ -29,6 +29,10 @@ Flag EVERY defect you can see. Check each frame against the one before it:
 8. Edit problems: a stray frame from another shot at a cut, a jump inside a shot, black/frozen frames, a cut that clips a word.
 9. Product: must match the FACTS.md description; flag chunky, missing, or morphing product details.
 10. Crying: at most one person tears up per ad, at the payoff; flag bloodshot or red eyes.
+11. Voices (use manifest words + listen): two different characters with the same voice, a voice that changes
+    between takes of one character, a brand/product name said wrong, a word clipped at a cut, a short stray syllable
+    or blip right at a cut, hiss or static that appears on one clip only.
+Not defects (never flag): a character glancing at or talking to the lens; a short caption on a short line.
 
 Output ONLY this format, one line per defect, worst first:
 DEFECT | <start>-<end>s | <BLOCKER / MAJOR / MINOR> | <what exactly is wrong> | <fix: trim / cut-around / insert / re-render>

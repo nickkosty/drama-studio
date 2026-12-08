@@ -4,8 +4,8 @@ video's frame grid.
 Why: transcriber word starts (faster-whisper) drift 0.1-0.4 s, so captions land early or late. Forced alignment
 knows the words already (the script) and only asks WHERE they are in the audio, at 20 ms steps (wav2vec2 MMS_FA via
 torchaudio). Each cue is aligned together with its neighbours (cue i-1, i, i+1 in a window around them) so a cue can't
-grab a neighbour's words. A cue starts on the frame its first word starts on and ends where its last word ends (+hold),
-stays up >= min_show so short lines can be read, and is cut at the next cue.
+grab a neighbour's words. A cue starts on the frame its first word starts on and ends where its last word ends (+hold,
+~0.1 s), so it is off in the pauses; no minimum on-screen time (min_show=0), and it is cut at the next cue.
 
 Optional: pip install 'drama-studio[align]' (torch + torchaudio; first use downloads a ~1.2 GB speech model). Without
 it, align() never fails: cues keep the transcriber's times (snapped to the frame grid) with a note saying so.
@@ -167,9 +167,10 @@ def _spans(cl, wav, pad=0.6, min_score=0.15, refine=True):
     return res, why
 
 
-def finish(cl, res, fps, lead=0.0, hold=0.12, min_show=0.7):
+def finish(cl, res, fps, lead=0.0, hold=0.1, min_show=0.0):
     """Pure timing step: aligned (start, end) -> frame-snapped cues. res[i] None = keep that cue's own times (snapped).
-    Start = the frame the first word starts on (minus lead); end = last word end + hold, at least min_show after the
+    Start = the frame the first word starts on (minus lead); end = last word end + hold (on while spoken, off in the
+    pause; min_show=0: no minimum length, a short line gets a short cue), at least min_show after the
     start (the start never moves for this), never past the next cue's start, always >= 1 frame."""
     out = []
     for c, r in zip(cl, res):
@@ -217,7 +218,7 @@ def fallback(cl, fps, note=FALLBACK_NOTE, report=False):
     return {"cues": out, "align": info}
 
 
-def align(cues, audio_src, fps=None, lead=0.0, hold=0.12, min_show=0.7, report=False, min_score=0.15):
+def align(cues, audio_src, fps=None, lead=0.0, hold=0.1, min_show=0.0, report=False, min_score=0.15):
     """Forced-align cues ([{at, end, text}] or {"cues": [...]}) to audio_src (a video or audio file). fps: the frame
     grid to snap to (default: audio_src's video fps, else 30). Never raises for a missing/broken aligner: falls back to
     the cues' own times with align.note saying why."""

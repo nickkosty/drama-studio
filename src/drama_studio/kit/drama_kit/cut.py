@@ -15,20 +15,84 @@ phone order insert while she says "I'm ordering it right now". sync_check skips 
 Per clip, "audio": {"src": "../clips/T5.mp4", "in": 2.0} plays the clip's PICTURE with another file's SOUND (from `in`,
 same length): e.g. a VO take's narration over a different take's picture. sync_check skips that clip's audio.
 
-Top level, "vo": [{"src": "../vo/B3.mp3", "at": 7.5, "in": 0.0, "dur": 6.2, "level_db": 0, "duck_db": -14}] lays a
+Top level, "vo": [{"src": "../vo/B3.mp3", "at": 7.5, "in": 0.0, "dur": 6.2, "level_db": 0, "duck_db": -17}] lays a
 narration track over the cut at `at` seconds (ElevenLabs voiceover, or audio lifted from a VO take); the takes' own
-sound is pulled duck_db under it while it plays. Run `music` after the cut: the bed ducks under the narration too.
+sound is pulled duck_db (default -17 dB) under it while it plays: duck the background under narration, never filter
+or denoise it. Run `music` after the cut: the bed ducks under the narration too.
+
+Line levels (top level "level": true, the default): each clip's speech loudness is measured (gated LUFS, so pauses
+barely count) and the clip is turned up or down toward the median clip, at most LEVEL_MAX dB either way, so lines
+match (spread <= ~4 dB) instead of jumping between takes. Per clip "gain_db": <n> sets it by hand, "level": false
+leaves that clip alone. The cap keeps a whisper from being boosted into audible hiss. Never a denoise or EQ.
 
 After the cut (both on by default, each only touches the file when it finds something):
   deflash   stray 1-3 frame flashes at cuts are replaced by the neighbour frame (same length, audio untouched)
   roomtone  digital-silence gaps (muted inserts, silent clips) get the takes' own room tone instead of dead air
 """
-import json, pathlib
+import json, pathlib, statistics
 from . import media
+
+LEVEL_MAX = 6.0      # dB: the most a clip is turned up/down to match the other lines (bigger boosts bring up hiss)
+LEVEL_MIN = 1.0      # dB: smaller differences are left alone
+SKIP_BELOW = 12.0    # dB: a clip this far under the median is room tone / an insert, not a line: left alone
+VO_DUCK = -17.0      # dB: the takes' own sound under a narration track
+
+
+def _speech_lufs(src, a, b):
+    """Gated integrated loudness of src's audio between a and b (None when too short/silent to measure)."""
+    if b - a < 0.4:
+        return None
+    from .music import loudness
+    try:
+        return loudness(src, a, b - a)
+    except media.MediaError:
+        return None
+
+
+def level_gains(items, max_db=LEVEL_MAX, min_db=LEVEL_MIN):
+    """items: [(key, lufs or None, manual gain or None, levelled?)] -> {key: gain_db}. Pure: the median of the
+    measured clips is the target, each clip moves toward it by at most max_db; under min_db is left at 0; a clip more
+    than SKIP_BELOW under the target (no line in it) is left alone."""
+    meas = [l for _, l, g, on in items if l is not None and g is None and on]
+    if len(meas) >= 2:   # clips far under the rest (room tone, an insert) don't pull the target down
+        top = statistics.median(meas)
+        meas = [l for l in meas if top - l <= SKIP_BELOW] or meas
+    target = statistics.median(meas) if len(meas) >= 2 else None
+    out = {}
+    for k, l, g, on in items:
+        if g is not None:
+            out[k] = round(float(g), 1)
+        elif on and target is not None and l is not None and target - l <= SKIP_BELOW:
+            d = max(-max_db, min(max_db, target - l))
+            out[k] = round(d, 1) if abs(d) >= min_db else 0.0
+        else:
+            out[k] = 0.0
+    return out
 
 
 def _snap(t, fps):
     return round(round(float(t) * fps) / fps, 4)
+
+
+def _plan_levels(e, edl_path):
+    """Per-clip gain (dB) so every clip's speech sits at the same loudness (see level_gains)."""
+    items = []
+    for i, m in enumerate(e["main"]):
+        if m.get("mute"):
+            items.append((i, None, None, False))
+            continue
+        ao = m.get("audio")
+        if isinstance(ao, str):
+            ao = {"src": ao}
+        src = pathlib.Path((ao or m)["src"])
+        src = src if src.is_absolute() else (edl_path.parent / src)
+        a = float(ao["in"]) if ao and ao.get("in") is not None else float(m["in"])
+        b = a + float(m["out"]) - float(m["in"])
+        on = m.get("level", True) is not False
+        lufs = _speech_lufs(src, a, b) if (on and m.get("gain_db") is None and src.is_file()
+                                           and media.has_audio(src)) else None
+        items.append((i, lufs, m.get("gain_db"), on))
+    return level_gains(items)
 
 
 def cut(edl_path, out, deflash=True, roomtone=True):
@@ -39,7 +103,10 @@ def cut(edl_path, out, deflash=True, roomtone=True):
     if not e.get("main"):
         raise ValueError("EDL has no main clips")
     inputs, fc, pairs, log, t = [], [], [], {"main": [], "canvas": {"w": W, "h": H, "fps": FPS}}, 0.0
+    gains = _plan_levels(e, edl_path) if e.get("level", True) else {
+        i: round(float(m["gain_db"]), 1) if m.get("gain_db") is not None else 0.0 for i, m in enumerate(e["main"])}
     for i, m in enumerate(e["main"]):
+        gv = f"volume={gains.get(i, 0.0)}dB," if gains.get(i, 0.0) else ""
         src = pathlib.Path(m["src"])
         src = src if src.is_absolute() else (edl_path.parent / src)
         if not src.is_file():
@@ -95,16 +162,18 @@ def cut(edl_path, out, deflash=True, roomtone=True):
             ai = len(inputs) // 2 - 1
             fc.append(f"[{ai}:a]atrim={ain:.4f}:{ain + b - a:.4f},asetpts=PTS-STARTPTS,aresample=48000,"
                       f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={float(ao.get('level_db', 0))}dB,"
-                      f"apad,atrim=0:{b - a:.4f}[a{i}]")
+                      f"{gv}apad,atrim=0:{b - a:.4f}[a{i}]")
         elif media.has_audio(src) and not m.get("mute"):
             fc.append(f"[{vin}:a]atrim={a}:{b},asetpts=PTS-STARTPTS,aresample=48000,"
-                      f"aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=0:{b - a:.4f}[a{i}]")
+                      f"aformat=sample_fmts=fltp:channel_layouts=stereo,{gv}apad,atrim=0:{b - a:.4f}[a{i}]")
         else:
             fc.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{b - a:.4f},aformat=sample_fmts=fltp[a{i}]")
         pairs.append(f"[v{i}][a{i}]")
         entry = {**m, "src": str(src), "in": a, "out": b, "start": round(t, 4), "end": round(t + b - a, 4)}
         if cov_log:
             entry["cover"] = cov_log
+        if gains.get(i):
+            entry["level_gain_db"] = gains[i]
         if afrom:
             entry["audio_from"] = afrom
             entry.pop("audio", None)
@@ -132,7 +201,7 @@ def cut(edl_path, out, deflash=True, roomtone=True):
         fc.append(f"[{k}:a]atrim={vin_:.4f}:{vin_ + vd:.4f},asetpts=PTS-STARTPTS,aresample=48000,"
                   f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={float(vo.get('level_db', 0))}dB,"
                   f"adelay={ms}|{ms}[vo{j}]")
-        duck = float(vo.get("duck_db", -14))
+        duck = float(vo.get("duck_db", VO_DUCK))
         fc.append(f"{last}volume=volume={duck}dB:enable='between(t,{at:.4f},{at + vd:.4f})'[ad{j}]")
         last = f"[ad{j}]"
         vlog.append({"src": str(vs), "at": round(at, 4), "in": round(vin_, 4), "dur": round(vd, 4), "duck_db": duck})
@@ -149,6 +218,9 @@ def cut(edl_path, out, deflash=True, roomtone=True):
     res = {"out": str(out), "duration_s": round(t, 3), "clips": len(pairs), "log": str(out) + ".log.json"}
     if vlog:
         res["vo"] = vlog
+    lv = {str(m.get("id", i)): gains[i] for i, m in enumerate(e["main"]) if gains.get(i)}
+    res["levels"] = ({"gain_db": lv, "note": f"lines levelled toward the median clip (max +-{LEVEL_MAX:g} dB)"}
+                     if lv else "lines already level (or level: false)")
     if deflash:
         from . import deflash as dfl
         r = dfl.fix(out, out)
