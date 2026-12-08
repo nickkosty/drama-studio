@@ -1,4 +1,4 @@
-"""Voice clip: a clean 6-9 s voice reference for ONE character, cut from a rendered take.
+"""Voice clip: a 6-9 s voice reference for ONE character, cut RAW from a rendered take (never denoised).
 
 Bind the same clip in the same voice slot of every later take (e.g. always the first audio ref) so the character
 keeps one voice across the ad. Rules it follows:
@@ -6,8 +6,10 @@ keeps one voice across the ad. Rules it follows:
   loudness spread between words and nothing far above the take's typical speech level.
 - contiguous lines of one speaker, cut on word boundaries (never mid-word, never another character's words).
 - 6-9 s by default (min_s down to 1.0; shorter clones worse, longer gains little). No single calm line long
-  enough? Short lines of the same speaker are joined with 0.15 s gaps. Light denoise (high-pass + afftdn), loudness
-  normalised, 15 ms fades, mono 48 kHz wav.
+  enough? Short lines of the same speaker are joined with 0.15 s gaps. RAW audio: no denoise and no filtering, only
+  loudness normalised, 15 ms fades, mono 48 kHz wav. Denoising generated dialogue (afftdn, DeepFilterNet) made the
+  hiss worse in A/B tests and a clone made from a cleaned copy carries the artifacts into every line: clone from the
+  raw scene audio. denoise=True is still there for a member who wants it, off by default.
 
 Pick the speaker with `text` (their line(s) from the script: matched onto the words) and/or `within` ([[s, e]] time
 ranges where they talk). Without either, the whole take is used (fine for a one-person take).
@@ -182,7 +184,7 @@ def _write_concat(video, out, parts, ws, mode, denoise, loudness, gap, min_s):
         media.ffmpeg("-f", "lavfi", "-i", f"anullsrc=r=48000:cl=mono", "-t", f"{gap:.3f}", "-c:a", "pcm_s16le", str(sil))
         seq = [x for f in files for x in (f, sil)][:-1]
         (tmp / "list.txt").write_text("".join(f"file '{f}'\n" for f in seq))
-        af = ["highpass=f=70"] + (["afftdn=nr=10:nf=-45"] if denoise else []) + \
+        af = (["highpass=f=70", "afftdn=nr=10:nf=-45"] if denoise else []) + \
              [f"loudnorm=I={loudness}:TP=-1.5:LRA=11", "aresample=48000"]
         out.parent.mkdir(parents=True, exist_ok=True)
         media.ffmpeg("-f", "concat", "-safe", "0", "-i", str(tmp / "list.txt"), "-ac", "1", "-af", ",".join(af),
@@ -195,11 +197,12 @@ def _write_concat(video, out, parts, ws, mode, denoise, loudness, gap, min_s):
         warn.append("cut on speech spans, not words (install faster-whisper for word boundaries); listen to the edges")
     return {"out": str(out.resolve()), "joined": [{"start": c["start"], "end": c["end"]} for c in parts],
             "duration_s": round(media.duration(out), 3), "text": txt, "words_from": mode, "warnings": warn,
+            "audio": "denoised (afftdn)" if denoise else "raw (no denoise)",
             "use": "bind this wav as the same voice slot (e.g. the first audio ref) in every take of this character"}
 
 
 def extract(video, out, words=None, words_path=None, text=None, within=None, min_s=6.0, max_s=9.0,
-            denoise=True, loudness=-16.0, model="small.en", concat=None, gap=0.15):
+            denoise=False, loudness=-16.0, model="small.en", concat=None, gap=0.15):
     """concat: None (auto) joins short calm lines of the speaker when no single line reaches min_s; False never."""
     video, out = pathlib.Path(video), pathlib.Path(out)
     if not media.has_audio(video):
@@ -248,9 +251,7 @@ def extract(video, out, words=None, words_path=None, text=None, within=None, min
             if float(lo) <= mid <= float(hi):
                 a, b = max(a, float(lo)), min(b, float(hi))
                 break
-    af = ["highpass=f=70"]
-    if denoise:
-        af.append("afftdn=nr=10:nf=-45")
+    af = ["highpass=f=70", "afftdn=nr=10:nf=-45"] if denoise else []   # raw by default: denoise made it worse
     L = b - a
     af += [f"loudnorm=I={loudness}:TP=-1.5:LRA=11", "aresample=48000",
            "afade=t=in:d=0.015", f"afade=t=out:st={max(0.0, L - 0.015):.3f}:d=0.015"]
@@ -263,4 +264,5 @@ def extract(video, out, words=None, words_path=None, text=None, within=None, min
             "text": txt, "words_from": mode, **{k: best[k] for k in ("score", "loudness_spread_db",
                                                                      "level_vs_take_db", "speech_ratio")},
             "alternatives": [clean(c) for c in _distinct(cands[1:], best)[:3]], "warnings": warn,
+            "audio": "denoised (afftdn)" if denoise else "raw (no denoise)",
             "use": "bind this wav as the same voice slot (e.g. the first audio ref) in every take of this character"}

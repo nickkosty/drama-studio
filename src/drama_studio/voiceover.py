@@ -171,6 +171,6 @@ def voiceover(key, missing, provider="wan", name="", voice_id="", text="", take=
     return {"ok": True, "mode": "text_to_speech", "out": str(dest.resolve()), "voice": who, "characters": len(said),
             "seconds": d, "words_per_s": round(words / d, 2) if d else None,
             "edl": {"vo": [{"src": str(dest.resolve()), "at": "<seconds in the cut where the narration starts>",
-                            "duck_db": -14}]},
+                            "duck_db": -17}]},
             "next": ("add it to the EDL's top-level `vo` list at the seconds where it plays (the takes duck under it), "
                      "cut, then music: the bed ducks under the narration too")}

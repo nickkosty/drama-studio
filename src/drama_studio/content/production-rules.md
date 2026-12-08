@@ -27,21 +27,30 @@
 
 ## Audio
 - Final loudness -14 LUFS (the cut does it).
-- Music: optional low bed ~12-20 dB under the voice, ducked under lines (sidechain), or music only in montage
-  stretches. Mix it on clean.mp4 before captions.
+- Dialogue audio: ship the takes' RAW sound. Never denoise generated dialogue (afftdn and DeepFilterNet both made
+  the hiss worse in A/B tests; raw sounds better). Clone voices from the raw scene audio, never a cleaned copy.
+- Background under narration: duck it (the EDL `vo` duck, default -17 dB), don't filter it.
+- Line levels: every clip's speech is levelled to the same loudness in the cut (lines within ~4 dB; final_check
+  line_loudness checks it). A whisper boosted a lot raises its hiss: check final_check hiss.
+- Music: a quiet scored bed ~18 dB under the voice (the music tool measures and sets it; 10 dB under was far too
+  loud). A bed under the whole story is fine. One cue per story section (hook, backstory, fight, build, silence on
+  the reveal, grief, coming together, close) beats one flat bed. Mix it on clean.mp4 before captions.
 
 ## Captions
 - Word times from faster-whisper (whisper.cpp drifts up to ~1 s). On cuts with silent inserts, time each segment
   separately: whole-file times drift seconds after an insert.
-- Script text aligned to word times, 2-4 words per cue, none under 0.7 s.
+- Script text aligned to word times, 2-4 words per cue, never two speakers in one cue; on while spoken (+~0.1 s),
+  off in pauses, no minimum length, no merging. Within ~120 ms of the word onset (final_check caption_sync).
 - TikTok default look: white, thin dark outline, soft shadow, no box, one bottom lane. Move a caption only off the
   product or a screen being read, never for hands or props (lane jumps look random).
 - Draw captions at 1080 wide. Burned at 480p the stroke floor makes text fat and blurry.
 
 ## Resolution / encoding
-- No AI upscale by default: it looks unnatural. The final is the 480p cut lanczos-scaled to 1080 by 1920 while the
-  captions burn. Offer a cloud upscale only if the member asks, and put it in the Stop 1 budget (`estimate upscale=true`).
-  Never AI-upscale phone/screen inserts (it garbles UI text); a chunk seam inside a shot jumps sharpness.
+- No AI upscale for new ads: it looks unnatural and upscalers (Topaz and the like) garble product and screen text.
+  The final is the cut lanczos-scaled to 1080 by 1920 while the captions burn. Upscale only a variation of an ad that
+  already proved itself (a winner's new hook), only if the member asks, in the Stop 1 budget (`estimate
+  upscale=true`), and check every product/screen frame after. Never AI-upscale phone/screen inserts; a chunk seam
+  inside a shot jumps sharpness.
 - Hardware encoder when available (VideoToolbox on macOS), libx264 otherwise. The kit picks it.
 - Every background ffmpeg needs `-nostdin` or it can stall at 0% CPU (the kit adds it).
 - Kie renders: `render_clip` submits and returns a `task_id`; poll `task_status` (never re-bills).

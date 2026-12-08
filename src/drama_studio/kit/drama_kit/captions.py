@@ -4,7 +4,8 @@ words:  faster-whisper (optional, `pip install faster-whisper`) on each clip or 
         whisper.cpp word times drift up to ~1 s; prefer faster-whisper. On a long cut with silent inserts, time
         each segment separately (whole-file times drift).
 cues:   script text matched onto the word times (spelling from the script, timing from whisper), 2-4 words per
-        cue, breaks on punctuation and gaps, merged so none flashes under 0.7 s.
+        cue, breaks on punctuation, gaps and speaker changes; on while the words are spoken (+0.1 s), off in pauses,
+        no minimum length and no merging (one forward pass, it can't loop).
 timing: whisper word starts drift 0.1-0.4 s, so before burning each cue's text is forced-aligned to the cut's own
         audio and snapped to the frame grid (align.py; optional `pip install 'drama-studio[align]'`). Without it the
         cues keep whisper's times (snapped) and the result says so.
@@ -153,9 +154,15 @@ def script_words(script_text, speakers=False):
     return out
 
 
-def cues(word_list, script_text=None, min_dur=0.7, max_words=4, gap=0.45):
-    """2-4 word cues; never one cue across two speakers (speaker from the words' `speaker` field or the script);
-    a cue under min_dur merges into a same-speaker neighbour, else holds into the silence after it."""
+TAIL = 0.1   # a cue stays ~0.1 s past its last word, then goes off in the pause
+
+
+def cues(word_list, script_text=None, min_dur=0.0, max_words=4, gap=0.45, tail=TAIL):
+    """2-4 word cues in ONE forward pass: a cue is on while its words are spoken (first word start -> last word end
+    + `tail`, never over the next cue) and off in the pauses. Never one cue across two speakers (speaker from the
+    words' `speaker` field or the script). No minimum length and no merging of short cues: a short line gets a short
+    cue (merge + split rules fighting each other can loop forever; a single pass can't). min_dur is kept for old
+    callers and ignored (0 = no minimum)."""
     ws = [dict(w) for w in word_list if w.get("w")]
     if script_text:  # spelling/punctuation + speaker from the script where the words line up
         sw = script_words(script_text, speakers=True)
@@ -170,7 +177,7 @@ def cues(word_list, script_text=None, min_dur=0.7, max_words=4, gap=0.45):
             last = w.setdefault("speaker", last) or last
     spk = lambda x: x.get("speaker")  # noqa: E731
     out, cur = [], []
-    for w in ws:
+    for w in ws:      # single pass, each word visited once: always terminates
         if cur and (len(cur) >= max_words or w["s"] - cur[-1]["e"] > gap or cur[-1]["w"][-1:] in ".?!,"
                     or spk(w) != spk(cur[-1])):
             out.append(cur)
@@ -179,44 +186,15 @@ def cues(word_list, script_text=None, min_dur=0.7, max_words=4, gap=0.45):
     if cur:
         out.append(cur)
     res = [{"at": c[0]["s"], "end": c[-1]["e"], "text": " ".join(x["w"] for x in c), "speaker": spk(c[0])} for c in out]
-    dur = lambda c: c["end"] - c["at"]  # noqa: E731
-
-    def join(a, b):
-        return {"at": a["at"], "end": b["end"], "text": a["text"] + " " + b["text"], "speaker": a["speaker"]}
-    merged = []
-    for c in res:
-        p = merged[-1] if merged else None
-        if p and p["speaker"] == c["speaker"] and (dur(c) < min_dur or dur(p) < min_dur) \
-                and c["at"] - p["end"] < gap and len((p["text"] + " " + c["text"]).split()) <= max_words + 2:
-            merged[-1] = join(p, c)
-        else:
-            merged.append(c)
-    i = 0   # enforce min_dur: merge a short cue with a same-speaker neighbour (any word count) ...
-    while i < len(merged):
-        c = merged[i]
-        if dur(c) < min_dur:
-            nx = merged[i + 1] if i + 1 < len(merged) else None
-            pv = merged[i - 1] if i else None
-            if nx and nx["speaker"] == c["speaker"] and nx["at"] - c["end"] < 1.0:
-                merged[i:i + 2] = [join(c, nx)]
-                continue
-            if pv and pv["speaker"] == c["speaker"] and c["at"] - pv["end"] < 1.0:
-                merged[i - 1:i + 1] = [join(pv, c)]
-                i -= 1
-                continue
-        i += 1
-    for a, b in zip(merged, merged[1:]):  # hold each cue until the next starts if the gap is tiny
-        if 0 < b["at"] - a["end"] < 0.25:
-            a["end"] = b["at"]
-    for k, c in enumerate(merged):        # ... else hold it on screen into the silence after it (never over the next)
-        if dur(c) < min_dur:
-            nxt = merged[k + 1]["at"] if k + 1 < len(merged) else c["at"] + min_dur
-            c["end"] = max(c["end"], min(c["at"] + min_dur, nxt))
-    for c in merged:
-        c["at"], c["end"] = round(c["at"], 3), round(max(c["end"], c["at"] + 0.3), 3)
+    for k, c in enumerate(res):   # on while spoken + a short tail, never over the next cue, off in the pause
+        nxt = res[k + 1]["at"] if k + 1 < len(res) else None
+        e = c["end"] + max(0.0, float(tail))
+        floor = c["at"] + 0.04 if nxt is None else min(c["at"] + 0.04, nxt)   # >= 1 frame, never over the next cue
+        c["end"] = max(min(e, nxt) if nxt is not None else e, floor)
+        c["at"], c["end"] = round(c["at"], 3), round(c["end"], 3)
         if c["speaker"] is None:
             c.pop("speaker")
-    return {"cues": merged}
+    return {"cues": res}
 
 
 def _ass_time(t):

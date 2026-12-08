@@ -26,7 +26,8 @@ clips/T6.words.json --text "..."`).
 - It picks 6-9 s of contiguous CALM lines (loudness spread and level checked): a shouted or crying line clones as a
   shouting or crying voice on every later line, including the close.
 - One speaker only: pass `text` (their lines) or `within=[[s, e]]` (where they talk) on a two-hander.
-- Cut on word boundaries, light denoise, loudness-normalised mono wav. Listen once.
+- Cut on word boundaries, RAW audio (never denoise generated dialogue: it made the hiss worse in A/B tests, and a
+  clone made from a cleaned copy carries the artifacts), loudness-normalised mono wav. Listen once.
 - Bind it as the same audio ref slot in every take of that character (always the first audio ref, for example).
   Under 6 s still works (it warns); a calm line from another take is better than a short one.
 
@@ -36,7 +37,7 @@ clips/T6.words.json --text "..."`).
 - Lift the narration onto other footage: give a clip `"audio": {"src": "../clips/T3.mp4", "in": 1.0}` in the EDL; that
   clip shows its own picture and plays T3's sound from 1.0 s for the same length. sync_check skips its audio.
 - ElevenLabs narration (optional, `voiceover provider=elevenlabs`): add it to the EDL's top-level list
-  `"vo": [{"src": "../vo/DANA-xxxx.mp3", "at": 7.5, "duck_db": -14}]` (`at` = seconds in the cut). The takes' own
+  `"vo": [{"src": "../vo/DANA-xxxx.mp3", "at": 7.5, "duck_db": -17}]` (`at` = seconds in the cut). The takes' own
   sound drops 14 dB while it plays; run `music` after the cut and the bed ducks under the narration too.
 - A to-camera close that came out in a different voice: `voiceover provider=elevenlabs name=<who> take=clips/T9.mp4`
   (speech to speech) gives the same take with the cloned voice; same timing, so lip sync holds. Use the new file in
@@ -157,15 +158,18 @@ edit/clean-music.mp4 --preset sad`; `python -m drama_kit music --list`). Your ow
 - `payoff_at=<seconds in the video>`: the song starts where its swell lands on your payoff (the reveal, the hug, the
   product moment). Works on your own track too (the swells are measured). If the swell can't land (it comes earlier
   than the payoff), the result says so and how to let the music enter later with `sections`.
-- `level_db=-13` (default; presets carry their own, the member's STYLE.md wins): the bed sits ~13 dB under the
-  dialogue's loudness (~-27 LUFS against -14 LUFS dialogue); `duck=true` pulls it ~5 dB further under every line, so
-  ~18 dB under while people talk.
+- Level: by default the bed is measured and set ~18 dB under the dialogue (after the duck, corrected in up to two
+  more passes). 10 dB under was far too loud in real ads. A quiet scored bed under the whole story is fine; it does
+  not need to drop out under dialogue. `level_db=<n>` (or the member's STYLE.md Level dB) sets it by hand instead.
+  `duck=true` pulls it a little further under every line.
 - `fade_in=1.5`, `fade_out=1.5` soft start and end; `start_at` = seconds into the song to begin (default: the
   preset's).
 - Short songs loop, long ones are trimmed to the video; the video stream is copied; the final mix is -14 LUFS.
 - `sections=[[2, 9], [21, 27]]` keeps music only in montage stretches (each fades in and out).
-- Check the returned `loudness.music_under_dialogue_db` (10+ is right) and listen to a few lines: every word must
-  stay clear. If not, lower `level_db`.
+- Check the returned `loudness.music_under_dialogue_db` (~18 is right; 10 is too loud) and listen to a few lines:
+  every word must stay clear.
+- One cue per story section beats one flat bed: hook, backstory, fight, build into the reveal, (silence on the
+  reveal), grief, coming together, close. Make each cue (or preset stretch) and lay them with `sections`.
 
 Bring your own: royalty-free sources are the YouTube Audio Library, Pixabay Music, the TikTok and Meta commercial
 sound libraries, or your own licensed or generated track. Match the mood: for emotional family dramas a soft piano or
@@ -174,10 +178,15 @@ strings bed; no lyrics under dialogue.
 ### A bed made for this ad (optional, paid)
 The presets are free and always work. When the member wants music written for this story, and the Stop 1 budget has
 it (`estimate custom_music=true`), make one with `make_music` on their own Kie key: about 12 credits for 2 takes.
-1. Write the music description yourself, from the story, in plain words: the feeling, the genre, two or three
-   instruments, and how it moves (e.g. "quiet, tense family drama; felt piano and low cello; holds back, then opens
-   into a warm release"). No artist or song names. The tool adds the bed rules (no vocals, room for the voices, soft
-   start, one clear swell near `payoff_at`) and asks for a track a bit longer than the cut.
+1. Describe the SOUND, not the feeling: 1-2 instruments + a low support instrument, key, bpm, dynamics and what it
+   does in this part of the story (e.g. "felt piano + low cello, minor key, 66 bpm, very quiet, intimate family drama
+   TV underscore, no drums"). Never "dramatic", "epic", "cinematic", "powerful", "intense" or "amplify the emotion":
+   Suno turns those into a pirate/action orchestra (the tool removes them and says so in `style_notes`). No artist or
+   song names. Or pass `section=hook|backstory|fight|build|grief|together|cta` for a tested template (`list_music`
+   shows them all). Best: one cue per story section, with silence on the reveal. The tool adds the bed rules (no
+   vocals, no drums, very quiet, one soft swell near `payoff_at`) and the default negative tags (drums, percussion,
+   vocals, choir, guitar, brass, horns, epic, heroic, adventure, action, orchestral hits, pirate, battle, trailer,
+   uplifting pop, corporate, electronic), and asks for a track a bit longer than the cut.
 2. `make_music slug=<ad> style="..." video=edit/clean.mp4 payoff_at=<s>` dry run first, then `dry_run=false`. Same
    budget rules as a render: it refuses without an approved budget or over it, and sending the same take again never
    bills twice (`reroll=true` makes a new one, billed again).
@@ -207,14 +216,16 @@ Then caption the music version (`captions video=edit/clean-music.mp4 ...`).
 1. Word times on the cut: `words video=edit/clean.mp4` (faster-whisper), or per segment and offset by each clip's
    `start` in `clean.mp4.log.json` when the cut has silent inserts.
 2. Cues: `caption_cues words=[...] script_text=<SCRIPT.md>`: spelling from the script, timing from the words, 2-4
-   words per cue, none under 0.7 s. Fix any cue that reads wrong before burning.
+   words per cue, never two speakers in one cue. A cue is on while its words are spoken (+~0.1 s) and off in the
+   pauses: no minimum length and no merging of short cues (a short line gets a short cue). Fix any cue that reads
+   wrong before burning.
 3. Burn on the music version, timed on the cut before music: `captions video=edit/clean-music.mp4
    out=out/final.mp4 cues=[...] align_audio=edit/clean.mp4` (1080 by 1920, one lane, lanczos scale). Kit:
    `python -m drama_kit burn edit/clean-music.mp4 edit/cues.json out/final.mp4 --align-audio edit/clean.mp4`.
 4. Timing: the transcriber's word times run 0.1-0.4 s early or late, and a caption that shows up before the line is
    said looks wrong. So before burning, each caption's own words are lined up with the audio (its neighbours'
    words help, so it can't grab the next line) and it starts on the exact frame its first word starts, stays up
-   at least 0.7 s, and ends when the next one starts. The music is left out of the timing audio so it can't blur
+   and ends ~0.1 s after its last word (never over the next one), so it is off in the pauses. The music is left out of the timing audio so it can't blur
    where words begin. This needs the aligner installed once (`pip install 'drama-studio[align]'`; first use
    downloads a ~1.2 GB speech model). Without it the captions still burn, on the transcriber's times, and
    `timing.note` says so. `report=true` (kit `--report`) lists how far each caption moved; a cue the aligner can't

@@ -1,8 +1,9 @@
 """Mix a music bed under a finished cut (clean.mp4) BEFORE captions. Dialogue always wins.
 
-The bed is set relative to the dialogue's measured loudness (level_db, default -13: a ~-27 LUFS bed against -14 LUFS
-dialogue), ducked under the voices with a sidechain compressor (about 5 dB more under every line, so roughly 18 dB
-under while people talk), faded in and out, looped when the song is shorter than the video and trimmed to the video.
+The bed is set so it measures ~18 dB under the dialogue (UNDER_DB, measured on the bed after the duck, corrected in
+up to 2 more passes; 10 dB under was far too loud in real ads). A quiet bed under the whole story is fine: it does
+not have to drop out under dialogue. level_db=<n> instead sets the bed relative to the dialogue yourself (no
+correction). Ducked under the voices with a light sidechain compressor, faded in and out, looped when the song is shorter than the video and trimmed to the video.
 Optional sections=[[start, end], ...] keeps music only in those stretches (montages). The video stream is copied,
 the final mix is normalized to -14 LUFS. Returns the out path and the measured loudness of music vs dialogue.
 
@@ -19,6 +20,7 @@ import json, os, pathlib, re, shutil, tempfile
 from .media import MediaError, duration, ffmpeg, has_audio, need, run
 
 TARGET_LUFS = -14.0
+UNDER_DB = 18.0     # music bed this far under the dialogue (measured after the duck); 10 was far too loud
 
 
 def loudness(path, start=0.0, length=None, loop=False, stream="a:0"):
@@ -146,7 +148,6 @@ def resolve(music=None, preset_id=None, payoff_at=None, video_s=None, start_at=N
         song = pathlib.Path(p["path"])
         info["preset"] = {k: p[k] for k in ("id", "title", "mood")}
         swells, default_start = p.get("swells", []), p.get("start_at", 0.0)
-        level_db = p.get("level_db", -13.0) if level_db is None else level_db
         fade_in = p.get("fade_in", 1.5) if fade_in is None else fade_in
         fade_out = p.get("fade_out", 1.5) if fade_out is None else fade_out
         song_s = p["duration"]
@@ -162,7 +163,7 @@ def resolve(music=None, preset_id=None, payoff_at=None, video_s=None, start_at=N
         start_at, info["payoff"] = pick_start(swells, payoff_at, video_s, song_s, default_start)
     if start_at is None:
         start_at = default_start
-    return song, {"start_at": float(start_at), "level_db": -13.0 if level_db is None else float(level_db),
+    return song, {"start_at": float(start_at), "level_db": None if level_db is None else float(level_db),
                   "fade_in": 1.5 if fade_in is None else float(fade_in),
                   "fade_out": 1.5 if fade_out is None else float(fade_out)}, info
 
@@ -198,7 +199,11 @@ def mix_preset(video, out, music=None, preset_id=None, payoff_at=None, level_db=
     return r
 
 
-def mix(video, music, out, level_db=-13.0, duck=True, fade_in=1.5, fade_out=1.5, start_at=0.0, sections=None):
+def mix(video, music, out, level_db=None, duck=True, fade_in=1.5, fade_out=1.5, start_at=0.0, sections=None,
+        under_db=UNDER_DB):
+    """level_db=None (default): the bed is set so it measures `under_db` (18) dB under the dialogue AFTER the duck,
+    with up to 2 correction passes (10 dB under was far too loud in real ads). level_db=<n>: your exact setting
+    (bed loudness relative to the dialogue before the duck), no correction."""
     need("ffmpeg")
     video, music, out = pathlib.Path(video), pathlib.Path(music), pathlib.Path(out)
     for p, what in ((video, "video"), (music, "music")):
@@ -220,41 +225,61 @@ def mix(video, music, out, level_db=-13.0, duck=True, fade_in=1.5, fade_out=1.5,
     dlg_lufs = loudness(video) if has_dlg else None
     ref = dlg_lufs if dlg_lufs is not None else TARGET_LUFS
     mus_lufs = loudness(music, start_at, min(D, song_s - start_at) if not loop else D, loop=loop) or -40.0
-    gain = round(ref + float(level_db) - mus_lufs, 2)
+    target = level_db is None and dlg_lufs is not None
+    under_db = float(under_db)
+    gain = round(ref + (-under_db if level_db is None else float(level_db)) - mus_lufs, 2)
     env = _envelope(secs, float(fade_in), float(fade_out))
-    bed = pathlib.Path(tempfile.mkdtemp(prefix="ds-music-")) / "bed.wav"
-
-    mus = (f"[1:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{D:.3f},asetpts=PTS-STARTPTS,"
-           f"volume={gain}dB,volume='{env}':eval=frame[m0]")
-    if has_dlg:
-        g = [f"[0:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{D:.3f},asplit=2[d1][dsc]", mus]
-        if duck:
-            g.append("[m0][dsc]sidechaincompress=threshold=0.1:ratio=4:knee=4:attack=20:release=350[m1]")
-        else:
-            g.append("[dsc]anullsink")
-            g.append("[m0]anull[m1]")
-        g.append("[m1]asplit=2[mb][mx]")
-        g.append(f"[d1][mx]amix=inputs=2:duration=first:normalize=0,loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,"
-                 f"aresample=48000[a]")
-    else:
-        g = [mus, "[m0]asplit=2[mb][mx]", f"[mx]loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,aresample=48000[a]"]
     inputs = ["-i", str(video)] + (["-stream_loop", "-1"] if loop else []) + ["-ss", f"{start_at:.3f}", "-i", str(music)]
     out.parent.mkdir(parents=True, exist_ok=True)
-    ffmpeg(*inputs, "-filter_complex", ";".join(g),
-           "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{D:.3f}",
-           "-movflags", "+faststart", str(out),
-           "-map", "[mb]", "-t", f"{D:.3f}", "-c:a", "pcm_s16le", str(bed))
-    bed_lufs = loudness(bed)
-    shutil.rmtree(bed.parent, ignore_errors=True)
+
+    def render(g_db):
+        bed = pathlib.Path(tempfile.mkdtemp(prefix="ds-music-")) / "bed.wav"
+        mus = (f"[1:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{D:.3f},asetpts=PTS-STARTPTS,"
+               f"volume={g_db}dB,volume='{env}':eval=frame[m0]")
+        if has_dlg:
+            g = [f"[0:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{D:.3f},asplit=2[d1][dsc]", mus]
+            if duck:
+                g.append("[m0][dsc]sidechaincompress=threshold=0.1:ratio=4:knee=4:attack=20:release=350[m1]")
+            else:
+                g.append("[dsc]anullsink")
+                g.append("[m0]anull[m1]")
+            g.append("[m1]asplit=2[mb][mx]")
+            g.append(f"[d1][mx]amix=inputs=2:duration=first:normalize=0,loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,"
+                     f"aresample=48000[a]")
+        else:
+            g = [mus, "[m0]asplit=2[mb][mx]", f"[mx]loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,aresample=48000[a]"]
+        ffmpeg(*inputs, "-filter_complex", ";".join(g),
+               "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{D:.3f}",
+               "-movflags", "+faststart", str(out),
+               "-map", "[mb]", "-t", f"{D:.3f}", "-c:a", "pcm_s16le", str(bed))
+        b = loudness(bed)
+        shutil.rmtree(bed.parent, ignore_errors=True)
+        return b
+
+    bed_lufs, passes = render(gain), 1
+    while target and bed_lufs is not None and abs((dlg_lufs - bed_lufs) - under_db) > 1.0 and passes < 3:
+        gain = round(gain + (dlg_lufs - bed_lufs) - under_db, 2)   # measured after the duck: one global correction
+        bed_lufs, passes = render(gain), passes + 1
     final_lufs = loudness(out)
     under = None if (bed_lufs is None or dlg_lufs is None) else round(dlg_lufs - bed_lufs, 1)
+    if under is None:
+        chk = "no dialogue track"
+    elif under >= under_db - 3:
+        chk = "dialogue wins"
+    elif under >= 10:
+        chk = (f"music only {under:g} dB under the dialogue: aim for ~{under_db:g} (10 dB under was far too loud in "
+               "real ads); leave level_db unset or lower it")
+    else:
+        chk = "music is close to the dialogue: leave level_db unset (targets ~18 dB under) or lower it"
     return {"out": str(out.resolve()), "duration_s": round(duration(out), 3), "video_s": round(D, 3),
             "song_s": round(song_s, 2), "looped": loop, "start_at": start_at, "sections": secs, "ducked": bool(duck and has_dlg),
-            "music_gain_db": gain, "loudness": {"dialogue_lufs": dlg_lufs, "music_bed_lufs": bed_lufs,
-                                                 "music_under_dialogue_db": under, "final_lufs": final_lufs,
-                                                 "target_final_lufs": TARGET_LUFS},
-            "check": ("dialogue wins" if under is not None and under >= 10 else
-                      "music is close to the dialogue: lower level_db" if under is not None else "no dialogue track")}
+            "music_gain_db": gain, "level_mode": (f"target {under_db:g} dB under the dialogue ({passes} pass"
+                                                  f"{'es' if passes > 1 else ''})" if target else
+                                                  "level_db as given" if level_db is not None else "no dialogue"),
+            "loudness": {"dialogue_lufs": dlg_lufs, "music_bed_lufs": bed_lufs,
+                         "music_under_dialogue_db": under, "target_under_db": under_db if target else None,
+                         "final_lufs": final_lufs, "target_final_lufs": TARGET_LUFS},
+            "check": chk}
 
 
 # ---------------------------------------------------------------- custom beds: measure the takes, pick one

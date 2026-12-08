@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
 from . import __version__, builders, db, updates
-from .engine import cues as cues_mod, estimate as est_mod, images, kie, prices, script_check as sc_mod
+from .engine import cues as cues_mod, estimate as est_mod, images, kie, music_prompts, prices, script_check as sc_mod
 from .engine import originality as orig_mod, product as prod_mod, stories as stories_mod, style as style_mod
 from .engine import packs as packs_mod
 from .engine.scriptfmt import parse_script
@@ -52,7 +52,7 @@ first (free): research_product, competitors + scrape_ads (competitor ads by bran
 X-ScrapeCreators-Key, or free URLs + paste), find_stories, breakdown_ad (runs locally), research_digest, then the ideas
 loop (generate_ideas -> save_ideas -> review_ideas: the member picks with buttons), import_results for their past
 results, remix_plan, originality_check; every member ends up with their own story. Brand packs (list_packs, use_pack) load a brand's facts, offer, rules and real product
-photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_vo_prompt, build_phone_hold_prompt, caption_cues, local_kit, task_status,
+photos for members who make ads for that brand; the story stays theirs. Free tools: start_here, my_style, list_music, script_check, story_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_vo_prompt, build_phone_hold_prompt, caption_cues, local_kit, task_status,
 make_image provider=manual. Paid tools (member's own keys): make_image provider=kie|openai (X-Kie-Key /
 X-OpenAI-Key), render_clip, and the optional make_music (custom bed) / make_sfx (sound effects) (X-Kie-Key). They default to dry_run=true and
 refuse without a budget approved at Stop 1 (budget action=approve member_confirmed=true, only after the member said yes)
@@ -316,8 +316,10 @@ STAGES = [
      "member_stop": False, "read": ["drama://playbook", "drama://rules/concept-and-script", "drama://story-engines"]},
     {"stage": "script", "do": "Write SCRIPT.md from the approved idea (engine, hooks, cited evidence) in the engine "
      "format on the remix skeleton; originality_check against "
-     "each reference transcript (must be original); script_check (with reference_path) until no FAIL; one "
-     "script-doctor pass; read it aloud.", "tools": ["originality_check", "script_check"], "member_stop": False,
+     "each reference transcript (must be original); script_check (with reference_path) until no FAIL (WARN/NOTE "
+     "lines are advice); story_check: answer its cold-viewer prompt yourself and show the member the questions; one "
+     "script-doctor pass; read it aloud.", "tools": ["originality_check", "script_check", "story_check"],
+     "member_stop": False,
      "read": ["drama://templates/script", "drama://examples/script"]},
     {"stage": "stop1", "do": "estimate -> show every spoken line + the budget -> member says yes -> budget approve "
      "member_confirmed=true. Music: the bundled presets are free; if the member wants music made just for this ad, "
@@ -358,8 +360,9 @@ STAGES = [
      "per clip, look at frame sheets, decide every in/out with a one-line reason in edit/edl.json, kit cut -> clean.mp4, "
      "kit sync (every clip 0.00), look at the frames at every cut, fix and make a v2 when something looks off. Then "
      "music before captions: a free preset (list_music) or, if it is in the budget, a bed made for this ad "
-     "(make_music: describe the mood, genre and instruments from the story; it returns 2 takes and picks the one whose "
-     "swell lands on the payoff) plus short sound effects on key actions (make_sfx), all mixed under the voices.",
+     "(make_music: describe the SOUND, instruments + key + bpm + dynamics, never 'dramatic/epic/cinematic'; one cue "
+     "per story section, silence on the reveal; it returns 2 takes and picks the one whose swell lands on the "
+     "payoff) plus short sound effects on key actions (make_sfx), all mixed under the voices.",
      "tools": ["local_kit", "list_music", "make_music", "make_sfx", "task_status"], "member_stop": False,
      "read": ["drama://guide/editing", "drama://rules/production", "drama://kit/recipes"]},
     {"stage": "review", "do": "Your AI reviews the cut like a human editor (drama://guide/review, prompt review_video): "
@@ -436,8 +439,9 @@ def _stages():
                         "and write edit/edl.json with a one-line reason per cut, cut -> clean.mp4, sync_check (every "
                         "clip 0.00), frames cuts=true and inspect each cut; iterate to a v2 when something looks off. "
                         "Then music before captions: a free preset (list_music, music preset=<id> payoff_at=<s>) or, "
-                        "if the budget has it, a bed made for this ad (make_music: you describe the mood, genre and "
-                        "instruments from the story; it makes 2 takes, measures them and picks the one whose swell "
+                        "if the budget has it, a bed made for this ad (make_music: you describe the sound, "
+                        "instruments + key + bpm + dynamics, never 'dramatic/epic/cinematic', or section=<part>; "
+                        "it makes 2 takes, measures them and picks the one whose swell "
                         "lands on the payoff) and sound effects on key actions (make_sfx, then music sfx=[{path, "
                         "at}] or the sfx tool). The voices always stay on top.")
         elif st["stage"] == "captions":
@@ -481,8 +485,9 @@ async def start_here(ctx: Context, stage: str = "", project_dir: str = "", pack:
                     "Never paste API keys in chat: they go in your MCP client headers (X-Kie-Key, optional "
                     "X-OpenAI-Key)."),
                    ("Voiceover: dialogue holds the fights; a [vo NAME] VO take (one Wan take that speaks the "
-                    "narration in NAME's own voice from their voice clip) is for backstory and time skips. Keep "
-                    "narration short: it bleeds viewers when it runs long."),
+                    "narration in NAME's own voice from their voice clip) is for backstory and time skips. "
+                    "Narration length is not a rule (story ads held viewers through 33-59 s of VO); one VO take "
+                    "holds faces best up to ~15 s, so long narration spans two takes."),
                    "Models are your choice: list_models shows the recommended ones (what works well today), or pass "
                    "any model id your provider supports (unknown ids need your price before a live run).",
                    ("Reference stills: make_image with provider hermes (your AI app's own image tool, e.g. Hermes on "
@@ -748,7 +753,9 @@ async def use_pack(ctx: Context, pack: str, project_dir: str = "") -> dict[str, 
           "FAILs when the script is too close. When the member has a STYLE.md (my_style) it also WARNs on claims "
           "outside their allowed claims (FACTS Proof counts too), never-say words and an audience mismatch "
           "(style_text overrides, project_dir picks the project). With a brand pack active (STYLE.md `- Brand pack: "
-          "<id>`, set by use_pack) it also WARNs on the pack's never-say list (RULES.md). Fix every FAIL before Stop 1.")
+          "<id>`, set by use_pack) it also WARNs on the pack's never-say list (RULES.md). Only mechanical problems FAIL "
+          "(no beats, a copied story); creative checks (hook framing, structure, close, narration length) are WARN/NOTE "
+          "advice the member decides on. For a cold-viewer read of the story, see story_check.")
 async def script_check(ctx: Context, script_text: str, facts_text: str = "", reference_text: str = "",
                        reference_path: str = "", style_text: str = "", project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
@@ -771,10 +778,35 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "", ref
                     " (rewrite originality.results[].lines_to_rewrite)"]
                 r["ok"] = False
         r["text"] = sc_mod.render_text("SCRIPT", r)
-        r["next"] = ("fix every FAIL, then one script-doctor pass (drama://rules/concept-and-script), then estimate"
-                     if r["fails"] else "script-doctor pass on the WARN lines, then estimate for Stop 1")
+        r["next"] = ("fix every FAIL, then story_check (cold-viewer questions) and one script-doctor pass (drama://rules/concept-and-script), then estimate"
+                     if r["fails"] else "optional: story_check (cold-viewer questions) and a script-doctor pass on "
+                     "the WARN lines you agree with (they are advice, not rules), then estimate for Stop 1")
         return r
     return await _call(ctx, "script_check", fn)
+
+
+@mcp.tool(description="Cold-viewer story check (free, advisory, no API call inside): builds a prompt for YOUR own "
+          "model to read the script the way a stranger in the feed meets it, once and in order, and list every spot "
+          "where they'd think 'wait, what?' (who a line is aimed at, a name or term never explained, an object whose "
+          "meaning doesn't land, a line that repeats what we just saw, a logic hole a commenter would point out), each "
+          "tied to the line with a one-line fix. Run the returned `prompt` yourself in the `system` role as a fresh "
+          "read, show the member the questions, fold in the ones they agree with. Notes only, never pass/fail. "
+          "hooks=true: several alternative hooks share one body, each hook read as its own ad. audience defaults to "
+          "the STYLE.md audience. answer=<your answer> parses it into items. Run it after script_check, before Stop 1.")
+async def story_check(ctx: Context, script_text: str, hooks: bool = False, audience: str = "", answer: str = "",
+                      project_dir: str = "") -> dict[str, Any]:
+    def fn(member, h):
+        from .engine import story_check as stc
+        if (answer or "").strip():
+            items = stc.parse(answer)
+            return {"items": items, "count": len(items), "advisory": True,
+                    "next": "show the member each question with its line; apply only the fixes they agree with"}
+        aud = audience
+        if not (aud or "").strip():
+            st = _style(member, project_dir)
+            aud = stc.audience_from_style(style_mod.defaults(st).get("audience")) if st else ""
+        return stc.build(script_text, hooks, aud)
+    return await _call(ctx, "story_check", fn)
 
 
 @mcp.tool(description="STOP 1 estimate from a script, no network: takes per beat, model + seconds + credits per take, "
@@ -788,7 +820,9 @@ async def script_check(ctx: Context, script_text: str, facts_text: str = "", ref
           "build_phone_wan); [phone in-hand green] = the old green-screen take + phone_composite (fallback). `[vo NAME]` beats are VO takes: one Wan "
           "3.0 take at vo_resolution (720p) sized from the narration (~2.3 words/s + breathing room). "
           "vo_provider=elevenlabs (optional, the member's own ElevenLabs account) adds a separate line with the "
-          "ElevenLabs characters, billed on their plan, never in the Kie budget.")
+          "ElevenLabs characters, billed on their plan, never in the Kie budget. upscale stays false for new ads (AI "
+          "upscalers garble product/screen text); set it only for a variation of a proven winner, and the estimate "
+          "says so in warnings.")
 async def estimate(ctx: Context, script_text: str, slug: str = "", resolution: str = "480p",
                    dialogue_model: str = "seedance-2.5", insert_model: str = "wan-3.0", close_model: str = "wan-3.0",
                    reroll_pct: float = 25, pad_ref_video: bool = True, upscale: bool = False,
@@ -1555,7 +1589,7 @@ async def task_status(ctx: Context, task_id: str) -> dict[str, Any]:
 # ---------------------------------------------------------------- paid: custom music bed + sound effects (Kie Suno)
 
 AUDIO_KINDS = ("music", "sfx")
-BED_NEGATIVE = "vocals, singing, choir, lyrics, spoken word, rap, harsh drums, EDM drop, distorted guitar"
+BED_NEGATIVE = music_prompts.BED_NEGATIVE   # drums, brass, epic, pirate, trailer...: see engine/music_prompts.py
 SFX_SUFFIX = "One short single sound effect, realistic, dry, no music, no melody, no voice."
 
 
@@ -1572,16 +1606,23 @@ def _audio_urls(entry):
 
 
 def bed_style(style, payoff_at=None, cut_seconds=None, rules=True):
-    """The Suno style text: the AI's own mood/genre/instrument description from the ad's story, plus (rules=true) the
-    plain bed rules that keep it under dialogue and ask for one swell near the payoff. Max 1000 characters."""
+    """The Suno style text: the AI's own description of the SOUND (instruments, key, bpm, dynamics) plus (rules=true)
+    the plain bed rules that keep it a quiet underscore under dialogue and ask for one soft swell near the payoff.
+    With rules, big feeling words (dramatic, epic, cinematic, intense...) are removed first: Suno turns them into an
+    action/trailer orchestra and a negative tag can't undo a word in the style. Max 1000 characters."""
     s = re.sub(r"\s+", " ", str(style or "")).strip().rstrip(".")
     if not s:
-        raise ValueError("style is required: describe the mood, genre and instruments from the ad's story (e.g. "
-                         "'tense, intimate family drama, felt piano and low strings, slow build to a warm release')")
+        raise ValueError("style is required: describe the sound, not the feeling: instruments + key + bpm + dynamics "
+                         "(e.g. 'felt piano + low cello, minor key, 66 bpm, very quiet, intimate family drama TV "
+                         "underscore, no drums'), or pass section=<hook|backstory|fight|build|grief|together|cta>")
     if rules:
-        extra = "Instrumental underscore for a spoken drama ad: no vocals, leaves room for voices, soft start"
+        s = music_prompts.lint(s)[0].rstrip(".") or "soft felt piano and low cello, minor key, 68 bpm, very quiet"
+        if not re.search(r"\bno drums\b", s, re.I):
+            s += ", no drums"
+        extra = ("Instrumental TV underscore that sits under dialogue: no vocals, no drums, no brass, very quiet, "
+                 "soft start")
         if payoff_at is not None:
-            extra += f", builds to one clear swell around {float(payoff_at):g} seconds"
+            extra += f", builds to one soft swell around {float(payoff_at):g} seconds"
         if cut_seconds:
             extra += f", resolves near {float(cut_seconds):g} seconds"
         s = f"{s}. {extra}."
@@ -1685,10 +1726,16 @@ def _audio_poll(member, h, task_id, kind):
 
 
 @mcp.tool(description="Generate a CUSTOM instrumental music bed for this ad with Kie's Suno model on YOUR Kie key "
-          "(~12 credits, returns 2 takes). Optional: the bundled presets (list_music) stay free. Write `style` "
-          "yourself from the ad's story: mood, genre, instruments and the arc (e.g. 'quiet tense family drama, felt "
-          "piano and low cello, builds to a warm release'); bed rules (no vocals, room for voices, one swell near "
-          "payoff_at) are added unless bed_rules=false. duration defaults to a bit longer than the cut "
+          "(~12 credits, returns 2 takes). Optional: the bundled presets (list_music) stay free. Write `style` as the "
+          "SOUND, not the feeling: instruments + key + bpm + dynamics (e.g. 'felt piano + low cello, minor key, 66 bpm, "
+          "very quiet, intimate family drama TV underscore, no drums'). Never 'dramatic/epic/cinematic/powerful/"
+          "intense/amplify the emotion': Suno turns those into a pirate/action orchestra (bed rules remove them and "
+          "say so in style_notes). Or section=<hook|backstory|fight|build|grief|together|cta> uses a tested template "
+          "for that part of the story; best is one cue per story section with silence on the reveal (list_music shows "
+          "the templates). negative_tags defaults to a list that blocks drums, percussion, vocals, choir, guitar, "
+          "brass, horns, epic/heroic/adventure/action, orchestral hits, pirate, battle, trailer, pop, corporate and "
+          "electronic. Bed rules (no vocals, no drums, very quiet, one soft swell near payoff_at) are added unless "
+          "bed_rules=false. duration defaults to a bit longer than the cut "
           "(cut_seconds, or the length of `video` locally). Counts against the Stop 1 budget (put it in the estimate "
           "with custom_music=true); dry_run defaults to true; refuses without/over the approved budget; a second "
           "submit of the same take_id never bills again (reroll=true for a new one). Poll with task_id=<id>: on "
@@ -1696,6 +1743,7 @@ def _audio_poll(member, h, task_id, kind):
           "loudest second) and the take whose swell lands best on payoff_at is picked; returns the paths, the "
           "measurements and the music call to make. Hosted: returns the take URLs + kit commands.")
 async def make_music(ctx: Context, slug: str, style: str = "", title: str = "", cut_seconds: float = 0,
+                     section: str = "",
                      payoff_at: float | None = None, video: str = "", negative_tags: str = BED_NEGATIVE,
                      duration: int = 0, model: str = "V6", style_weight: float = 0.8, take_id: str = "bed",
                      bed_rules: bool = True, dry_run: bool = True, reroll: bool = False, task_id: str = "",
@@ -1739,7 +1787,9 @@ async def make_music(ctx: Context, slug: str, style: str = "", title: str = "", 
         lim = prices.KIE_AUDIO["music"]
         if not lim["min_s"] <= dur <= lim["max_s"]:
             raise ValueError(f"duration must be {lim['min_s']}-{lim['max_s']} s, got {dur}")
-        sty = bed_style(style, payoff_at, cut or None, bed_rules)
+        raw = str(style or "").strip() or (music_prompts.section_style(section) if section else "")
+        notes = music_prompts.lint(raw)[2] if (raw and bed_rules) else []
+        sty = bed_style(raw, payoff_at, cut or None, bed_rules)
         ttl = (str(title or "").strip() or f"{db.slugify(slug).replace('-', ' ').title()} bed")[:80]
         sw = round(max(0.0, min(1.0, float(style_weight))), 2)
         inp = {"custom_mode": True, "instrumental": True, "model": mv, "title": ttl, "style": sty,
@@ -1752,6 +1802,11 @@ async def make_music(ctx: Context, slug: str, style: str = "", title: str = "", 
         plan = {"slug": db.slugify(slug), "clip": clip, "kie_model": lim["api"], "input": inp, "credits": cost,
                 "takes": lim["takes"], "usd": round(cost * prices.CREDIT_USD, 3), "cut_seconds": cut or None,
                 "payoff_at": payoff_at}
+        if section:
+            plan["section"] = section
+        if notes:
+            plan["style_notes"] = notes
+        plan["level"] = music_prompts.LEVEL_NOTE
         return _audio_submit(member, h, "music", slug, clip, lim["api"], inp, cost, plan, dry_run, reroll)
     return await _call(ctx, "make_music", fn)
 
@@ -2042,7 +2097,9 @@ def _presets():
 @mcp.tool(description="Music beds that ship with drama-studio: id, title, mood, best_for, duration, recommended "
           "start_at, swells (seconds where the track gets louder) and level_db. Pick a preset or bring your own track: "
           "music preset=<id> (local) or `python -m drama_kit music <video> <out> --preset <id>`; payoff_at=<seconds in "
-          "your video> starts the song so a swell lands on your payoff. Free.")
+          "your video> starts the song so a swell lands on your payoff. Also returns custom_bed: the make_music "
+          "style template, one tested prompt per story section (hook, backstory, fight, build, reveal = silence, "
+          "grief, together, cta), the words to avoid and the default negative tags. Free.")
 async def list_music(ctx: Context) -> dict[str, Any]:
     def fn(member, h):
         ps = _presets()
@@ -2052,7 +2109,9 @@ async def list_music(ctx: Context) -> dict[str, Any]:
                        "python -m drama_kit music <cut> <out> --preset <id> [--payoff-at <s>]; or bring your own track "
                        "with music_path / <song>"),
                "own_tracks": ("royalty-free: YouTube Audio Library, Pixabay Music, the TikTok and Meta commercial "
-                              "sound libraries, or your own licensed or generated track")}
+                              "sound libraries, or your own licensed or generated track"),
+               "custom_bed": music_prompts.guide(),
+               "level": music_prompts.LEVEL_NOTE}
         if st:
             d = style_mod.defaults(st)
             out["your_style"] = {"preset": d["music_preset"], "own_file": d["music_file"], "level_db": d["music_level_db"]}
@@ -2070,7 +2129,8 @@ async def list_music(ctx: Context) -> dict[str, Any]:
 
 @mcp.tool(description="Caption cues from word timings: words=[{w, s, e}] (seconds, from faster-whisper or any "
           "transcriber) + the script text for spelling and speakers. 2-4 words per cue, breaks on punctuation, gaps "
-          "and speaker changes (never two speakers in one cue), none under 0.7 s. Transcriber word times run "
+          "and speaker changes (never two speakers in one cue); each cue is on while its words are spoken (+0.1 s) and "
+          "off in the pauses, with no minimum length and no merging of short cues. Transcriber word times run "
           "0.1-0.4 s early or late, so (local) pass video=<the cut, before music> and each cue's text is "
           "forced-aligned to that audio and snapped to its frame grid (needs the optional aligner: pip install "
           "'drama-studio[align]'; without it the times stay as given and `timing.note` says so). report=true lists "
@@ -2557,7 +2617,7 @@ async def deflash(ctx: Context, video: str, out: str = "", report_only: bool = F
 
 async def voice_clip(ctx: Context, video: str, out: str, words_path: str = "", text: str = "",
                      within: list[list[float]] | None = None, min_s: float = 6.0, max_s: float = 9.0,
-                     denoise: bool = True, concat: bool | None = None) -> dict[str, Any]:
+                     denoise: bool = False, concat: bool | None = None) -> dict[str, Any]:
     def fn(member, h):
         src = _file(video, "video")
         r = _prod_mod("voice_clip").extract(src, pathlib.Path(out).expanduser(),
@@ -2620,12 +2680,18 @@ async def hook_check(ctx: Context, videos: list[str], secs: list[float] | None =
 
 
 async def final_check(ctx: Context, video: str, cues_path: str = "", caption_y: float | None = None,
-                      edit: str = "", script_path: str = "", words_path: str = "") -> dict[str, Any]:
+                      edit: str = "", script_path: str = "", words_path: str = "", brand: str = "",
+                      project_dir: str = "") -> dict[str, Any]:
     def fn(member, h):
+        b = (brand or "").strip()
+        if not b:   # the member's brand from STYLE.md, so a misheard brand is checked without asking
+            st = _style(member, project_dir)
+            b = style_mod.defaults(st).get("brand", "") if st else ""
         r = _prod_mod("final_check").check(_file(video, "video"), str(_file(cues_path, "cues_path")) if cues_path else None,
                                            caption_y, str(_file(edit, "edit")) if edit else None,
                                            script=str(_file(script_path, "script_path")) if script_path else None,
-                                           words=str(_file(words_path, "words_path")) if words_path else None)
+                                           words=str(_file(words_path, "words_path")) if words_path else None,
+                                           brand=b or None)
         r["next"] = ("fix every FAIL (deflash / roomtone / re-mix loudness), look at every WARN, then the eye review "
                      "(drama://guide/review) before posting" if r["verdict"] != "PASS" else
                      "numbers are clean: do the eye review (drama://guide/review) and post")
@@ -2645,7 +2711,9 @@ LOCAL_TOOLS = [
           "video and audio trimmed together, -14 LUFS. Per clip `cover` lays an insert's picture (e.g. phone_insert) "
           "over the clip while its audio keeps playing; per clip `audio` {src, in} plays another file's sound under "
           "the clip's picture (a VO take's narration over other footage); top-level `vo` [{src, at, duck_db}] lays "
-          "a narration track over the cut with the takes ducked under it. Then deflash=true replaces 1-3 frame stray flashes at cuts "
+          "a narration track over the cut with the takes ducked under it (duck_db default -17: duck the background, "
+          "never filter or denoise it). Each clip's speech is levelled toward the median clip (max +-6 dB; EDL "
+          "\"level\": false or per clip \"gain_db\" to override) so lines match. Then deflash=true replaces 1-3 frame stray flashes at cuts "
           "and roomtone=true fills dead digital-silence gaps with the takes' own room tone (each only when found). "
           "Writes clean.mp4 (or out) + a timeline log for sync_check. Template: drama://templates/edl. Needs ffmpeg. "
           "Free."),
@@ -2654,9 +2722,11 @@ LOCAL_TOOLS = [
     (music, "Mix a music bed under a cut (local paths), BEFORE captions; dialogue always wins. Pick a preset or bring "
             "your own track: preset=<id> (list_music) or music_path=<file>; with neither, the Music line of your "
             "STYLE.md is used. payoff_at=<seconds in the video>: start_at is chosen so the track's swell lands there "
-            "(measured on your own track too). level_db: bed "
-            "loudness relative to the dialogue (default -13 = ~-27 LUFS bed against -14 LUFS dialogue); duck=true "
-            "pulls it ~5 dB further under every line (sidechain on the dialogue), so ~18 dB under while people talk. "
+            "(measured on your own track too). Level: by default the bed is measured and set ~18 dB under the dialogue "
+            "(after the duck; 10 dB under was far too loud in real ads); a quiet bed under the whole story is fine. "
+            "level_db=<n> sets it yourself (bed loudness relative to the dialogue, no correction); duck=true pulls "
+            "it a little further under every line (sidechain on the dialogue). One cue per story section works best; "
+            "leave the reveal silent with sections. "
             "fade_in/fade_out (1.5 s, or the preset's), start_at (seconds into the song; default the preset's), loops "
             "a short song, trims to the video, "
             "sections=[[start, end], ...] for music only in montage stretches. Video stream copied, final -14 LUFS. "
@@ -2716,15 +2786,17 @@ LOCAL_TOOLS = [
     (deflash, "Find and remove 1-3 frame stray flashes at cuts (frames that match neither the shot before nor after "
               "the cut; generated takes leave them and trims land on them). Replaces them with the neighbour frame; "
               "same length, audio copied untouched. report_only=true just lists them. `cut` runs it by default."),
-    (voice_clip, "Cut a clean 6-9 s voice reference (min_s down to 1.0; when no single calm line is long enough, short \
+    (voice_clip, "Cut a RAW 6-9 s voice reference (min_s down to 1.0; when no single calm line is long enough, short \
 lines of the same speaker are joined with tiny gaps unless concat=false) for ONE character from a rendered take: contiguous calm lines "
                  "(loudness spread and level checked so it never picks shouting or crying), cut on word boundaries, "
-                 "light denoise, loudness-normalised mono wav. words_path = the take's words.json (else faster-whisper "
+                 "raw audio (no denoise: denoising generated dialogue made the hiss worse in A/B tests and a clone "
+                 "copies the artifacts; denoise=true only if you really want it), loudness-normalised mono wav. words_path = the take's words.json (else faster-whisper "
                  "or speech spans); text = that character's line(s) from the script and/or within=[[s, e]] picks the "
                  "speaker. Bind the wav as the same voice slot in every take so the voice never drifts."),
     (voice_clone, "OPTIONAL ElevenLabs route (the member's own ElevenLabs account; the default VO take needs none). "
-                  "Instant voice clone of ONE character from their clean on-screen lines (voice_clip outputs: calm "
-                  "lines, not crying; 30 s-2 min is best). Saves the voice_id per character in "
+                  "Instant voice clone of ONE character from their RAW on-screen lines (voice_clip outputs, never a "
+                  "denoised/cleaned copy: the clone copies the artifacts; calm lines, not crying; 30 s-2 min is "
+                  "best). Saves the voice_id per character in "
                   "<project_dir>/voices/elevenlabs.json. Needs a paid ElevenLabs plan (Starter or higher) and a key "
                   "(drama-studio setup) with Voices read+write. Billed on their ElevenLabs plan, never Kie credits. "
                   "dry_run=true by default; live needs member_confirmed=true."),
@@ -2741,10 +2813,14 @@ lines of the same speaker are joined with tiny gaps unless concat=false) for ONE
                "sampled from the takes' own quietest steady stretch (phase-randomised, so no creak or knock repeats). "
                "Video copied, same length. tone_only_secs=N writes just a room-tone wav. `cut` runs it by default."),
     (final_check, "One check before posting: size/9:16/fps, duration, loudness (-14 LUFS) + true peak, black and "
-                  "frozen frames, flash frames left at cuts, audio dropouts, captions (cues_path: none too short or "
-                  "past the end; caption_y inside the safe zone), sync_check summary when edit=<clean.mp4 from cut>. "
-                  "With edit= and each take's words.json (words tool): words cut off at a clip's in/out and dead air "
-                  "after a hard cut. script_path=SCRIPT.md: script lines missing from the captions, lines/words not "
+                  "frozen frames (>= 0.8 s; FAIL with a cut log unless the clip is a planned still), flash frames left "
+                  "at cuts, audio dropouts, captions (cues_path: past the end; no minimum length; caption_y inside the "
+                  "safe zone), sync_check summary when edit=<clean.mp4 from cut>. "
+                  "With edit= and each take's words.json (words tool), or words_path: words cut off at a clip's in/out, "
+                  "dead air after a hard cut, a < 250 ms voice blip at a cut (FAIL), hiss-floor jumps between clips "
+                  "(WARN), line loudness spread > 4 dB (WARN) and, with cues, caption starts vs the word onset "
+                  "(FAIL > 250 ms, WARN > 120 ms). brand= (default: STYLE.md brand): the brand heard as often as the "
+                  "script says it (WARN: listen for a misheard brand). Looking at the lens is never flagged. script_path=SCRIPT.md: script lines missing from the captions, lines/words not "
                   "heard (words_path= or the takes' words) and runtime vs what the lines need. Flagged items carry "
                   "the time on the video. Returns PASS/WARN/FAIL lines + a verdict. Still review by eye after."),
     (hook_check, "Near-duplicate check for hook variations, before uploading 2+ versions of one ad: compares the "

@@ -4,10 +4,11 @@
   duration   length (WARN over 3 min)
   loudness   integrated -14 LUFS (+-1 PASS, +-2 WARN, else FAIL), true peak <= -1 dBTP
   black      black frames (blackdetect)
-  frozen     frozen picture >= 1.5 s (freezedetect; fine for a held still, WARN so you look)
+  frozen     truly static picture >= 0.8 s (freezedetect): FAIL with a cut log unless the clip is a planned still
+             (hold: true, an image clip, a card or a cover insert), WARN without a log
   flash      1-3 frame stray flashes left at cuts (deflash detector) -> FAIL, run deflash
   dropouts   digital-silence gaps in the audio -> WARN, run roomtone
-  captions   with cues: every cue >= 0.4 s and inside the video, the caption lane inside the safe zone
+  captions   with cues: every cue inside the video (no minimum length), the caption lane inside the safe zone
              (y 0.15-0.80 of the height; app buttons cover the bottom and right)
   sync       with edit=<clean.mp4 made by cut>: the sync_check summary
   clipped    with edit= and word times per take (<take>.words.json from the words tool): a word cut off at a
@@ -18,7 +19,16 @@
   captions   with cues + words: how much of the speech the captions cover (stale cues for another version?);
              with cues + script: script lines that never appear in the captions
   script     with script + words: script lines not heard on the video (dropped?) and missing content words
-             (whisper can mishear: listen at the time given); runtime vs what the script's lines need
+             (whisper can mishear: listen at the time given); runtime vs what the script's lines need;
+             brand=<name>: the brand heard as often as the script says it (WARN: listen for a misheard brand)
+  blip       with word times + cuts: a < 250 ms voiced burst within 0.4 s of a cut that is no word = a stray
+             syllable from the neighbouring take (FAIL; WARN when several bursts sit together, like a laugh)
+  hiss       with word times: a clip whose noise between words sits 12+ dB over the others, or a hiss-band (>6 kHz)
+             floor jump of 10+ dB between adjacent dialogue clips (WARN: a denoised or boosted take)
+  line_loudness  with word times: lines spread more than ~4 dB (WARN: level the clips)
+  caption_sync   with cues + word times: cue start vs the word onset (measured on the audio after a pause):
+             FAIL > 250 ms, WARN > 120 ms; inside running speech WARN > 250 ms only
+Not a defect, never flagged: a character glancing at or talking to the lens.
 Word times come from words=<words.json of this video>, else from each take's <take>.words.json mapped through the
 cut log (edit=). Every flagged item carries the time on the video (seconds).
 
@@ -304,6 +314,342 @@ def _script_vs(rows, words, lines, dur):
         _status(rows, "script_words", "PASS", f"every script line heard ({len(lines)} lines)")
 
 
+
+# ---------------------------------------------------------------- audio checks on the cut (10 ms envelopes, no numpy)
+HOP = 0.01
+BLIP_MAX, BLIP_WIN = 0.25, 0.4       # a voiced burst shorter than this, within +-this of a cut
+CAP_WARN, CAP_FAIL = 0.12, 0.25      # |caption start - word onset| (s)
+HISS_JUMP = 10.0                     # >6 kHz floor step between adjacent dialogue clips (dB)
+HISS_FLOOR = 12.0                    # a clip's pause floor this far over the cut's median floor (dB)
+LINE_SPREAD = 4.0                    # p90-p10 of per-line loudness across the lines (dB)
+FREEZE_MIN = 0.8                     # s of truly static picture
+
+
+def _pcm_af(src, af=None, sr=16000):
+    import array
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", str(sr)]
+    cmd += (["-af", af] if af else []) + ["-f", "s16le", "-"]
+    r = media.run(cmd)
+    a = array.array("h")
+    a.frombytes((r.stdout or b"")[: len(r.stdout or b"") // 2 * 2])
+    return a
+
+
+def _env(x, sr=16000, hop=HOP):
+    n = int(sr * hop)
+    return [roomtone._rms_db(x[i:i + n]) for i in range(0, len(x) - n + 1, n)]
+
+
+def _pct(v, q):
+    v = sorted(v)
+    if not v:
+        return None
+    k = (len(v) - 1) * q / 100.0
+    f = int(k)
+    return v[f] + (v[min(f + 1, len(v) - 1)] - v[f]) * (k - f)
+
+
+def _speech_mask(words, n, pad=0.04):
+    m = [False] * n
+    for w in words:
+        for i in range(max(0, int((w["s"] - pad) / HOP)), min(n, int((w["e"] + pad) / HOP) + 1)):
+            m[i] = True
+    return m
+
+
+def _speech_ref(env, words):
+    lv = [max(env[int(w["s"] / HOP):max(int(w["e"] / HOP), int(w["s"] / HOP) + 1)] or [-120.0]) for w in words]
+    return _pct(lv, 50) if lv else -20.0
+
+
+def _periodicity(x, sr=16000):
+    """Max normalised autocorrelation at pitch lags 70-400 Hz: a voiced sound ~0.8-0.9, noise/rumble ~0.3."""
+    n = len(x)
+    lo, hi = sr // 400, sr // 70
+    if n < hi + 8:
+        return 0.0
+    m = sum(x) / n
+    y = [v - m for v in x]
+    e0 = sum(v * v for v in y)
+    if e0 <= 0:
+        return 0.0
+    best = 0.0
+    for lag in range(lo, hi + 1):
+        c = sum(y[i] * y[i + lag] for i in range(n - lag))
+        best = max(best, c / e0 * n / (n - lag))
+    return min(1.0, best)
+
+
+def _blips(rows, video, words, cuts):
+    """A short (< 250 ms) voiced burst within +-0.4 s of a cut that is not a transcribed word: a stray syllable or
+    mouth sound from the neighbouring take = FAIL (several bursts close together, like a laugh or breath = WARN)."""
+    if not words or not cuts:
+        return []
+    x = _pcm_af(video)
+    bb = _env(x)
+    vb = _env(_pcm_af(video, "highpass=f=80,lowpass=f=3400"))
+    n = min(len(bb), len(vb))
+    if n < 40:
+        return []
+    sp = _speech_mask(words, n)
+    sp_wide = _speech_mask(words, n, pad=0.1)
+    ref = _speech_ref(bb, words)
+    found = []
+    for c in cuts:
+        a, b = max(0, int((c - BLIP_WIN - 0.1) / HOP)), min(n, int((c + BLIP_WIN + 0.1) / HOP))
+        if b - a < 20:
+            continue
+        bg = [vb[i] for i in range(a, b) if vb[i] > -90 and not sp[i]]
+        floor = _pct(bg if len(bg) >= 10 else vb[a:b], 30)
+        thr = max(floor + 10, ref - 35)
+        k = a
+        while k < b:
+            if vb[k] <= thr:
+                k += 1
+                continue
+            j = k
+            while j < b and (vb[j] > thr or (j + 2 < b and (vb[j + 1] > thr or vb[j + 2] > thr))):
+                j += 1
+            s0, e0, k = k, j, j
+            t0, t1 = s0 * HOP, e0 * HOP
+            if not (c - BLIP_WIN <= t0 <= c + BLIP_WIN) or not 0.02 <= t1 - t0 < BLIP_MAX or s0 < 8 or e0 + 10 > n:
+                continue
+            peak = max(bb[s0:e0])
+            around = max(max(bb[s0 - 8:s0]), max(bb[e0:e0 + 8]))
+            pv = sum(10 ** (v / 10) for v in vb[s0:e0]) / max(1e-12, sum(10 ** (v / 10) for v in bb[s0:e0]))
+            if peak - around < 15 or peak < ref - 30 or pv < 0.5:
+                continue
+            if any(bb[e0 + q] >= peak - 15 for q in range(10)):
+                continue                                     # no quiet after it: the start of a real word
+            if any(w["s"] - 0.03 < t1 + 0.1 and w["e"] + 0.03 > t0 for w in words):
+                continue                                     # a transcribed word
+            if _periodicity(x[int(t0 * 16000):int(t1 * 16000)]) < 0.6:
+                continue                                     # not pitched: a click/clatter, not a voice
+            near = sum(1 for i in range(max(0, s0 - 60), min(n, e0 + 60))
+                       if not (s0 - 3 <= i < e0 + 3) and not sp_wide[i] and vb[i] > thr)
+            rep = near >= 4
+            found.append(round(t0, 2))
+            if len(found) <= MAX_ITEMS:
+                _status(rows, "blip", "WARN" if rep else "FAIL",
+                        f"{(t1 - t0) * 1000:.0f} ms voiced burst {t0:.2f}-{t1:.2f}s, {t0 - c:+.2f}s from the cut at "
+                        f"{c:.2f}s, no word heard there: " + ("more bursts close by (a laugh/breath? listen)" if rep
+                                                             else "a stray syllable from the next/previous take; move "
+                                                                  "the in/out past it"), t0)
+    return found
+
+
+def _segments(log, cuts, dur):
+    if log:
+        return [(float(m["start"]), float(m["end"]), str(m.get("id") or k)) for k, m in enumerate(log)]
+    e = [0.0] + list(cuts) + [dur]
+    return [(a, b, f"shot@{a:.2f}") for a, b in zip(e, e[1:]) if b - a > 0.05]
+
+
+def _hiss(rows, video, words, segs):
+    """Noise between words per clip: a clip whose pause floor sits far over the cut's median, or a >6 kHz (hiss band)
+    floor that jumps between two adjacent dialogue clips = WARN (a denoised or boosted take; listen)."""
+    if not words or len(segs) < 2:
+        return []
+    bb = _env(_pcm_af(video))
+    hf = _env(_pcm_af(video, "highpass=f=6000", 32000), 32000)
+    n = min(len(bb), len(hf))
+    sp = _speech_mask(words, n)
+    info = []
+    for a, b, sid in segs:
+        i0, i1 = int(a / HOP) + 5, min(n, int(b / HOP) - 5)
+        ws = [w for w in words if a - 0.02 <= (w["s"] + w["e"]) / 2 < b]
+        r = {"id": sid, "a": a, "b": b, "words": len(ws), "floor": None, "hf": None}
+        if i1 - i0 < 20 or len(ws) < 2:
+            info.append(r)
+            continue
+        spk = _pct([bb[i] for i in range(i0, i1) if sp[i]], 90)
+        quiet = [i for i in range(i0, i1) if not sp[i]]
+        pz = [i for i in quiet if ws[0]["s"] - 0.3 <= i * HOP <= ws[-1]["e"] + 0.3]
+        if len(pz) >= 10:
+            r["floor"] = _pct([bb[i] for i in pz], 20)
+            if spk is not None and spk - r["floor"] < 6:
+                r["floor"] = None                            # 'pauses' as loud as the words are not pauses
+        hq = [i for i in quiet if spk is None or bb[i] <= spk - 10]
+        if len(hq) >= 15:
+            r["hf"] = _pct([hf[i] for i in hq], 20)
+        info.append(r)
+    fl = [r["floor"] for r in info if r["floor"] is not None]
+    med = _pct(fl, 50) if len(fl) >= 2 else None
+    out = []
+    for r in info:
+        if med is not None and r["floor"] is not None and r["floor"] - med >= HISS_FLOOR:
+            out.append(round(r["a"], 2))
+            _status(rows, "hiss", "WARN", f"[{r['id']}] noise between words {r['floor'] - med:+.0f} dB over the "
+                    f"cut's median ({r['a']:.2f}-{r['b']:.2f}s): listen for hiss/static (a boosted or denoised "
+                    "take? use the raw take, never denoise)", r["a"])
+    for p_, q in zip(info, info[1:]):
+        if p_["hf"] is None or q["hf"] is None or abs(q["a"] - p_["b"]) > 0.05 or not (p_["words"] and q["words"]):
+            continue
+        d = q["hf"] - p_["hf"]
+        if abs(d) >= HISS_JUMP:
+            loud = q if d > 0 else p_
+            out.append(round(q["a"], 2))
+            _status(rows, "hiss", "WARN", f"[{p_['id']}->{q['id']}] hiss band (>6 kHz) floor {'jumps' if d > 0 else 'drops'} "
+                    f"{abs(d):.0f} dB at the cut: listen to [{loud['id']}] {loud['a']:.2f}-{loud['b']:.2f}s for "
+                    "static (raw takes match better than denoised ones)", q["a"])
+    return out
+
+
+def _onset(env, ws, prev_e):
+    """Measured start of a word that follows a pause: the first 10 ms frame >= 12 dB over the pause floor that stays
+    up, searched from 0.3 s before to 0.5 s after the transcriber's start. None when there is no clear rise."""
+    lo = max(prev_e + 0.02, ws - 0.3) if prev_e is not None else ws - 0.3
+    pa, pb = int(max(0.0, (prev_e + 0.02) if prev_e is not None else ws - 0.4) / HOP), int(max(0.0, lo) / HOP)
+    pause = env[pa:max(pb, pa + 1)]
+    if len(pause) < 3:
+        return None
+    floor = _pct(pause, 50)
+    for i in range(int(max(0.0, lo) / HOP), min(len(env) - 3, int((ws + 0.5) / HOP))):
+        if env[i] >= floor + 12 and env[i + 1] >= floor + 9 and env[i + 2] >= floor + 9:
+            return i * HOP
+    return None
+
+
+def _caption_sync(rows, video, cl, words):
+    """Each cue's start vs the start of its first word on the cut (early = negative). After a pause the word onset is
+    measured on the audio (transcriber starts run 0.1-0.4 s off): FAIL > 250 ms, WARN > 120 ms. Inside running
+    speech only the transcriber's boundary exists (+-250 ms noise): WARN > 250 ms, never FAIL."""
+    if not cl or not words:
+        return
+    env = _env(_pcm_af(video))
+    C, cue_of, first = [], [], {}
+    for i, c in enumerate(cl):
+        t = _toks(c.get("text", ""))
+        if t:
+            first[len(C)] = i
+        C += t
+        cue_of += [i] * len(t)
+    H, hidx = [], []
+    for k, w in enumerate(words):
+        for t in _toks(w["w"]):
+            H.append(t)
+            hidx.append(k)
+    if not C or not H:
+        return
+    pos = {}
+    for blk in difflib.SequenceMatcher(None, C, H, autojunk=False).get_matching_blocks():
+        for j in range(blk.size):
+            pos[blk.a + j] = hidx[blk.b + j]
+    n_bad, measured, checked = 0, 0, 0
+    for ci, cue_i in first.items():
+        k = pos.get(ci)
+        if k is None:
+            continue
+        w = words[k]
+        if pos.get(ci - 1) == k:
+            continue                                         # the cue starts mid-word: nothing to compare
+        prev_e = words[k - 1]["e"] if k else None
+        after_pause = prev_e is None or w["s"] - prev_e >= 0.15
+        on = _onset(env, w["s"], prev_e) if after_pause else None
+        ref = on if on is not None else w["s"]
+        at = float(cl[cue_i].get("at", cl[cue_i].get("start", 0)))
+        d = at - ref
+        checked += 1
+        measured += on is not None
+        st = ("FAIL" if abs(d) > CAP_FAIL else "WARN" if abs(d) > CAP_WARN else None) if on is not None else \
+             ("WARN" if abs(d) > CAP_FAIL else None)
+        if st:
+            n_bad += 1
+            if n_bad <= MAX_ITEMS:
+                _status(rows, "caption_sync", st, f"'{cl[cue_i].get('text', '')[:30]}' shows {abs(d) * 1000:.0f} ms "
+                        f"{'early' if d < 0 else 'late'} (cue {at:.2f}s, word {'onset measured' if on is not None else 'starts'} "
+                        f"{ref:.2f}s): re-time it (captions align=true) or move the cue", at)
+    if checked and not n_bad:
+        _status(rows, "caption_sync", "PASS", f"{checked} cue starts within {CAP_WARN * 1000:.0f} ms of the speech "
+                f"({measured} measured on the audio)")
+
+
+def _line_loudness(rows, video, words):
+    """Per spoken line (words joined over gaps < 0.35 s): the loud end (p90) of its 10 ms levels. Lines spread over
+    more than ~4 dB (p10..p90 across the lines) = WARN with the loudest and quietest lines."""
+    if not words:
+        return None
+    env = _env(_pcm_af(video))
+    lines, cur = [], []
+    for w in words:
+        if cur and w["s"] - cur[-1]["e"] > 0.35:
+            lines.append(cur)
+            cur = []
+        cur.append(w)
+    if cur:
+        lines.append(cur)
+    vals = []
+    for ln in lines:
+        a, b = ln[0]["s"], ln[-1]["e"]
+        if b - a < 0.3:
+            continue
+        v = [x for x in env[int(a / HOP):int(b / HOP) + 1] if x > -70]
+        if v:
+            vals.append((_pct(v, 90), a, " ".join(w["w"] for w in ln)))
+    if len(vals) < 4:
+        return None
+    p = [v[0] for v in vals]
+    lo, hi = _pct(p, 10), _pct(p, 90)
+    if hi - lo > LINE_SPREAD:
+        srt = sorted(vals)
+        fmt = lambda r: f"{r[1]:.1f}s '{r[2][:24]}{'...' if len(r[2]) > 24 else ''}'"  # noqa: E731
+        _status(rows, "line_loudness", "WARN", f"line levels spread {hi - lo:.1f} dB (keep lines within "
+                f"~{LINE_SPREAD:g} dB; cut levels each clip by default); loudest: {fmt(srt[-1])}, quietest: "
+                f"{fmt(srt[0])}", srt[-1][1])
+    else:
+        _status(rows, "line_loudness", "PASS", f"{len(vals)} lines within {hi - lo:.1f} dB")
+    return round(hi - lo, 1)
+
+
+def _frozen(rows, video, dur, log):
+    """freezedetect: a truly static picture >= 0.8 s. With a cut log, a stretch not covered by a planned still (a
+    hold:true clip, a cover insert, an image clip or a card) = FAIL (a stalled take or a still image looks cheap);
+    without a log it is a WARN (intent unknown)."""
+    fr = [(a, b if b is not None else round(dur, 2))
+          for a, b in _detect(video, f"freezedetect=n=0.0008:d={FREEZE_MIN}", "freeze_start", "freeze_end")]
+    if not fr:
+        _status(rows, "frozen", "PASS", f"no frozen stretches (>= {FREEZE_MIN:g} s)")
+        return
+    allowed = []
+    for m in log or []:
+        src = str(m.get("src", "")).lower()
+        if m.get("hold") or src.endswith((".png", ".jpg", ".jpeg", ".webp")) or "card" in str(m.get("id", "")).lower():
+            allowed.append((float(m["start"]), float(m["end"])))
+        for cv in m.get("cover") or []:
+            a0 = float(m["start"]) + float(cv.get("at", 0))
+            allowed.append((a0, a0 + float(cv.get("dur", 0))))
+    bad = [(a, b) for a, b in fr if (b - a) - sum(max(0.0, min(b, y) - max(a, x)) for x, y in allowed) >= FREEZE_MIN]
+    if log and bad:
+        _status(rows, "frozen", "FAIL", f"frozen picture at {bad[:6]} (a stalled take or a still image): replace with "
+                "moving video, or mark the clip \"hold\": true if the still is planned", bad[0][0])
+    else:
+        _status(rows, "frozen", "WARN", f"frozen picture at {fr[:6]} (fine for a planned still; look at it)", fr[0][0])
+
+
+def _brand_heard(rows, words, lines, brand):
+    """The brand said in the script vs heard on the video. A transcriber can mishear a name said right, so this is a
+    WARN to listen at the time given (a misheard brand in the ad is a real defect)."""
+    bt = _toks(brand)
+    if not bt or not lines:
+        return
+    said = sum(" ".join(_toks(t)).count(" ".join(bt)) for _, t in lines)
+    if not said:
+        return
+    heard_toks = [t for w in (words or []) for t in _toks(w["w"])]
+    hs = " ".join(heard_toks)
+    heard = hs.count(" ".join(bt))
+    if not words:
+        return
+    if heard < said:
+        near = [w for w in words if any(difflib.SequenceMatcher(None, t, bt[0]).ratio() >= 0.6 for t in _toks(w["w"]))
+                and " ".join(_toks(w["w"])) != bt[0]]
+        where = ("; close-sounding words at " + ", ".join("%.2fs %r" % (w["s"], w["w"]) for w in near[:4])) if near else ""
+        _status(rows, "brand", "WARN", f"'{brand}' is in the script {said}x but heard {heard}x{where}: listen; a "
+                "misheard brand name is a defect (re-render or swap the line)", near[0]["s"] if near else None)
+    else:
+        _status(rows, "brand", "PASS", f"'{brand}' heard {heard}x")
+
+
 def _loudness(video):
     r = media.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(video), "-vn", "-af", "ebur128=peak=true",
                    "-f", "null", "-"], text=True)
@@ -338,7 +684,8 @@ def _black(video):
             re.findall(r"black_start:(-?[\d.]+) black_end:(-?[\d.]+)", r.stderr or "")]
 
 
-def check(video, cues=None, caption_y=None, edit=None, target_w=1080, target_h=1920, script=None, words=None):
+def check(video, cues=None, caption_y=None, edit=None, target_w=1080, target_h=1920, script=None, words=None,
+          brand=None):
     video = pathlib.Path(video)
     rows = []
     info = media.probe(video)
@@ -381,10 +728,8 @@ def check(video, cues=None, caption_y=None, edit=None, target_w=1080, target_h=1
     bl = _black(video)
     _status(rows, "black", "WARN" if bl else "PASS",
             f"black at {bl[:6]}" if bl else "no black frames")
-    fr = [(a, b if b is not None else round(dur, 2))
-          for a, b in _detect(video, "freezedetect=n=0.0008:d=1.5", "freeze_start", "freeze_end")]
-    _status(rows, "frozen", "WARN" if fr else "PASS",
-            f"frozen picture at {fr[:6]} (fine for a planned still; look at it)" if fr else "no frozen stretches")
+    log = _log(edit) if edit else None
+    _frozen(rows, video, dur, log)
     # flash frames
     fl = deflash.fix(video, video, report_only=True)
     cut_times = fl.get("cut_times") or []
@@ -408,12 +753,11 @@ def check(video, cues=None, caption_y=None, edit=None, target_w=1080, target_h=1
         cl = list(cl or [])
         st = lambda c: float(c.get("at", c.get("start", 0)))  # noqa: E731
         en = lambda c: float(c.get("end", 0))  # noqa: E731
-        short = [c.get("text", "") for c in cl if en(c) - st(c) < 0.4]
         outside = [c.get("text", "") for c in cl if en(c) > dur + 0.05 or st(c) < 0]
         if not cl:
             _status(rows, "captions", "FAIL", "no caption cues")
-        elif short or outside:
-            _status(rows, "captions", "WARN", f"under 0.4 s: {short[:4]}; past the end: {outside[:4]}")
+        elif outside:   # no minimum length: a short line gets a short cue
+            _status(rows, "captions", "WARN", f"past the end of the video: {outside[:4]}")
         else:
             _status(rows, "captions", "PASS", f"{len(cl)} cues, last ends {max(en(c) for c in cl):.2f}s")
     if caption_y is not None:
@@ -423,7 +767,6 @@ def check(video, cues=None, caption_y=None, edit=None, target_w=1080, target_h=1
     if cues is None and caption_y is None:
         _status(rows, "captions", "INFO", "not checked (pass cues=cues.json and caption_y)")
     # word times + cut log -> clipped words, dead air, captions vs speech/script, script vs heard
-    log = _log(edit) if edit else None
     ws, no_words = ((_words_file(words) or []) if words else None), []
     if ws is None and log:
         ws, no_words = _timeline_words(log)
@@ -441,6 +784,14 @@ def check(video, cues=None, caption_y=None, edit=None, target_w=1080, target_h=1
         cuts, holds = _cut_points(log, cut_times)
         if not _dead_air(rows, video, ws, cuts, holds):
             _status(rows, "dead_air", "PASS", f"no dead air after {len(cuts)} hard cut(s)")
+        if cuts and not _blips(rows, video, ws, cuts):
+            _status(rows, "blip", "PASS", f"no stray voice blip at {len(cuts)} cut(s)")
+        segs = _segments(log, cuts, dur)
+        if sum(1 for a, b, _ in segs if any(a <= w["s"] < b for w in ws)) >= 2 and not _hiss(rows, video, ws, segs):
+            _status(rows, "hiss", "PASS", "noise floor between words matches across clips")
+        _line_loudness(rows, video, ws)
+    if has_a and ws and cl:
+        _caption_sync(rows, video, cl, ws)
     if cues is not None and cl and (ws or lines):
         _captions_vs(rows, cl, ws, lines)
     elif lines and cues is None:
@@ -448,6 +799,8 @@ def check(video, cues=None, caption_y=None, edit=None, target_w=1080, target_h=1
                 "passed: captions not checked against it (pass cues=cues.json)")
     if lines:
         _script_vs(rows, ws, lines, dur)
+        if brand and ws:
+            _brand_heard(rows, ws, lines, brand)
         if not ws:
             _status(rows, "script_words", "INFO", "no word times (words=<words.json> or edit= with takes' "
                     "words.json): heard words vs script not checked")

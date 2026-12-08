@@ -30,6 +30,10 @@ DEFAULTS = {"line_s": 2.8, "action_s": 1.0, "card_s": 1.5, "min_take": 4, "max_t
             "custom_music": False, "sfx": 0, "vo_model": "wan-3.0", "vo_resolution": "720p", "vo_max_take": 27,
             "vo_provider": "wan"}
 VO_PROVIDERS = ("wan", "elevenlabs")
+UPSCALE_WARN = ("upscale=true: AI upscalers (Topaz and the like) garble product and screen text and look unnatural. "
+                "Upscale only a variation of an ad that already proved itself (a winner's new hook), never a new ad, "
+                "never phone/screen inserts; check every product/screen frame after. New ads ship the plain lanczos "
+                "1080x1920 from the captions step.")
 
 
 GENERIC_LIMITS = {"min_s": 2, "max_s": 30}
@@ -194,7 +198,8 @@ def estimate(script_text, **opts):
             "cost_unknown": unknown,
             "warnings": ([f"cost unknown for {', '.join(unknown)}: not in the price table, so the budget EXCLUDES those "
                           f"takes. Pass credits_per_second={{\"{unknown[0]}\": <credits per second from your provider's "
-                          f"pricing>}} and re-run estimate before Stop 1."] if unknown else []),
+                          f"pricing>}} and re-run estimate before Stop 1."] if unknown else [])
+                        + ([UPSCALE_WARN] if o["upscale"] else []),
             "options": {**o, "credits_per_second": cps}, "price_source": "drama_studio/engine/prices.py (verify at https://kie.ai/pricing)"}
 
 

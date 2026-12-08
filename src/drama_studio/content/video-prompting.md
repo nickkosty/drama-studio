@@ -113,8 +113,9 @@ pointing or counting on fingers; seats and positions stay the same; no costume c
 - Text cards are added in the edit, never asked of the video model.
 
 ## Voiceover (VO) takes
-Dialogue holds the fights. Narration is for backstory and time skips ("That was last year."), and it bleeds viewers
-when it runs long: keep each VO take short, one or two sentences.
+Dialogue holds the fights. Narration is for backstory and time skips ("That was last year."). Its length is not a
+rule (story ads held viewers through 33-59 s of VO); one VO take holds faces best up to ~15 s, so split long
+narration into two VO beats.
 
 How the takes that shipped were made: ONE Wan 3.0 720p take, ~15 s (up to ~27 s worked, faces hold best under 15),
 max ~4-5 shots, the narrator's clean voice clip attached as Audio1. The take renders the shots and speaks the lines in

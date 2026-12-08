@@ -210,7 +210,8 @@ async def main():
             ok(d["ok"] and not d["fails"], "script_check on the example: no FAIL")
             bad = "BEAT 1: Kitchen\nANNA: Hollis Lane bracelets are buy 2 get 1 free!\n"
             d = data(await c.call_tool("script_check", {"script_text": bad, "facts_text": facts}))
-            ok(not d["ok"] and any("ad hook" in f for f in d["fails"]), "script_check catches an ad-sounding hook")
+            ok(any("ad hook" in w for w in d["warns"]) and not any("ad hook" in f for f in d["fails"]),
+               "script_check flags an ad-sounding hook as WARN (its one-beat close missing where-to-buy may FAIL)")
 
             e = data(await c.call_tool("estimate", {"script_text": script}))
             print("\n[estimate]\n" + e["text"])

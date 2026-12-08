@@ -821,8 +821,8 @@ def vo_prompt(beat_text, characters=None, narrator="", room="", room_ref=None, p
         warns.append(f"the narration is {words} words: at {VO_WPS}-{VO_WPS_MAX} words/s it needs ~{need:.0f}s but the "
                      f"take is {dur}s, so it would be rushed: raise duration to {math.ceil(need)} or cut words")
     if dur > VO_SOFT_MAX:
-        warns.append(f"{dur}s VO take: ~{VO_SOFT_MAX} s holds faces best (up to ~{VO_HARD_MAX} s worked), and narration "
-                     "bleeds viewers when it runs long: keep it short")
+        warns.append(f"{dur}s VO take: ~{VO_SOFT_MAX} s holds faces best (up to ~{VO_HARD_MAX} s worked); split it if "
+                     "faces drift (narration length itself is fine: long VO held viewers)")
 
     chars = [dict(c) for c in (characters or [])]
     for c in chars:

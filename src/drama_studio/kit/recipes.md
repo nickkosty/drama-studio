@@ -154,4 +154,5 @@ ffprobe -v error -show_entries stream=width,height -of csv=p=0 out/final.mp4
 - Never cut by rendering segments separately and joining them: picture drifts 0.1-0.25 s off the voices after ~20 s.
   The kit cuts every clip's video+audio in one ffmpeg graph and snaps trims to the source frame grid.
 - Never splice processed audio over part of a line (filters clip words).
-- Captions: drawn at 1080 wide, white with a thin dark outline, one bottom lane, 2-4 words per cue, none under 0.7 s.
+- Captions: drawn at 1080 wide, white with a thin dark outline, one bottom lane, 2-4 words per cue, on while spoken, off in
+  pauses, no minimum length.
