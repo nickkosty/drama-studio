@@ -2,6 +2,12 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.9.3
+- Kie outage fix: when *.kie.ai stops resolving (registrar issue), calls fall back to Kie's published edge IP automatically. TLS still checks the real hostname. `KIE_IP` overrides it, `KIE_IP=off` turns it off.
+- Voiceover: delivery tags like [quietly]/[softly]/[hurt] are stripped by default (they made voices raspy and low); [pause] is kept; `keep_tags` opts out.
+- final_check `lead_air`: flags quiet before the first word of the ad (a loud open or a hold is fine).
+- story_check also asks about unexplained jumps, physically impossible actions and lines with no job.
+
 ## 0.9.2
 - Close still must say the brand, the offer and where to buy (FAIL): an ad has to sell.
 - Music that sits under a story: `make_music` strips the words that turn Suno into a pirate/action orchestra

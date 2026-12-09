@@ -28,7 +28,7 @@ pulls the newest commit on `main`. Anyone on an older version also sees an "upda
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_091_captions_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_091_preflight_test.py
    env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_091_vo_test.py
-   env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_dec8_lessons_test.py
+   env -u VIRTUAL_ENV -u PYTHONPATH /Users/nickkosty/.hermes/bin/uv run python tests/regressions_dec8_lessons_test.py, regressions_nightly_1208_test.py, regressions_093_kie_dns_test.py
    ```
    The stdio test fails if the two version numbers or the two CHANGELOG copies don't match.
 5. **Commit and push** to `main`:

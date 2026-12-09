@@ -13,6 +13,31 @@ import http.client, json, os, ssl, time, urllib.error, urllib.parse, urllib.requ
 API = "https://api.kie.ai"
 
 
+# Kie DNS fallback: when *.kie.ai stops resolving (registrar outage, Dec 8 2026) connect to Kie's published
+# edge IP instead; TLS still checks the real hostname. KIE_IP overrides the IP, KIE_IP=off disables it.
+def _kie_dns_fallback():
+    import socket
+    if getattr(socket, "_kie_fallback", False):
+        return
+    ip = os.environ.get("KIE_IP", "104.18.4.14")
+    if ip == "off":
+        return
+    real = socket.getaddrinfo
+
+    def gai(host, *a, **k):
+        try:
+            return real(host, *a, **k)
+        except socket.gaierror:
+            if isinstance(host, str) and (host == "kie.ai" or host.endswith(".kie.ai")):
+                return real(ip, *a, **k)
+            raise
+    socket.getaddrinfo = gai
+    socket._kie_fallback = True
+
+
+_kie_dns_fallback()
+
+
 class KieError(RuntimeError):
     pass
 
