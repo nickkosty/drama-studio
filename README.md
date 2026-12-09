@@ -80,7 +80,7 @@ No `brew`? Install it first from [brew.sh](https://brew.sh). Windows: `winget in
 
 ### Step 5. Add drama-studio
 ```bash
-hermes mcp add drama-studio --connect-timeout 120 --command uvx --args --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
+hermes mcp add drama-studio --command uvx --args --refresh-package drama-studio --from git+https://github.com/nickkosty/drama-studio drama-studio
 ```
 The first time takes up to a minute. When it lists the tools and asks to enable them, press **Enter**.
 It updates itself every time Hermes starts.
