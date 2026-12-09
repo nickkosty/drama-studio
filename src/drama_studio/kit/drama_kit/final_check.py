@@ -13,6 +13,7 @@
   sync       with edit=<clean.mp4 made by cut>: the sync_check summary
   clipped    with edit= and word times per take (<take>.words.json from the words tool): a word cut off at a
              clip's out or in point (FAIL when the sound is still loud at the cut, WARN when it is quiet: listen)
+  lead_air   0.35 s+ (WARN) / 0.6 s+ (FAIL) of quiet before the first word, unless a loud open carries it
   dead_air   a line ends, hard cut, then 1.4 s+ with no words and nothing under it (no music / sound effect):
              FAIL from 1.6 s, WARN below or when it is only a little quieter than the voices. A clip marked
              "hold": true in the EDL is a planned silent beat and is skipped.
@@ -40,6 +41,7 @@ from . import media, deflash, roomtone
 
 LUFS = -14.0
 DEAD_WARN, DEAD_FAIL = 1.4, 1.6     # seconds of near-silence after a hard cut
+LEAD_WARN, LEAD_FAIL = 0.35, 0.6   # s of quiet before the first word (hook dead space)
 LOUD_DB = -32.0                     # source level that counts as "still sounding" at a cut
 MAX_ITEMS = 8                       # flagged items listed per check
 STOP = set("""a an the and or but so if then than that this these those there here it its is are was were be been am
@@ -217,6 +219,30 @@ def _dead_air(rows, video, words, cuts, holds):
                 f"{gap:.1f}s of near-silence ({bed:.0f} dB under the voices) after the hard cut at {c:.2f}s, right "
                 f"after '{prv[-1]['w']}': trim it, lay music/a sound under it, or mark the clip \"hold\": true", c)
     return found
+
+
+def _lead_air(rows, video, words, holds):
+    """Quiet before the first spoken word: >= 0.35 s WARN, >= 0.6 s FAIL, unless something loud opens the video (a
+    slam, a scream, a music hit within 8 dB of the voices) or the opening clip is a planned hold. A hook that opens on
+    0.7 s of room tone reads as dead space."""
+    if not words:
+        return None
+    t = words[0]["s"]
+    if t < LEAD_WARN or any(a <= 0.05 and t - 0.1 <= b for a, b in holds):
+        return None
+    db = roomtone.frame_db(roomtone._pcm(video))
+    fr = roomtone.FRAME
+    if not db:
+        return None
+    wl = sorted(max(db[int(w["s"] / fr):max(int(w["e"] / fr), int(w["s"] / fr) + 1)] or [-120.0]) for w in words)
+    ref = wl[len(wl) // 2]
+    head = db[:max(1, int(t / fr))]
+    if max(head) - ref > -8:
+        return None
+    _status(rows, "lead_air", "FAIL" if t >= LEAD_FAIL else "WARN",
+            f"{t:.2f}s of quiet before the first word '{words[0]['w']}': start on the line or on a hit, or mark the "
+            "opening clip \"hold\": true", 0.0)
+    return round(t, 2)
 
 
 def _captions_vs(rows, cl, words, lines):
@@ -782,6 +808,7 @@ def check(video, cues=None, caption_y=None, edit=None, target_w=1080, target_h=1
         _status(rows, "clipped", "INFO", f"no cut log next to {pathlib.Path(edit).name} (make it with cut)")
     if has_a and ws:
         cuts, holds = _cut_points(log, cut_times)
+        _lead_air(rows, video, ws, holds)
         if not _dead_air(rows, video, ws, cuts, holds):
             _status(rows, "dead_air", "PASS", f"no dead air after {len(cuts)} hard cut(s)")
         if cuts and not _blips(rows, video, ws, cuts):
