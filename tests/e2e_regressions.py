@@ -360,9 +360,10 @@ def test_transcribe_and_plan(ok):
     root = pathlib.Path(__file__).resolve().parent.parent
     pj = (root / "pyproject.toml").read_text()
     setup = (root / "SETUP_FOR_AI.md").read_text()
-    ok("transcribe = [" in pj and "faster-whisper" in pj and "drama-studio[transcribe]" in setup
+    deps = pj.split("dependencies = [", 1)[1].split("]", 1)[0]
+    ok("transcribe = [" in pj and '"faster-whisper' in deps and "drama-studio[transcribe]" in setup
        and "150 MB" in setup and "faster-whisper" in bd.WHISPER_HINT and "150 MB" in bd.WHISPER_HINT,
-       "e2e transcribe_extra: optional [transcribe] extra + setup step + clear install hint")
+       "e2e transcribe_extra: faster-whisper in default deps, [transcribe] alias kept + setup note + clear install hint")
     p = product.plan("Morse code necklace", "https://shop.example.com/products/morse-code-necklace")
     rj = p.get("reviews_json") or {}
     ok({"Judge.me", "Loox", "Okendo", "Yotpo", "Stamped"} <= set(rj.get("apps", {})) and ".js" in rj["find_product_id"]

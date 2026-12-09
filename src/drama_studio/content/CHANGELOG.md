@@ -2,6 +2,11 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.9.4
+- Transcription (faster-whisper) and frame-accurate captions (the aligner: torch + torchaudio) now come with the standard install, so breakdowns see the words and captions land on the exact frame without any extra setup. First use downloads the speech models (~150 MB and ~1.2 GB).
+- Needs Python 3.12 or 3.13 (the aligner's torch has no 3.14 build); `uvx` picks or downloads one by itself. The first install after this update takes a few minutes longer.
+- Older install lines with `drama-studio[transcribe]` / `[transcribe,align]` keep working. The hosted server uses CPU-only torch.
+
 ## 0.9.3
 - Kie outage fix: when *.kie.ai stops resolving (registrar issue), calls fall back to Kie's published edge IP automatically. TLS still checks the real hostname. `KIE_IP` overrides it, `KIE_IP=off` turns it off.
 - Voiceover: delivery tags like [quietly]/[softly]/[hurt] are stripped by default (they made voices raspy and low); [pause] is kept; `keep_tags` opts out.

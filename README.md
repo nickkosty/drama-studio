@@ -314,20 +314,19 @@ then restart your client, or re-add it with the command above.
 | `render_clip` | One video take on Kie, any model id, returns `task_id`; every dry run includes the preflight warnings for that take | paid (your key) |
 | `preflight` | Before you pay: checks every take of an ad for wrong ref order, a speaker with no voice bound (or a voice in a different slot or file than in other takes), an on-screen character with no face ref, a product shot with no real product photo, night scenes without dark windows, takes over the model's max length. Warns only, never blocks | free |
 | `task_status` | Poll a Kie task, settle the ledger, return the result URL | free |
-| `caption_cues` | Script text + word timings -> 2-4 word caption cues; pass `video` and each cue is lined up with the words actually spoken (frame-accurate, needs the `[align]` extra) | free |
+| `caption_cues` | Script text + word timings -> 2-4 word caption cues; pass `video` and each cue is lined up with the words actually spoken (frame-accurate; the aligner ships in the standard install) | free |
 | `words` | Word times per clip (faster-whisper when installed) or speech spans (ffmpeg silencedetect) | free |
 
-Optional transcription (word-level transcripts): install with the `[transcribe]` extra, which adds faster-whisper and
-pins `av<18` (PyAV 19 removed an argument faster-whisper uses):
+Transcription and frame-accurate captions are part of the standard install (since 0.9.4): faster-whisper (with
+`av<18` pinned; PyAV 19 removed an argument faster-whisper uses) for word-level transcripts, and torch + torchaudio
+(CPU is fine) to line each caption up with the cut's audio on the exact frame the line starts. The first transcription
+downloads a ~150 MB speech model and the first aligned caption a ~1.2 GB one. These need Python 3.12 or 3.13
+(torch<2.9 has no 3.14 build); `uvx` picks or downloads a matching Python on its own. If transcription fails at runtime,
+breakdowns still finish with speech spans and a clear note; without the aligner captions still burn, on the
+transcriber's times, and the result says so. Very long ads are transcribed for the first 6 min + last 2 min
+(configurable), with a smaller model over 10 min. Older install lines with `drama-studio[transcribe]` or
+`drama-studio[transcribe,align]` still work (the `[transcribe]` and `[align]` extras are now empty aliases), e.g.
 `uvx --refresh-package drama-studio --with "av<18" --from "drama-studio[transcribe] @ git+https://github.com/nickkosty/drama-studio" drama-studio`.
-If transcription fails at runtime, breakdowns still finish with speech spans and a clear note. Very long ads are
-transcribed for the first 6 min + last 2 min (configurable), with a smaller model over 10 min.
-
-Optional frame-accurate captions: transcriber word times run 0.1-0.4 s early or late, so captions can show up before
-the line is said. The `[align]` extra (torch + torchaudio, CPU is fine; the first use downloads a ~1.2 GB speech
-model) lines each caption's own words up with the cut's audio and puts it on the exact frame the line starts:
-`--from "drama-studio[transcribe,align] @ git+https://github.com/nickkosty/drama-studio"`. Without it captions still
-burn, on the transcriber's times, and the result says so.
 | `frames` | PNG stills for your AI to look at: given times, every cut of a cut, or every in/out of an EDL | free |
 | `cut` | Sync-safe cut from an `edl.json` (one ffmpeg graph, -14 LUFS); `cover` inserts over a line; per-clip `audio` plays another take's sound (a VO take's narration) under the picture; top-level `vo` lays a narration track with the takes ducked under it; removes stray flash frames and fills dead silence with room tone | free |
 | `sync_check` | Lip-sync check of the cut: every clip must read 0.00 | free |

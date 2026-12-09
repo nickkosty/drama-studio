@@ -1,9 +1,9 @@
 [project]
 name = "drama-studio"
-version = "0.9.3"
+version = "0.9.4"
 description = "MCP server (local stdio, or hosted HTTP) that teaches the drama-ad method and gives production tools for AI drama-style video ads (bring your own provider keys)."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"   # torch<2.9 (the aligner) has no 3.14 wheels; uv picks/downloads 3.12-3.13
 license = "MIT"
 dependencies = [
     "mcp>=2.3,<3",
@@ -11,22 +11,21 @@ dependencies = [
     "starlette>=0.40",
     "pillow>=10",
     "yt-dlp>=2025.1.1",
-]
-
-[project.optional-dependencies]
-# word-level transcripts (breakdown_ad, words, captions); first use downloads a ~150 MB speech model
-transcribe = [
+    # word-level transcripts (breakdown_ad, words, captions); first use downloads a ~150 MB speech model
     "faster-whisper>=1.0",
     "av<18",   # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper calls
-]
-# frame-accurate captions: forced alignment of the script text to the cut's own audio (wav2vec2 MMS_FA); first use
-# downloads a ~1.2 GB speech model. Without it captions keep the transcriber's word times.
-# <2.9: torchaudio 2.9 drops forced_align and the MMS_FA pipeline helpers this uses
-align = [
+    # frame-accurate captions: forced alignment of the script text to the cut's own audio (wav2vec2 MMS_FA); first use
+    # downloads a ~1.2 GB speech model. <2.9: torchaudio 2.9 drops forced_align and the MMS_FA pipeline helpers.
     "torch>=2.1,<2.9",
     "torchaudio>=2.1,<2.9",
     "numpy",
 ]
+
+[project.optional-dependencies]
+# Both are now in the default install (0.9.4). Kept as empty extras so older install commands
+# (`drama-studio[transcribe]`, `drama-studio[transcribe,align]`) keep working.
+transcribe = []
+align = []
 
 [project.scripts]
 drama-studio = "drama_studio.__main__:main"
@@ -40,3 +39,14 @@ build-backend = "uv_build"
 dev = [
     "pillow>=13.0.0",
 ]
+
+# Hosted server (Docker/Railway, Linux): CPU-only torch instead of the multi-GB CUDA build. macOS/Windows wheels on
+# PyPI are already CPU builds.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchaudio = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

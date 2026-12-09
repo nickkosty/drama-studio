@@ -61,15 +61,15 @@ containing `skill/ai-video-production`. If you find it:
    This is interactive: when it lists the tools, the member presses Enter. The first run takes up to a minute.
    If `uvx` isn't found, use `~/.hermes/bin/uvx`.
 
-   **Optional: transcription** (word-level transcripts for `breakdown_ad`, `words` and captions). Without it the tools
-   still work but only see where speech is, not the words. To add it, use the `drama-studio[transcribe]` extra (adds
-   faster-whisper and pins `av<18`: newer PyAV breaks faster-whisper; the first transcription downloads a ~150 MB
-   speech model):
+   **Transcription and caption timing are included** (since 0.9.4): faster-whisper (word-level transcripts for
+   `breakdown_ad`, `words` and captions; the first transcription downloads a ~150 MB speech model) and the aligner
+   (torch + torchaudio, frame-accurate captions; first use downloads a ~1.2 GB model). The first install takes a few
+   minutes longer because of torch. They need Python 3.12 or 3.13; `uvx` picks or downloads one by itself.
+   Older setup lines that use the `drama-studio[transcribe]` extra still work, e.g.
    ```
    hermes mcp add drama-studio --command uvx --args --refresh-package drama-studio --with "av<18" --from "drama-studio[transcribe] @ git+https://github.com/nickkosty/drama-studio" drama-studio
    ```
-   If transcription ever fails, breakdowns still finish with speech spans and say why.
-   (Remove the old entry first with `hermes mcp remove drama-studio` if step 5 already added it.) `start_here` says
+   If transcription ever fails, breakdowns still finish with speech spans and say why. `start_here` says
    whether transcription is installed.
 
 6. **Kie key.** The member signs up at https://kie.ai, adds credits ($10 is plenty to start), copies their key from

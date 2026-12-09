@@ -48,8 +48,11 @@ def run(ok, tmp):
 # 1) transcription: av<18 pin + runtime fallback ---------------------------------------------------------------------
 def test_transcribe_pin_and_fallback(ok, tmp):
     py = (ROOT / "pyproject.toml").read_text()
-    ext = py.split("transcribe = [", 1)[1].split("]", 1)[0]
-    ok('"av<18"' in ext and "faster-whisper" in ext, "0.8.1 transcribe_extra_pins_av: [transcribe] pins av<18")
+    deps = py.split("dependencies = [", 1)[1].split("]", 1)[0]   # 0.9.4: transcription + aligner are default deps
+    ok('"av<18"' in deps and "faster-whisper" in deps and "transcribe = [" in py and "align = [" in py,
+       "0.8.1 transcribe_pins_av: default deps pin av<18 (old [transcribe]/[align] extras kept as aliases)")
+    ok('"torch>=2.1,<2.9"' in deps and '"torchaudio>=2.1,<2.9"' in deps and '<3.14' in py
+       and 'download.pytorch.org/whl/cpu' in py, "0.9.4 aligner_default: torch<2.9 default, py<3.14, CPU torch on linux")
     for f in ("README.md", "SETUP_FOR_AI.md"):
         t = (ROOT / f).read_text()
         ok(re.search(r'--with "av<18" --from "drama-studio\[transcribe\]', t), f"0.8.1 install_line_av: {f} install "
