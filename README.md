@@ -91,7 +91,7 @@ Get your key at [kie.ai/api-key](https://kie.ai/api-key), then run:
 ~/.hermes/bin/uvx --from git+https://github.com/nickkosty/drama-studio drama-studio setup
 ```
 Paste your key and press Enter. **The typing is hidden, so you won't see it.** Press Enter again to skip OpenAI
-(optional), ScrapeCreators (optional) and ElevenLabs (optional). Your key stays on your computer. Never paste it in a
+(optional), ScrapeCreators (optional), ElevenLabs (optional) and Higgsfield (optional). Your key stays on your computer. Never paste it in a
 chat. `drama-studio keys` shows which keys are set.
 
 ElevenLabs is only for members who want it: voiceover takes work without it (Wan speaks the narration in the
@@ -99,6 +99,17 @@ character's own voice from their voice clip). With your own ElevenLabs account y
 for cleaner narration over any footage, or fix a to-camera close that came out in a different voice. Voice cloning
 needs a paid ElevenLabs plan (Starter or higher), and the API key needs Voices read+write, Text to Speech and Speech
 to Speech permissions. It bills characters on your ElevenLabs plan, never Kie credits.
+
+Higgsfield is optional too. Its Soul model makes the most real-looking face photos, so when your key is saved
+drama-studio uses it for every face lock (and the calm / happy "end state" version of each face). Bodies, outfits and
+character sheets stay on ChatGPT, which is better at those. Get an API key at
+[console.higgsfield.ai](https://console.higgsfield.ai): it has two parts (a key ID and a secret). In `drama-studio
+setup`, paste them joined by a colon: `KEY_ID:KEY_SECRET`. Soul images bill your Higgsfield account, never Kie
+credits, and your AI asks you once before making them.
+
+Researching an Amazon product? Amazon only shows full reviews to signed-in shoppers. Your AI opens a Chrome window
+on your computer at Amazon's sign-in page; sign in there yourself (it never sees your password), say "done", and it
+reads all the reviews from that window.
 
 ### Step 7. Start
 **Quit Hermes and open it again**, start a new chat and type:
@@ -288,7 +299,8 @@ then restart your client, or re-add it with the command above.
 | `my_style` | Your `STYLE.md` (your taste): setup interview, get / set / update, `log_result` to learn from your ads | free |
 | `list_packs` | Brand packs that ship with drama-studio (e.g. `tulas`): id, name, summary | free |
 | `use_pack` | Load a brand pack: FACTS.md (or FACTS.pack.md), STYLE.md seed (only empty sections), real product photos into `refs/product/`; script_check then also checks the brand's never-say list | free |
-| `research_product` | Links to collect reviews, then buyer words, complaints, occasions, angles + a FACTS draft | free |
+| `research_product` | Links to collect reviews, then buyer words, complaints, occasions, angles + a FACTS draft; `reviews_path=` reads a reviews file (e.g. from `amazon_reviews`). Amazon product: it asks you to sign in first | free |
+| `amazon_reviews` | Amazon full reviews from your own signed-in Chrome window (`action=signin` opens it, you sign in, `action=pull` reads every star level into `research/amazon_reviews.json`) | free |
 | `find_stories` | Real Reddit drama stories ranked by drama score and fit to your product | free |
 | `competitors` | Competitor brands to scrape (pack brands first) + search keywords; saves your competitor list (the `scrape_ads` default) | free |
 | `scrape_ads` | Competitor DRAMA ads by brand name (format=drama default, format=all for every ad; your own brand left out): Meta Ad Library (your optional ScrapeCreators key, dry run + cost first; or free links + paste), TikTok links, or pasted links/JSON -> ranked board with reasons; `fetch_top` breaks the best down | free / ScrapeCreators credits (your key) |
@@ -304,12 +316,12 @@ then restart your client, or re-add it with the command above.
 | `script_check` | Lint a script (talk runs, non-events, long lines, narration, ad-sounding hook, close, hard words; optional originality vs a reference) | free |
 | `estimate` | Stop 1: takes, models, seconds, credits, re-roll room, total + `stop1_md`; `[vo NAME]` beats priced as Wan VO takes (ElevenLabs characters on a separate line with `vo_provider=elevenlabs`) | free |
 | `budget` | `status` / `approve` (needs `member_confirmed=true`) / `mark_failed` / `kie_credits` | free |
-| `build_character_prompt` | Face lock as a candid phone photo in the character's own place (pass `setting`), then profile, outfit, full body or sheet from it | free |
+| `build_character_prompt` | Face lock as a candid phone photo in the character's own place (pass `setting`), then profile, outfit, full body or sheet from it; `states=[...]` adds one face per story state (e.g. worn out at the start, calm at the end) so a happy ending never shows a teary face | free |
 | `build_room_prompt` | Empty room master + derived angles | free |
 | `build_video_prompt` | Take prompt from one script beat + character/room notes, model + duration + warnings | free |
 | `build_vo_prompt` | Prompt for a VO take from a `[vo NAME]` beat: one Wan 3.0 take that renders the shots AND speaks the narration in NAME's voice (voice clip as Audio1); render_clip args in order + a silent companion | free |
 | `build_phone_hold_prompt` | Fallback for `[phone in-hand]`: prompt for a take where the character holds a phone with a solid green screen (then `phone_composite`) | free |
-| `make_image` | Reference still: `provider=hermes` (your AI app's own image tool, e.g. ChatGPT plan) / `kie` / `openai` / `manual` (prompt + steps for any image app) | hermes + manual free / kie + openai paid (your key) |
+| `make_image` | Reference still: `provider=auto` (faces on Higgsfield Soul when your key is saved, everything else on your AI app's image tool) / `higgsfield` (Soul: most real faces) / `hermes` (your AI app's own image tool, e.g. ChatGPT plan) / `kie` / `openai` / `manual` (prompt + steps for any image app) | hermes + manual free / kie + openai paid (your key) / higgsfield (your Higgsfield account) |
 | `kie_image` | Alias of `make_image provider=kie` | paid (your key) |
 | `render_clip` | One video take on Kie, any model id, returns `task_id`; every dry run includes the preflight warnings for that take | paid (your key) |
 | `preflight` | Before you pay: checks every take of an ad for wrong ref order, a speaker with no voice bound (or a voice in a different slot or file than in other takes), an on-screen character with no face ref, a product shot with no real product photo, night scenes without dark windows, takes over the model's max length. Warns only, never blocks | free |
@@ -339,7 +351,7 @@ transcriber's times, and the result says so. Very long ads are transcribed for t
 | `hook_check` | Several hook versions of one ad? Flags pairs that open on near-identical frames (platforms can treat those as one ad), so each opens visibly different | free |
 | `review_pack` | Frame-by-frame contact sheets + reviewer checklist | free |
 | `phone_insert` | Phone order as one screen recording: pick the color, type the name, quantity, Add to cart, cart, Checkout, Place order, Order confirmed (headless Chrome, no invented price), on a phone mock, your green-screen hand still or full screen; `mode=in_hand` keys it onto a green-screen take; `pack=<id>` = a brand pack's page | free |
-| `build_phone_wan` | **The `[phone in-hand]` insert (default)**: her own hand, the phone and the REAL product page rendered together on Wan 3.0 from refs. Renders the real page PNG (+ cart), gives the prompt for a green-screen start frame of her hand in the scene's room (make it with `make_image`), keys the page into it, then Wan reference-to-video with that still + the flat page (prompt names every UI element, "Do not invent any other website", one tap, silent, 720p, <= 5 s); `mode=i2v` = the composite as first frame if the text garbles. Renders through `render_clip`'s budget + ledger | free build / ~80 credits per 5 s take (your key) |
+| `build_phone_wan` | **The phone-screen insert (default)**: her own hand, the phone and the REAL screen rendered together on Wan 3.0 from sharp flat screen references and a frame of the scene. No green screen. Product page: renders the real page PNG (+ cart). Any other screen (a post with comments popping in, a text thread): `screens=[...]` one flat screenshot per state, in order. Prompt names every word on screen, "Do not invent any other website", silent, 720p, <= 5 s. Green-screen still + `mode=i2v` is only the fallback. Renders through `render_clip`'s budget + ledger | free build / ~80 credits per 5 s take (your key) |
 | `phone_composite` | Fallback for `[phone in-hand]`: key a take's green phone screen and lay the order recording in (tracked, perspective, blur + glare match) | free |
 | `deflash` | Find and replace 1-3 frame stray flashes at cuts (same length, audio untouched) | free |
 | `voice_clip` | Clean 6-9 s calm voice reference for one character from a take (word boundaries, denoised, normalised) | free |

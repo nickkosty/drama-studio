@@ -12,7 +12,12 @@ keeps one voice across the ad. Rules it follows:
   raw scene audio. denoise=True is still there for a member who wants it, off by default.
 
 Pick the speaker with `text` (their line(s) from the script: matched onto the words) and/or `within` ([[s, e]] time
-ranges where they talk). Without either, the whole take is used (fine for a one-person take).
+ranges where they talk). Both given = both must hold (the text is only matched inside the ranges: two characters who
+share words like "same dog" or "I" never leak into each other's clip). Without either, the whole take is used.
+
+Kie takes 2-30 s per reference audio (a 1.5 s clip fails with 422): a clip shorter than MIN_OUT_S is padded at both
+ends with the take's OWN room tone (never digital silence) up to MIN_OUT_S. A transcriber "word" that spans a long
+silence (whisper gives "I" 6.90-8.58 s) is trimmed to a normal word length so it can't pass for a calm line.
 
 pick(words, ...)                      -> the best window + alternatives
 extract(video, out, words=..., ...)   -> wav + report
@@ -22,6 +27,8 @@ from . import media
 from .roomtone import _pcm, _rms_db
 
 SR = 16000
+MIN_OUT_S = 2.2      # Kie: each reference audio 2-30 s; 2.2 leaves margin for encoder rounding
+LONG_WORD_S = 1.0    # a short word longer than this is a transcriber artifact spanning silence
 
 
 def _norm(w):
@@ -69,11 +76,19 @@ def _speaker_mask(ws, text=None, within=None):
     if not text and not within:
         return [True] * n
     keep = [False] * n
+    inside = [True] * n
     if within:
         for i, w in enumerate(ws):
             mid = (float(w["s"]) + float(w["e"])) / 2
-            if any(float(a) <= mid <= float(b) for a, b in within):
-                keep[i] = True
+            inside[i] = any(float(a) <= mid <= float(b) for a, b in within)
+            keep[i] = inside[i]
+    if text and within:   # both: match the text only on the words inside the ranges (AND, never OR)
+        sub = [i for i in range(n) if inside[i]]
+        km = _speaker_mask([ws[i] for i in sub], text, None)
+        out = [False] * n
+        for j, i in enumerate(sub):
+            out[i] = km[j]
+        return out if any(out) else keep
     if text:
         lines = text if isinstance(text, list) else re.split(r"[\n|]+", str(text))
         heard = [_norm(w.get("w", "")) for w in ws]
@@ -208,7 +223,11 @@ def extract(video, out, words=None, words_path=None, text=None, within=None, min
     if not media.has_audio(video):
         raise ValueError(f"{video.name} has no audio")
     ws, mode = load_words(words, words_path, video, model)
-    ws = sorted([w for w in ws if float(w.get("e", 0)) > float(w.get("s", 0))], key=lambda w: float(w["s"]))
+    ws = sorted([dict(w) for w in ws if float(w.get("e", 0)) > float(w.get("s", 0))], key=lambda w: float(w["s"]))
+    for w in ws:   # a short "word" spanning a silence is a transcriber artifact: give it a normal length
+        L, t = float(w["e"]) - float(w["s"]), _norm(w.get("w", ""))
+        if t and len(t) <= 4 and L > LONG_WORD_S:
+            w["e"] = float(w["s"]) + 0.2 + 0.08 * len(t)
     if not ws:
         raise ValueError("no words/speech found in the take")
     x = _pcm(video, SR)
@@ -226,7 +245,7 @@ def extract(video, out, words=None, words_path=None, text=None, within=None, min
         # short lines of the same speaker: join the calmest ones (in order, tiny gaps) up to the target length
         joined = _concat_lines(ws, word_db, keep, min_s, max_s, take_db, gap)
         if joined:
-            return _write_concat(video, out, joined, ws, mode, denoise, loudness, gap, min_s)
+            return _pad_min(video, _write_concat(video, out, joined, ws, mode, denoise, loudness, gap, min_s))
     if not cands:
         # fallback: the longest calm stretch available (still usable, lower confidence)
         floor = min(2.5, min_s)
@@ -260,9 +279,40 @@ def extract(video, out, words=None, words_path=None, text=None, within=None, min
                  "-ar", "48000", "-c:a", "pcm_s16le", str(out))
     txt = " ".join(str(ws[k].get("w", "")).strip() for k in range(best["i"], best["j"] + 1)).strip()
     clean = lambda c: {k: v for k, v in c.items() if k not in ("i", "j")}  # noqa: E731
-    return {"out": str(out.resolve()), "start": a, "end": b, "duration_s": round(media.duration(out), 3),
+    return _pad_min(video, {"out": str(out.resolve()), "start": a, "end": b, "duration_s": round(media.duration(out), 3),
             "text": txt, "words_from": mode, **{k: best[k] for k in ("score", "loudness_spread_db",
                                                                      "level_vs_take_db", "speech_ratio")},
             "alternatives": [clean(c) for c in _distinct(cands[1:], best)[:3]], "warnings": warn,
             "audio": "denoised (afftdn)" if denoise else "raw (no denoise)",
-            "use": "bind this wav as the same voice slot (e.g. the first audio ref) in every take of this character"}
+            "use": "bind this wav as the same voice slot (e.g. the first audio ref) in every take of this character"})
+
+
+def _pad_min(video, r, min_out=MIN_OUT_S):
+    """Kie rejects reference audio under 2 s: pad a short clip at both ends with the take's own room tone."""
+    import shutil, tempfile
+    from . import roomtone
+    out = pathlib.Path(r["out"])
+    d = media.duration(out)
+    if d >= min_out:
+        return r
+    need = min_out - d + 0.05
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="ds-vcpad-"))
+    try:
+        tone = tmp / "tone.wav"
+        roomtone.make(video, tone, max(0.5, need))
+        half = need / 2
+        fc = (f"[1:a]aformat=sample_fmts=s16:channel_layouts=mono,aresample=48000,asplit[t1][t2];"
+              f"[t1]atrim=0:{half:.3f},asetpts=PTS-STARTPTS[a];[t2]atrim=0:{need - half:.3f},asetpts=PTS-STARTPTS[c];"
+              f"[0:a]aformat=sample_fmts=s16:channel_layouts=mono,aresample=48000[b];[a][b][c]concat=n=3:v=0:a=1[o]")
+        padded = tmp / "padded.wav"
+        media.ffmpeg("-i", str(out), "-i", str(tone), "-filter_complex", fc, "-map", "[o]", "-ac", "1", "-ar", "48000",
+                     "-c:a", "pcm_s16le", str(padded))
+        shutil.copyfile(padded, out)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    r = dict(r)
+    r["speech_s"] = round(d, 3)
+    r["duration_s"] = round(media.duration(out), 3)
+    r["padded"] = f"{d:.2f} s of speech padded with the take's own room tone to {r['duration_s']:.2f} s (Kie needs >= 2 s)"
+    r.setdefault("warnings", []).append("short voice ref: a longer calm line from another take clones better")
+    return r

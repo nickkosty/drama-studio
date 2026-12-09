@@ -6,14 +6,15 @@ the real screen as references so it renders hand + phone + screen in one take, a
 
   1. screens   the real product page (a brand pack's page or the generic one) as a flat PNG via headless Chrome:
                the final state (option picked, name typed, no caret). Optional cart screen for a product -> cart take.
-  2. still     a prompt for a start-frame still of THE CHARACTER'S OWN hand holding a phone with a solid green screen
-               in the scene's room (sleeve, nails, rings from the wardrobe; phone ~55-60% of the frame; nothing covers
-               the screen). The member makes it with their image tool (make_image provider=hermes/kie/openai/manual).
-  3. composite the flat screen keyed + warped into that still (local, free) -> "phone in hand product page" still.
-  4. prompt    Wan 3.0 reference-to-video, two refs: "phone in hand product page" + flat "phone screen product page"
-               (+ "phone screen cart"), a PHONE_SCREEN paragraph naming every UI element on the screen, "Do not invent
-               any other website", ONE tap, silent, 720p, <= 5 s. mode=i2v (fallback when r2v garbles the text): the
-               composite is the first frame instead.
+  2. prompt    DEFAULT (r2v, no green screen): Wan 3.0 reference-to-video with the SCENE reference (a frame of the
+               neighbouring take, or the room ref: her sleeve, the room, the light) + the flat screen PNG(s), a
+               PHONE_SCREEN paragraph naming every UI element on the screen, "Do not invent any other website", ONE
+               tap, silent, 720p, <= 5 s. Wan renders the screen and its text well when the screen refs are sharp and
+               flat; no green-screen still, no keying (the member asked for exactly this: it reads real).
+  Any screen (screen_flow): a social post with comments popping in, a text thread, a notification: pass the flat
+  screens in order (screen 1 -> screen 2 -> ...) and Wan changes the screen from one reference to the next.
+  Fallback only (when r2v garbles the text twice): a start-frame still of her hand holding a solid-green phone
+  (still_prompt), the flat screen keyed into it (composite_still), then i2v with that composite as the first frame.
 
 Rules: <= 5 s on screen; never AI-upscale the insert (splice it with a plain lanczos scale); never let a model invent
 a screen from scratch; no price unless the page has a real one.
@@ -32,6 +33,7 @@ MAX_SECS = 5                 # a phone order stays on screen 5 s at most
 REF_IN_HAND = "phone in hand product page"
 REF_SCREEN = "phone screen product page"
 REF_CART = "phone screen cart"
+REF_SCENE = "the scene (room, light, her sleeve and hands)"
 MODES = ("r2v", "i2v")
 
 
@@ -238,13 +240,16 @@ def wan_prompt(*, secs, elements, hand, mode="r2v", ref_names=None, cart_element
     continuous shot with one tap, silent."""
     if mode not in MODES:
         raise ValueError(f"mode must be {' | '.join(MODES)}")
-    ref_names = ref_names or [REF_IN_HAND, REF_SCREEN]
+    ref_names = ref_names or [REF_SCENE, REF_SCREEN]
     cart = bool(cart_elements_)
+    frame_ref = REF_IN_HAND if REF_IN_HAND in ref_names else REF_SCENE
     if mode == "r2v":
-        refs = (f"REFERENCES: {'; '.join(f'Image{i + 1} = {n}' for i, n in enumerate(ref_names))}. Keep the hand, "
-                f"sleeve, phone and room identical to the '{REF_IN_HAND}' reference; copy the screen from the "
-                f"'{REF_SCREEN}' reference letter for letter.")
-        like = f"exactly like the '{REF_IN_HAND}' and '{REF_SCREEN}' references"
+        keep = (f"Keep the hand, sleeve, phone and room identical to the '{REF_IN_HAND}' reference" if frame_ref ==
+                REF_IN_HAND else f"Keep the room, the light, her sleeve and skin from the '{REF_SCENE}' reference")
+        refs = (f"REFERENCES: {'; '.join(f'Image{i + 1} = {n}' for i, n in enumerate(ref_names))}. {keep}; the "
+                f"phone screen shows the '{REF_SCREEN}' reference, copied letter for letter (it is a flat screenshot: "
+                "put it on the phone's screen, sharp and readable).")
+        like = f"exactly like the '{REF_SCREEN}' reference"
     else:
         refs = (f"FIRST FRAME: the '{REF_IN_HAND}' still. Keep the hand, sleeve, phone, screen and room exactly as in "
                 "the first frame.")
@@ -263,8 +268,9 @@ def wan_prompt(*, secs, elements, hand, mode="r2v", ref_names=None, cart_element
             "PHONE_SCREEN: Do not add any captions, subtitles or floating on-screen text. The phone screen is SHARP, "
             f"bright and clearly visible the whole shot and shows {screen}. {prices} "
             "Do not invent any other website, app, text or layout. No other phones or screens appear.\n\n"
-            f"SHOTS: ONE continuous over-the-shoulder close-up framed exactly like the '{REF_IN_HAND}' "
-            f"{'reference' if mode == 'r2v' else 'first frame'}, on {hand}: the left hand holds the phone at chest "
+            f"SHOTS: ONE continuous over-the-shoulder close-up "
+            f"{('framed like the ' + repr(frame_ref) + ' reference') if mode == 'r2v' else 'framed exactly like the first frame'}"
+            f", on {hand}: the left hand holds the phone at chest "
             f"height, large in frame, almost flat-on to the camera; {act} Slight natural handheld movement, {where}, "
             "the room's light on the fingers and the phone's edge.\n"
             "EDITING: one single continuous shot, no cuts, no dissolves, no zooms, no camera orbiting; the phone never "
@@ -294,7 +300,7 @@ def check_secs(secs, min_s=2):
 
 def build(outdir, page, *, name="", hand="", wardrobe="", room="", room_ref="", face_ref="", time_of_day="",
           green=None, corners=None, screen=None, cart_screen_png=None, cart=False, qty=None, secs=MAX_SECS,
-          mode="r2v", action="", elements=None, chrome=None):
+          mode="r2v", action="", elements=None, chrome=None, scene=""):
     """Everything local (free): screens, still prompt, composite (when the green still exists), prompt.txt +
     request.json. Returns a dict; the render is render_clip's job (budget, ledger, upload)."""
     secs = check_secs(secs)
@@ -330,14 +336,25 @@ def build(outdir, page, *, name="", hand="", wardrobe="", room="", room_ref="", 
     green_p = pathlib.Path(green).expanduser().resolve() if green else d / "hand-green.png"
     in_hand = d / "in-hand-product.png"
     comp = None
-    if green_p.is_file():
+    if green_p.is_file() and (green or mode == "i2v"):
         comp = composite_still(green_p, scr, in_hand, corners)
     if mode == "r2v":
-        refs = [(in_hand, REF_IN_HAND), (scr, REF_SCREEN)] + ([(cart_png, REF_CART)] if cart else [])
+        if comp:   # the member passed a green still: keep the old two-ref path
+            refs = [(in_hand, REF_IN_HAND), (scr, REF_SCREEN)]
+        else:      # default: the scene ref + the flat screen; Wan renders the screen (no green screen, no keying)
+            refs = ([(scene or room_ref, REF_SCENE)] if (scene or room_ref) else []) + [(scr, REF_SCREEN)]
+            notes.append("r2v with the scene ref + the flat screen (no green-screen still needed)")
+            if not (scene or room_ref):
+                notes.append("no scene ref: pass scene=<a frame of the neighbouring take> (or room_ref) so her "
+                             "sleeve, the room and the light match the cut")
+        refs += [(cart_png, REF_CART)] if cart else []
         if face_ref:
             refs.append((face_ref, name or "the character"))
     else:
         refs = []
+        if not comp:
+            notes.append("mode=i2v needs the green still (still_prompt -> make_image -> green=...): it is the "
+                         "fallback when r2v garbles the screen text")
     prompt = wan_prompt(secs=secs, elements=els, hand=hand_txt, mode=mode, ref_names=[n for _, n in refs] or None,
                         cart_elements_=cels, price=page.get("price"), action=action, room=room, name=name,
                         button=page.get("button") or "Add to Cart")
@@ -345,6 +362,7 @@ def build(outdir, page, *, name="", hand="", wardrobe="", room="", room_ref="", 
     req = request(secs=secs, mode=mode, refs=[p for p, _ in refs], first_frame=in_hand)
     (d / "request.json").write_text(json.dumps(req, indent=1), encoding="utf-8")
     return {"dir": str(d), "screen": str(scr), "cart_screen": str(cart_png) if cart_png else None,
+            "ready": mode == "r2v" or bool(comp),
             "screen_elements": els, "cart_elements": cels, "hand": hand_txt, "still_prompt": sp,
             "green_still": str(green_p), "green_found": green_p.is_file(), "composite": comp,
             "in_hand": str(in_hand) if comp else None, "mode": mode, "secs": secs,
@@ -352,3 +370,95 @@ def build(outdir, page, *, name="", hand="", wardrobe="", room="", room_ref="", 
             "prompt": prompt, "prompt_path": str(d / "prompt.txt"), "request": req,
             "request_path": str(d / "request.json"), "notes": notes}
 
+
+
+# ---------------------------------------------------------------- any screen: a post, comments, texts, a notification
+
+def screen_flow_prompt(*, secs, screens, hand, action="", room="", name="", scene=True, face=False):
+    """Wan r2v prompt for a phone showing ANY real screen that changes through flat reference states in order
+    (e.g. a post, then 2 comments, then 4). screens: [{name, elements: [...]}] in order."""
+    n0 = 2 if scene else 1
+    names = ([REF_SCENE] if scene else []) + [s_["name"] for s_ in screens] + ([name or "the character"] if face else [])
+    refs = "; ".join(f"Image{i + 1} = {n}" for i, n in enumerate(names))
+    t = float(secs)
+    k = len(screens)
+    steps = []
+    for i, s_ in enumerate(screens):
+        el = ", ".join(s_.get("elements") or []) or "exactly the reference"
+        if i == 0:
+            steps.append(f"from the start the screen shows Image{n0} ({s_['name']}): {el}")
+        else:
+            at = t * (0.25 + 0.6 * (i - 1) / max(1, k - 1)) if k > 1 else t * 0.5
+            steps.append(f"at about {at:.1f}s it updates to Image{n0 + i} ({s_['name']}): {el}")
+    who = f"{name}'s" if str(name or "").strip() else "her"
+    act = (action or f"{who} thumb rests still at the screen's lower edge while she reads; the screen updates in "
+           "place as new items pop in (the earlier items stay where they are)").strip()
+    where = (str(room).strip() if str(room or "").strip() else "the room from the scene reference") + ", softly blurred"
+    keep = (f"Keep the room, the light, her sleeve and skin from the '{REF_SCENE}' reference; " if scene else "")
+    return (f"{int(secs)}-second vertical 9:16 photorealistic video. iPhone UGC style, a real moment filmed on a "
+            "phone, natural practical light, not an advertisement.\n\n"
+            f"REFERENCES: {refs}. {keep}the phone screen copies the screen references letter for letter (they are "
+            "flat screenshots: put each one on the phone's screen, sharp and readable).\n\n"
+            "PHONE_SCREEN: Do not add any captions, subtitles or floating on-screen text. The phone screen is SHARP, "
+            "bright and clearly readable the whole shot; " + "; ".join(steps) + ". Every word, name, photo and icon "
+            "exactly as on the references. Do not invent any other app, text, comment or layout. No other phones or "
+            "screens appear.\n\n"
+            f"SHOTS: ONE continuous over-the-shoulder close-up on {hand}: the phone held at chest height, large in "
+            f"frame (about 55-60%), almost flat-on to the camera; {act}. Slight natural handheld movement, {where}, "
+            "the room's light on the fingers and the phone's edge.\n"
+            "EDITING: one single continuous shot, no cuts, no dissolves, no zooms; the phone never leaves the frame "
+            "and stays the same size.\n\n"
+            "AUDIO: Silent shot: no speech at all, only soft room sound.")
+
+
+def screen_flow(outdir, screens, *, elements=None, names=None, html=None, scene="", face_ref="", name="", hand="",
+                wardrobe="", room="", secs=MAX_SECS, action="", chrome=None):
+    """ANY phone screen as a Wan r2v take: the flat screens (PNGs, or html rendered with headless Chrome) in order +
+    the scene ref. elements: per screen, the UI text Wan must copy. Returns refs/prompt/request like build()."""
+    secs = check_secs(secs)
+    d = pathlib.Path(outdir).expanduser().resolve()
+    d.mkdir(parents=True, exist_ok=True)
+    pngs = []
+    for i, h in enumerate(html or [], 1):
+        png = d / f"screen_{i}.png"
+        pi.render_page(h, png, chrome)
+        (d / f"screen_{i}.html").write_text(h, encoding="utf-8")
+        pngs.append(png)
+    for i, sp in enumerate(screens or [], len(pngs) + 1):
+        src = pathlib.Path(sp).expanduser()
+        if not src.is_file():
+            raise ValueError(f"screen not found: {sp}")
+        pngs.append(src.resolve())
+    if not pngs:
+        raise ValueError("pass screens=[flat PNG per screen state, in order] (or screen_html=[...]): the real screen "
+                         "is always a reference, never invented")
+    if len(pngs) > 4:
+        raise ValueError("at most 4 screen states in one <= 5 s take")
+    els = list(elements or [])
+    names = list(names or [])
+    sts = []
+    for i, p_ in enumerate(pngs):
+        e = els[i] if i < len(els) else []
+        e = [e] if isinstance(e, str) else list(e or [])
+        sts.append({"path": str(p_), "name": names[i] if i < len(names) else f"phone screen {i + 1}", "elements": e})
+    notes = []
+    if not any(s_["elements"] for s_ in sts):
+        notes.append("screen_elements: name the text on each screen (the post line, each new comment): Wan copies "
+                     "text it was told about far more reliably")
+    if not scene:
+        notes.append("no scene ref: pass scene=<a frame of the neighbouring take> so her sleeve, the room and the "
+                     "light match the cut")
+    hand_txt = hand_desc(name, hand, wardrobe)
+    prompt = screen_flow_prompt(secs=secs, screens=sts, hand=hand_txt, action=action, room=room, name=name,
+                                scene=bool(scene), face=bool(face_ref))
+    refs = ([{"path": str(scene), "name": REF_SCENE}] if scene else []) + \
+        [{"path": s_["path"], "name": s_["name"]} for s_ in sts] + \
+        ([{"path": str(face_ref), "name": name or "the character"}] if face_ref else [])
+    if len(refs) > 5:
+        raise ValueError("Wan takes up to 5 reference images: drop the face ref or a screen state")
+    (d / "prompt.txt").write_text(prompt, encoding="utf-8")
+    req = request(secs=secs, mode="r2v", refs=[r["path"] for r in refs])
+    (d / "request.json").write_text(json.dumps(req, indent=1), encoding="utf-8")
+    return {"dir": str(d), "mode": "r2v", "secs": secs, "screens": sts, "refs": refs, "prompt": prompt,
+            "prompt_path": str(d / "prompt.txt"), "request": req, "request_path": str(d / "request.json"),
+            "hand": hand_txt, "notes": notes, "ready": True}

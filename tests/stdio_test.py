@@ -236,8 +236,10 @@ def keys_cli_checks(tmp):
     (kh / "keys.env").write_text(f"KIE_API_KEY=test-file-kie-3333\n{GONE.upper()}_API_KEY={OLD_KEY}\n")
     r = cli(kh, "keys")
     line = r.stdout.strip()
-    ok(r.returncode == 0 and line.startswith("Keys: kie set, openai missing, scrapecreators missing, elevenlabs missing")
-       and line.count(",") == 3, "keys: kie, openai, scrapecreators + elevenlabs (optional); old extra key line ignored",
+    ok(r.returncode == 0 and line.startswith("Keys: kie set, openai missing, scrapecreators missing, elevenlabs missing, "
+                                             "higgsfield missing")
+       and line.count(",") == 4, "keys: kie, openai, scrapecreators + elevenlabs + higgsfield (optional); old extra key "
+       "line ignored",
        line[:90])
     r = cli(kh, "setup", stdin="\ntest-file-openai-4444\ntest-file-sc-5555\n")
     out = r.stdout + r.stderr

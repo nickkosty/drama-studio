@@ -66,7 +66,10 @@ For every clip decide `in` and `out` yourself, with a reason:
 - `in`: just before the action or first word that matters. Drop dead air and the model's settling frames at the head
   (often the first 0.2-0.5 s).
 - `out`: ~0.2-0.4 s after the last word, unless you hold a reaction on purpose. A reaction is held because it
-  lands the beat, not because the take is long.
+  lands the beat, not because the take is long. `cut` moves an out that lands inside a word (or right on its end) to
+  the word's end from the take's own audio. If the take itself ends on the word (`tail_short`), NEVER pad it with a
+  frozen frame over silence (it reads as a stall; final_check FAILs frozen picture >= 0.5 s): start the next clip
+  under the word's end, cover with a cutaway, or re-render the take with a beat after the line.
 - Between scenes: a natural hold of 0.3-0.6 s. Nothing slow after the payoff; the close follows fast.
 - Inside one scene, a line and its answer stay tight. A silent reaction insert between them usually kills the beat.
 - Take boundaries: generated takes often end on a flash, a morph or a frame from another shot. Keep `out` at least a
@@ -103,10 +106,12 @@ edl_path=ads/<slug>/edit/edl.json` (or brand=... product=... photo=...; kit: `py
   Chrome renders it (no Chrome = `mode=page screens=[your screenshot]`). No price or review count unless real.
 - On a clean built-in phone mock, your green-screen hand still (`plate=`, screen found or `corners`), or
   `full_screen=true`.
-- `[phone in-hand]` = her own hand on her phone: `build_phone_wan` (the default). Wan 3.0 renders the hand, the phone
-  and the REAL page together from refs (a green-screen start frame of her hand in the room with the page keyed in +
-  the flat page PNG), one tap, silent, 720p, <= 5 s, ~80 cr in the estimate. Splice it with a plain lanczos scale,
-  never an AI upscale; check the screen text frame by frame (garbled: `mode=i2v`).
+- `[phone in-hand]` = her own hand on her phone, and any other phone screen (a post with comments popping in, a text
+  thread): `build_phone_wan` (the default). Wan 3.0 renders the hand, the phone and the REAL screen together from
+  refs: a frame of the neighbouring take (`scene=`) + SHARP FLAT screenshots of the screen, one per state in order
+  (`screens=[...]` / `screen_html=[...]`, `screen_elements` naming the words on each). No green screen, no keying.
+  Silent, 720p, <= 5 s, ~80 cr in the estimate. Splice it with a plain lanczos scale, never an AI upscale; check the
+  screen text frame by frame (garbled twice: the green-still `mode=i2v` fallback).
 - Fallback (`[phone in-hand green]`, reads more 2D): `build_phone_hold_prompt` -> `render_clip` ->
   `phone_composite take=<that take> screen=<the flow's -screen.mp4>` keys the green screen and lays the order in.
 - In the EDL: its own `mute` clip, or a `cover` on the clip where she says she's ordering (her line keeps playing).

@@ -28,8 +28,9 @@ import pathlib, re
 from . import prices
 
 KINDS = ("Image", "Audio", "Video")
-BIND = re.compile(r"@?\b(Image|Audio|Video)(\d+)\s+(?:only\s+for|=|is\s+for)\s+(.*?)"
-                  r"(?=(?:,|;|\s+and)?\s+(?:Use\s+)?@?\b(?:Image|Audio|Video)\d+\s+(?:only\s+for|=)|[.;\n]|$)", re.I)
+BIND = re.compile(r"@?\b(Image|Audio|Video)(\d+)\s+(?:only\s+for|=|is\s+for|for)\s+(.*?)"
+                  r"(?=(?:,|;|\s+and)?\s+(?:Use\s+)?@?\b(?:Image|Audio|Video)\d+\s+(?:only\s+for|=|for\s)|[.;\n]|$)",
+                  re.I)
 MENTION = re.compile(r"@(Image|Audio|Video)(\d+)(?!\d)")
 SPEAK = re.compile(r"\b([A-Z][A-Z'\-]+(?:\s[A-Z][A-Z'\-]+)?)\b(\s*\([^)]*\))?\s+says\b")
 POSS = re.compile(r"\b([A-Z][A-Za-z'\-]+)(?:'s|’s)\b")
@@ -37,7 +38,7 @@ SCENE_NAME = re.compile(r"^\s*-?\s*([A-Z][A-Z'\-]{1,30}):", re.M)
 QUOTE = re.compile(r"\"[^\"]*\"|“[^”]*”")
 NIGHT = re.compile(r"\bnight\b|\bevening\b|after dark|\bmidnight\b|\b(?:[1-4]|1[0-2])\s*(?:am|a\.m\.)\b", re.I)
 DARK = re.compile(r"windows?\s+(?:are\s+|stay\s+|look\s+)?(?:black|dark|pitch[- ]black)|dark\s+outside|black\s+outside|"
-                  r"no\s+daylight", re.I)
+                  r"no\s+daylight|(?:black|dark|pitch[- ]black)\s+windows?", re.I)
 DAYLIGHT = re.compile(r"\bdaylight\b|\bsunlight\b|\bsunny\b|\bmorning sun\b", re.I)
 FACE = re.compile(r"\bface\b|\bhair\b|\bsheet\b|\blook\b|\bidentity\b|\bcharacter\b|\bperson\b|\bfull body\b", re.I)
 OUTFIT = re.compile(r"\bclothes\b|\boutfit\b|\bwardrobe\b", re.I)
@@ -50,6 +51,31 @@ OFF = re.compile(r"off[- ]screen|\bV\.?O\.?\b|voice ?over|on the phone|phone cal
 NOT_NAMES = {"SHOT", "SHOTS", "SCENE", "RULES", "STYLE", "VOICES", "CONTINUITY", "PACE", "REFERENCES", "NOTES", "TIME",
              "WHERE", "MOOD", "VO", "OK", "TV", "AI", "USE", "IGNORE", "NO", "THE", "A", "I", "ONE", "BEAT", "PACKAGING",
              "CAST", "SETTING", "PRONOUNCE", "VOICEOVER", "NARRATOR"}
+SILENT = re.compile(r"\bsilent(?:\s+(?:shot|take|insert))?\b|\bno speech\b|\bnobody (?:speaks|talks)\b|\bno dialogue\b|"
+                    r"\bno talking\b", re.I)
+HANDS_ONLY = re.compile(r"ignore (?:her|his|their|its|the) face|\bno (?:people'?s )?faces?\b|face (?:is )?not in (?:the )?frame|"
+                        r"\bno face in frame\b|hands and objects only|hands only|close-up on hands", re.I)
+# a story-state word in a face ref's file name or its binding: the model copies the ref's expression into the take
+DISTRESS = re.compile(r"sad|tear|cry|crying|hurt|miser|upset|tired|exhaust|worn|angry|scared|worried|anxious|stress|"
+                      r"grief|griev|broken|(?:^|_)start|(?:^|_)before|_low\b|distress", re.I)
+# the same, in prose (a SCENE note or a Mood line): only words that describe a person's feeling
+DISTRESS_TEXT = re.compile(r"\bsad\b|tear(?:y|s|ful)|\bcry|\bcries\b|\bhurt\b|miserable|\bupset\b|exhausted|"
+                           r"worn[- ]out|\bangry\b|\bscared\b|\bworried\b|anxious|stressed|grie(?:f|ving)|heartbroken|"
+                           r"distraught|devastated|\btired\b|in pain\b", re.I)
+UPBEAT = re.compile(r"calm|happy|relie|rested|smil|after|\bend\b|_end|proud|vindicat|glow|warm|joy|content|healed|"
+                    r"healthy|confident|composed|bright|relaxed", re.I)
+# a payoff / happy beat: the scene text (outside the quoted lines) or the beat's tags say so
+PAYOFF = re.compile(r"\bpayoff\b|\bpay-off\b|\bhappy ending\b", re.I)
+GLAD = re.compile(r"relie(?:f|ved)|vindicat|\bhappy\b|\bproud\b|triumph|victor|\bwins?\b|\brested\b|\bjoy|grateful|"
+                  r"beaming|laugh|at peace|\bcontent(?:ed)?\b|composed|confident|half smile|dry (?:clear )?eyes|"
+                  r"warm smile|\bcalm\b|\bsmil(?:e|es|ing)\b", re.I)
+NEGATED = re.compile(r"\b(?:not|no|never|without|isn't|aren't)\s+(?:\w+\s+){0,1}\w+", re.I)
+MOOD = re.compile(r"^\s*Mood:\s*(.+)$", re.I | re.M)
+# a door (or gate) moving on screen: the most often broken physical action in AI video
+DOOR = re.compile(r"\b(?:opens?|opening|swings?\s+open|pulls?\s+open|pushes?\s+open|closes?|closing|shuts?|slams?)\s+"
+                  r"(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:\w+\s+)?(?:door|gate)s?\b|"
+                  r"\b(?:door|gate)\s+(?:opens|swings|closes|slams|creaks open)\b", re.I)
+VOICE_MIN_S, VOICE_MAX_S = 2.0, 30.0   # Kie: "Each reference audio must be between 2 and 30 seconds" (422, not billed)
 AUDIO_EXT = (".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg")
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
 
@@ -80,13 +106,37 @@ def mentions(text):
     return {(k.title(), int(n)) for k, n in MENTION.findall(text or "")}
 
 
+def canon(name, cast):
+    """A name as the cast spells it: 'DIAZ' -> 'OFFICER DIAZ' when the cast has a two-word name ending (or starting)
+    with it, so a voices/DIAZ.wav or "DIAZ's face" binds to OFFICER DIAZ instead of a phantom second person."""
+    n = str(name or "").upper().replace("_", " ").strip()
+    if not n or n in cast:
+        return n
+    for c in sorted(cast, key=len, reverse=True):
+        if " " in c and n in c.split():
+            return c
+    return n
+
+
 def _names_in(role, cast):
     """Characters a binding role names: NAME's ..., or a bare cast name."""
-    got = [n.upper() for n in POSS.findall(role or "")]
+    multi = [c for c in cast if " " in c and re.search(rf"\b{re.escape(c)}\b", role or "", re.I)]
+    got = list(multi)
+    got += [n.upper() for n in POSS.findall(role or "")]
     got += [w for w in re.findall(r"\b([A-Z][A-Z'\-]+)\b", role or "") if w in cast]
     if not got:
         got = [c for c in cast if len(c) > 2 and re.search(rf"\b{re.escape(c)}\b", role or "", re.I)]
-    return [n for n in dict.fromkeys(got) if n not in NOT_NAMES and n != "IT"]
+    return [n for n in dict.fromkeys(canon(g, cast) for g in got) if n not in NOT_NAMES and n != "IT"]
+
+
+def _vfiles(proj, n):
+    """voices/ files for a character: NAME.wav, NAME_2.wav, or the last/first word of a two-word name (DIAZ.wav for
+    OFFICER DIAZ)."""
+    v = (proj or {}).get("voices", {})
+    for k in (n, n.replace(" ", "_"), *reversed(n.split())):
+        if v.get(k):
+            return v[k]
+    return []
 
 
 def speakers(text):
@@ -151,6 +201,9 @@ def load_project(ad_dir):
             if v.suffix.lower() in AUDIO_EXT:
                 n = re.split(r"[-_. ]", v.stem)[0].upper()
                 proj["voices"].setdefault(n, []).append(str(v))
+                full = re.split(r"[-. ]", v.stem)[0].replace("_", " ").upper().strip()
+                if full != n and not re.search(r"\b(?:V\d+|TAKE\d*|\d+)$", full):   # OFFICER_DIAZ.wav -> OFFICER DIAZ
+                    proj["voices"].setdefault(full, []).append(str(v))
     for sub in ("refs", "sheets", "chars"):
         rd = d / sub
         if rd.is_dir():
@@ -209,11 +262,12 @@ def check(takes, focus="", project=None, product_words=None, voice_source=None):
         t["mentions"] = mentions(text)
         spk = speakers(text)
         beat = _beat_for(proj, t["clip_id"])
-        if beat:
+        t["silent"] = bool(SILENT.search(QUOTE.sub('""', text))) and not spk   # a silent insert: no lines, no voices
+        if beat and not t["silent"]:
             for it in beat["items"]:
                 if it["kind"] == "say" and it["speaker"] not in dict(spk):
                     spk.append((it["speaker"], True))
-        if t["beat_text"]:
+        if t["beat_text"] and not t["silent"]:
             from .scriptfmt import parse_script
             bt = t["beat_text"] if re.search(r"^\s*(#+\s*)?BEAT\b", t["beat_text"], re.I | re.M) else \
                 "BEAT 1:\n" + t["beat_text"]
@@ -230,7 +284,7 @@ def check(takes, focus="", project=None, product_words=None, voice_source=None):
         t["blocks"] = bl
         t["beat"] = beat
     all_cast = set().union(*[t["cast"] for t in ts]) if ts else set()
-    all_cast |= set(proj.get("voices", {}))
+    all_cast |= {canon(v, all_cast) for v in proj.get("voices", {})}
     for t in ts:                         # on screen: speakers on screen + cast names in SCENE / SHOTS outside quotes
         body = QUOTE.sub('""', "\n".join(v for k, v in t["blocks"].items() if k in ("SCENE", "SHOTS", "")))
         body = "\n".join(BIND.sub(" ", l) for l in body.splitlines())
@@ -350,7 +404,7 @@ def _take_lines(t, ts, proj, all_cast, vb, first_unbound, declared, prod_rx, pw)
     # ---- voices
     for n, vis in t["spk"]:
         slot = t["voice_slots"].get(n)
-        vfiles = proj.get("voices", {}).get(n, [])
+        vfiles = _vfiles(proj, n)
         if slot:
             i, f = slot
             if f is None:
@@ -371,20 +425,21 @@ def _take_lines(t, ts, proj, all_cast, vb, first_unbound, declared, prod_rx, pw)
               + (f" ({_base(f)})" if f else "") + f": bind the same clip in the same slot")
         elif declared.get(n) and declared[n] != cid:
             W(f"WARN {n} has no voice ref yet and {declared[n]} is meant to create it: render that first, cut "
-              f"voices/{n}.wav (voice_clip), then bind it here")
+              f"voices/{n.replace(' ', '_')}.wav (voice_clip), then bind it here")
         elif first_unbound.get(n) == cid:
-            W(f"ok   {n}: no voice ref yet, so this take creates it (cut voices/{n}.wav with voice_clip after; "
+            W(f"ok   {n}: no voice ref yet, so this take creates it (cut voices/{n.replace(' ', '_')}.wav with voice_clip after; "
               f"bind it in every later take)")
         else:
             W(f"WARN {n} has no voice ref and {first_unbound.get(n)} is meant to create it: render that first, cut "
-              f"voices/{n}.wav (voice_clip), then bind it here so the voice matches")
+              f"voices/{n.replace(' ', '_')}.wav (voice_clip), then bind it here so the voice matches")
     # ---- faces / character sheets for everyone on screen
     face_for = {}
     for (k, i), role in binds.items():
         if k == "Image" and FACE.search(role) and not PRODUCT.search(role) and not ROOM.search(role.split("'")[0]):
             for n in _names_in(role, all_cast):
                 face_for.setdefault(n, i)
-    for n in t["on_screen"]:
+    hands_only = bool(HANDS_ONLY.search(text))   # a hands / phone insert: nobody's face is in frame
+    for n in ([] if hands_only else t["on_screen"]):
         if n not in face_for:
             outfit = [i for (k, i), r in binds.items() if k == "Image" and n in _names_in(r, all_cast)]
             W(f"WARN {n} is on screen but no face / character-sheet @Image is bound to {n}"
@@ -408,6 +463,22 @@ def _take_lines(t, ts, proj, all_cast, vb, first_unbound, declared, prod_rx, pw)
             if got and not any(_base(g) in real or "product" in str(g).lower() for g in got):
                 W(f"note product slot attaches {', '.join(_base(g) for g in got)}: not one of the product photos in "
                   f"refs/ ({', '.join(sorted(real)[:3])}); fine if it was made from one")
+    # ---- story state: a happy / payoff beat must not bind a face ref made in the story's low moment
+    _state_lines(W, t, proj, face_for, binds)
+    # ---- physical action: a door that opens on screen
+    shots = QUOTE.sub('""', t["blocks"].get("SHOTS", "") or t["blocks"].get("", ""))
+    m_door = DOOR.search(shots)
+    if m_door and not re.search(r"already open", shots, re.I):
+        W(f"WARN a door moves on screen (\"{m_door.group(0).strip()}\"): AI video breaks doors (they bend, slide, open "
+          "the wrong way or through people). Start the shot with the door already open (cut on the action) or keep "
+          "the swing off screen; in review, step through it frame by frame")
+    # ---- voice refs: Kie takes 2-30 s per reference audio
+    for i, f in enumerate(t["Audio"], 1):
+        d = _audio_secs(f)
+        if d is not None and not VOICE_MIN_S <= d <= VOICE_MAX_S:
+            W(f"WARN @Audio{i} ({_base(f)}) is {d:.2f}s: Kie rejects reference audio under {VOICE_MIN_S:g} s or over "
+              f"{VOICE_MAX_S:g} s (the render fails, not billed). Re-cut it with voice_clip (it pads a short line with "
+              "the take's own room tone to >= 2.2 s)")
     # ---- night: windows dark
     scene_txt = QUOTE.sub('""', "\n".join(v for k, v in t["blocks"].items() if k in ("SCENE", "", "REFERENCES")))
     night = bool(NIGHT.search(scene_txt)) or bool(t["beat"] and NIGHT.search(t["beat"].get("title", "")))
@@ -435,3 +506,83 @@ def _take_lines(t, ts, proj, all_cast, vb, first_unbound, declared, prod_rx, pw)
     if lines and m and secs > m["max_s"]:
         W(f"WARN the lines need ~{secs:.0f}s, more than {mk}'s max {m['max_s']}s: split into two takes")
     return out or ["ok"]
+
+
+def _audio_secs(f):
+    """Length of a local .wav (stdlib wave); None for URLs, other formats or unreadable files."""
+    import wave
+    p = pathlib.Path(str(f or ""))
+    if re.match(r"^https?://", str(f or "")) or p.suffix.lower() != ".wav" or not p.is_file():
+        return None
+    try:
+        with wave.open(str(p)) as w:
+            return w.getnframes() / float(w.getframerate() or 1)
+    except (wave.Error, OSError, EOFError):
+        return None
+
+
+def take_mood(t):
+    """'payoff' / 'glad' / None: the script beat's tags or title, the Mood line, or the scene text outside the quoted
+    lines say this take is the payoff or a happy, relieved moment."""
+    text = QUOTE.sub('""', t["prompt"])
+    beat = t.get("beat") or {}
+    tags = " ".join(beat.get("tags") or []) + " " + str(beat.get("title") or "")
+    if PAYOFF.search(tags) or re.search(r"\[(?:payoff|happy|end)\]", t.get("beat_text") or "", re.I):
+        return "payoff"
+    mood = NEGATED.sub(" ", " ".join(MOOD.findall(text)))
+    if mood and GLAD.search(mood) and not DISTRESS_TEXT.search(mood.rsplit(" then ", 1)[-1]):
+        return "glad"
+    body = "\n".join(v for k, v in t["blocks"].items() if k in ("SCENE", "SHOTS", "PACE", ""))
+    body = QUOTE.sub('""', "\n".join(l for l in body.splitlines() if not BIND.search(l)))
+    body = NEGATED.sub(" ", body)   # "NOT sad, NOT teary, no tears" is a happy note, not a sad one
+    if PAYOFF.search(body):
+        return "payoff"
+    if len({m.lower() for m in GLAD.findall(body)}) >= 2 and not DISTRESS_TEXT.search(body):
+        return "glad"
+    return None
+
+
+def ref_state(text):
+    """'distressed' / 'upbeat' / None from a ref's file name or binding words (nina_face_start.png, mark_rested.png)."""
+    d, u = bool(DISTRESS.search(text or "")), bool(UPBEAT.search(text or ""))
+    return "distressed" if d and not u else "upbeat" if u and not d else None
+
+
+def _state_lines(W, t, proj, face_for, binds):
+    mood = take_mood(t)
+    t["mood"] = mood
+    if not mood:
+        return
+    imgs = (proj or {}).get("images", [])
+    word = "payoff" if mood == "payoff" else "happy / relieved"
+    lines = {}
+    for l in t["blocks"].get("SCENE", "").splitlines():
+        m = SCENE_NAME.match(l)
+        if m:
+            lines[canon(m.group(1), t["cast"])] = NEGATED.sub(" ", l)
+    for n, i in sorted(face_for.items()):
+        if lines:   # per-character SCENE notes: only the ones written as happy / relieved here
+            ln = lines.get(n, "")
+            if not GLAD.search(ln) or DISTRESS_TEXT.search(ln.rsplit(" then ", 1)[-1]):
+                continue
+        if i > len(t["Image"]) or _is_placeholder(t["Image"][i - 1]):
+            continue
+        f, role = t["Image"][i - 1], binds.get(("Image", i), "")
+        stem = _base(f).rsplit(".", 1)[0].replace("-", "_")
+        st = ref_state(stem) or ref_state(role)
+        if st == "distressed":
+            W(f"WARN {n}'s face ref @Image{i} ({_base(f)}) is a low-moment state, but this is a {word} beat: the model "
+              "copies the ref's expression (teary red eyes, trembling lips) into the take. Bind "
+              f"{n}'s end-state ref (build_character_prompt states=[...] makes one from the face lock) and say the "
+              "emotion in SCENE")
+        elif st is None:
+            key = n.split()[-1]
+            others = [p for p in imgs if _has_name(p, key) and _base(p) != _base(f)
+                      and ref_state(_base(p).rsplit(".", 1)[0].replace("-", "_")) == "upbeat"]
+            if others:
+                W(f"note {n}: this {word} beat binds {_base(f)}, but {_base(others[0])} looks like {n}'s end-state "
+                  "ref: is this the right one?")
+            else:
+                W(f"{'WARN' if lines else 'note'} {n} has one face ref ({_base(f)}) and this is a {word} beat: if that "
+                  "ref was made in the story's low moment (sad, tired, teary), the payoff inherits that face. Make an end-state ref "
+                  "(build_character_prompt states=['end: ...']), save it as <name>_face_end.png and bind it here")

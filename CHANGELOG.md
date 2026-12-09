@@ -2,6 +2,20 @@
 
 Newest first. The top entry is shown as "What's new" in start_here.
 
+## 0.9.5
+Lessons from a full ad made start to finish with drama-studio, plus three promised features.
+- Amazon reviews: Amazon only shows full reviews to signed-in shoppers, so your AI now asks you to sign in FIRST. New `amazon_reviews` tool: it opens a real Chrome window on your computer at Amazon's sign-in page, you sign in yourself (it never sees your password), then it reads every star level into `research/amazon_reviews.json`. `research_product reviews_path=` reads that file. No more made-up scrapers or invisible browser tabs.
+- Faces per story moment: a take copies the face in its reference photo, so one sad face made the happy ending look teary. `build_character_prompt` now makes a calm "end" version of any face shot in a low moment (or any states you list, like "indoor, no hat"), `build_video_prompt` takes each character's `emotion` for the beat, and `preflight` warns when a happy beat uses a sad face.
+- Higgsfield Soul for faces (optional): save your Higgsfield key in `drama-studio setup` and face photos are made with Soul, which looks the most like a real person. Bodies, outfits and sheets stay on ChatGPT. `make_image provider=auto` picks for you. It bills your Higgsfield account and asks you first.
+- Phone screens without green screen: Wan now renders the phone, her hand and the real screen together from sharp flat screenshots (one per moment, e.g. the post, then the comments popping in). Works for any screen, not only product pages. The green-screen method is only a backup now.
+- Lines cut off at the end of a clip: `cut` moves the cut point to the end of the word using the take's own sound. If the take itself ends on the word, it tells you, and it never pads with a frozen frame over silence. `final_check` now catches a frozen frame of half a second or more and lines that end right on a cut. Video prompts now leave about a second after the last line.
+- Short voice samples: Kie rejects voice clips under 2 seconds. `voice_clip` now pads short ones with the room's own sound, and `render_clip` stops before sending one that's too short. Two speakers who share words no longer leak into each other's voice clip.
+- Doors: video models break door swings. Prompts with a door now say to start with it already open, you get a warning, and the review guide checks doors frame by frame.
+- Script check flags lines that point at things the viewer never saw ("Nobody filmed the part where I kept trying") so they get fixed before rendering.
+- preflight understands "Use @Image2 for NINA's face", names like Officer Diaz (`OFFICER_DIAZ.wav` or `DIAZ.wav`), silent hands-only phone shots, and dark-window wording it used to miss.
+- The final check gives the full path of your video and a command to show it in Finder, and reminds your AI to copy it to iCloud or AirDrop if you work from another computer.
+- "Make it 1080p" is now explained in plain steps: the final is already 1080x1920; sharper footage means re-rendering at a higher resolution (with the cost shown first); AI upscaling is only on request.
+
 ## 0.9.4
 - Transcription (faster-whisper) and frame-accurate captions (the aligner: torch + torchaudio) now come with the standard install, so breakdowns see the words and captions land on the exact frame without any extra setup. First use downloads the speech models (~150 MB and ~1.2 GB).
 - Needs Python 3.12 or 3.13 (the aligner's torch has no 3.14 build); `uvx` picks or downloads one by itself. The first install after this update takes a few minutes longer.

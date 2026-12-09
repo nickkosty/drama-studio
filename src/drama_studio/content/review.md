@@ -24,6 +24,12 @@ music are judged by the member when they watch: list what they should listen for
 `frames video=<cut> cuts=true` -> per cut the last frame before, the first frame after and a strip around it. Open
 every one. Looking for: a frame from another shot, a flash, a black or frozen frame, a jump inside a shot, a
 half-blink or a mid-gesture freeze at the in or out. Unsure? `frames video=<cut> times=[t-0.08, t-0.04, t, t+0.04]`.
+Physical actions get their own pass, frame by frame through the action (`frames video=<take> times=[...]` every
+~0.1 s): doors and gates (the panel bends, slides, opens through a person, or the knob floats), hands on objects
+(extra fingers, a bottle that melts), anything poured, thrown or caught. A broken action is a BLOCKER: trim to after
+it (start with the door already open) or re-roll with the action off-screen.
+Expressions vs the beat: a happy / payoff beat where someone looks teary or worn out is a MAJOR (the face ref of
+the wrong story state was bound: re-roll with the end-state ref and `emotion`).
 
 ## 3. Words: transcript vs script, line by line
 `words video=<cut>` (faster-whisper word times). Then walk the script line by line against the transcript:
@@ -38,6 +44,8 @@ half-blink or a mid-gesture freeze at the in or out. Unsure? `frames video=<cut>
 - Size, fps, duration:
   `ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate -show_entries format=duration -of json <video>`
   Final = 1080x1920, the takes' fps, the runtime you expect.
+- Lines ending on a cut: the last word of a clip needs ~0.2 s after it; `final_check edit=...` WARNs "ends on the cut".
+  Never fix one with a frozen frame over silence.
 - Loudness about -14 LUFS, true peak under -1 dB:
   `ffmpeg -nostdin -hide_banner -i <video> -af loudnorm=print_format=summary -f null -` (Input Integrated, Input True Peak).
 - `final_check video=<cut> edit=edit/clean.mp4 script_path=ads/<slug>/SCRIPT.md` (add `cues_path=` once captions

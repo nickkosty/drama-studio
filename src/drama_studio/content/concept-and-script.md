@@ -12,6 +12,9 @@ See `drama://templates/script`. One beat = one video take. The last beat is the 
 - Something real happens every few lines. Looks and pauses alone don't count.
 - Everyone talks like the buyer: plain words.
 - Set up anything the payoff depends on; no surprise facts at the climax.
+- Every line is clear on ONE hearing to a cold viewer. Never lean on things the viewer didn't see or can't picture
+  ("nobody filmed the part where I kept trying", "after everything", "what you didn't see"): say the concrete thing
+  (what she tried, what changed) or show it in an earlier beat. A clever-sounding line that needs explaining is cut.
 - Prefer dialogue to voiceover.
 - Read it aloud: anything that sounds like AI gets rewritten.
 

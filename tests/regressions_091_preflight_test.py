@@ -65,7 +65,7 @@ def project():
         (ad / sub).mkdir(parents=True, exist_ok=True)
     (ad / "SCRIPT.md").write_text(SCRIPT)
     for f in ("voices/MAYA.wav", "voices/DANA.wav"):
-        ff("-f", "lavfi", "-i", "anoisesrc=d=1:c=pink:r=16000:a=0.2:seed=3", ad / f)
+        ff("-f", "lavfi", "-i", "anoisesrc=d=3:c=pink:r=16000:a=0.2:seed=3", ad / f)   # Kie: 2-30 s
     for f in ("refs/maya-face.png", "refs/dana-face.png", "refs/kitchen-night.png", "refs/hallway.png",
               "refs/product/p1.jpg"):
         (ad / f).write_bytes(b"\x89PNG fake")
@@ -221,7 +221,7 @@ def test_final_check():
     (d / "edit").mkdir()
     (d / "edit" / "edl.json").write_text(json.dumps(edl))
     clean = d / "edit" / "clean.mp4"
-    kcut.cut(d / "edit" / "edl.json", clean, deflash=False, roomtone=False)
+    kcut.cut(d / "edit" / "edl.json", clean, deflash=False, roomtone=False, protect_words=False)  # 0.9.5: cut would fix it
     script = ("BEAT 1: Kitchen, night\nMAYA: Who gave you that?\nDANA: I bought it myself.\n"
               "MAYA: Then where is the receipt?\n")
     (d / "cues.json").write_text(json.dumps({"cues": [{"at": 0.2, "end": 2.2, "text": "Who gave you that?"}]}))
@@ -238,7 +238,7 @@ def test_final_check():
     edl["main"][1]["hold"] = True
     edl["main"][0]["out"] = 2.7
     (d / "edit" / "edl.json").write_text(json.dumps(edl))
-    kcut.cut(d / "edit" / "edl.json", clean, deflash=False, roomtone=False)
+    kcut.cut(d / "edit" / "edl.json", clean, deflash=False, roomtone=False, protect_words=False)  # 0.9.5: cut would fix it
     long_script = script + "".join(f"DANA: I already told you everything about it, line {i}.\n" for i in range(8))
     r = final_check.check(clean, edit=str(clean), script=long_script)
     L = r["lines"]

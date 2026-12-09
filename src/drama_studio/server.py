@@ -38,7 +38,7 @@ def _read(p):
 _MODE = {"local": False}
 LOCAL_MEMBER = "local"
 ENV_KEY = {"kie": "KIE_API_KEY", "openai": "OPENAI_API_KEY", "scrapecreators": "SCRAPECREATORS_API_KEY",
-           "elevenlabs": "ELEVENLABS_API_KEY"}
+           "elevenlabs": "ELEVENLABS_API_KEY", "higgsfield": "HIGGSFIELD_API_KEY"}
 
 
 def is_local():
@@ -76,8 +76,8 @@ load a brand's facts, offer, rules and real product photos into the project for 
 (e.g. "Set me up with the Tulas pack"); the story stays theirs. Free tools: start_here, my_style,
 list_music, list_models, script_check, estimate, budget, build_character_prompt, build_room_prompt, build_video_prompt, build_vo_prompt, build_phone_hold_prompt,
 caption_cues, task_status, make_image provider=manual, and the edit tools words, frames, cut, sync_check, music, sfx, captions,
-review_pack, hook_check, download (local paths, need ffmpeg). A [phone in-hand] beat = build_phone_wan (her hand + phone + the real
-page rendered together on Wan from refs; the render goes through the same budget as render_clip). You edit the video yourself like a human editor (drama://guide/editing,
+review_pack, hook_check, download (local paths, need ffmpeg). A [phone in-hand] beat (or any phone screen) = build_phone_wan (her hand + phone + the real
+screen rendered together on Wan from flat screen refs, no green screen; the render goes through the same budget as render_clip). You edit the video yourself like a human editor (drama://guide/editing,
 prompt edit_video): watch the takes, decide every cut, write the EDL; the tools do the precise parts. You review the
 cut yourself the same way (drama://guide/review, prompt review_video): frame sheets, transcript vs script, sync, a
 timestamped BLOCKER/MAJOR/MINOR fix list, then fix it. Paid tools use the member's own keys from env vars KIE_API_KEY /
@@ -108,7 +108,7 @@ def _bearer(h):
     return a[7:].strip() if a.lower().startswith("bearer ") else ""
 
 
-SECRET_HEADERS = ("x-kie-key", "x-openai-key", "x-scrapecreators-key", "x-elevenlabs-key")
+SECRET_HEADERS = ("x-kie-key", "x-openai-key", "x-scrapecreators-key", "x-elevenlabs-key", "x-higgsfield-key")
 
 
 def _secrets(h):
@@ -162,7 +162,8 @@ def _local_headers():
     """Local mode: provider keys from the env (the MCP client's env block), shaped like the hosted headers."""
     from . import keys
     return {"x-kie-key": keys.get("kie"), "x-openai-key": keys.get("openai"),
-            "x-scrapecreators-key": keys.get("scrapecreators"), "x-elevenlabs-key": keys.get("elevenlabs")}
+            "x-scrapecreators-key": keys.get("scrapecreators"), "x-elevenlabs-key": keys.get("elevenlabs"),
+            "x-higgsfield-key": keys.get("higgsfield")}
 
 
 def _missing(prov):
@@ -284,6 +285,16 @@ def _style_save(member, project_dir, text):
 
 # ---------------------------------------------------------------- method / start here
 
+AMAZON_FIRST = ("Amazon shows full reviews only to SIGNED-IN visitors (signed out: ~8 excerpts). Before researching an "
+                "Amazon product, tell the member up front and do this first: amazon_reviews action=signin url=<product> "
+                "opens a real, VISIBLE Chrome window on this computer at Amazon's sign-in page (its own profile; a "
+                "headless or agent-driven browser can't be seen, so never just 'open a tab'). The member signs in "
+                "there themselves (password + 2FA; never type or ask for them) and says done. Then amazon_reviews "
+                "action=pull url=<product> project_dir=<project> reads every star level (recent + helpful) from that "
+                "window into research/amazon_reviews.json, and research_product reviews_path=<that file> analyses all "
+                "of them. Don't write your own scraper.")
+
+
 RESEARCH_TIP = ("Best results: scrape your competitors by brand name, and plug in your own inspo (paste links to ads you "
                 "love; breakdown_ad / scrape_ads source=manual). The tool learns structure from them, you keep your own "
                 "story.")
@@ -294,7 +305,9 @@ STAGES = [
      "tools": ["my_style", "list_packs", "use_pack", "local_kit"], "member_stop": False},
     {"stage": "research", "do": "Research flow (free; the optional ScrapeCreators key only speeds up step 3; "
      "drama://guide/research). Setup comes first (the stage before this one: use_pack + the STYLE.md interview); "
-     "then: 1) (setup done) 2) research_product: real buyer words -> FACTS draft. 3) competitors (brands to watch first; pack brands come "
+     "then: 1) (setup done) 2) research_product: real buyer words -> FACTS draft (Amazon product: amazon_reviews "
+     "action=signin FIRST so the member signs in, then action=pull, then research_product reviews_path=...). 3) "
+     "competitors (brands to watch first; pack brands come "
      "first) -> scrape_ads by brand name (the default; no query = the saved/pack competitor brands; none = ask the "
      "member for 3-6 competitor brand names) source=meta (dry_run first: show the member the credit estimate, then dry_run=false) or, without a key, the free "
      "Meta Ad Library URLs in your browser -> scrape_ads source=manual pasted=...; TikTok: source=tiktok. 4) Fetch + "
@@ -328,8 +341,13 @@ STAGES = [
      "separate line on the member's own plan (never in the Kie budget).", "tools": ["estimate", "budget"], "member_stop": True},
     {"stage": "refs", "do": "Per character (build_character_prompt with setting = their own place and moment = what they "
      "feel and do): face lock as a candid phone photo in that place, then profile + headless outfit plate from it; "
-     "per room (build_room_prompt): one empty master + angles; real product photos (a brand pack has them). Render "
-     "each with make_image (provider hermes, kie, openai or manual).",
+     "per room (build_room_prompt): one empty master + angles; real product photos (a brand pack has them). STORY "
+     "STATES: a take copies its face ref's expression, so a character who changes (worn out -> relieved) gets one "
+     "face ref per state (build_character_prompt states=['start: ...', 'end: ...']; a low-moment face lock gets an "
+     "'end' state automatically); bind the state that matches each beat and pass emotion= in build_video_prompt. "
+     "Outdoor wardrobe (hat, coat) in the face lock leaks into indoor beats: make an indoor state without it. Render "
+     "each with make_image (provider=auto: faces on Higgsfield Soul when the member saved a Higgsfield key, bodies / "
+     "outfits / sheets on the AI app's image tool; or hermes, kie, openai, manual).",
      "tools": ["build_character_prompt", "build_room_prompt", "make_image", "task_status"], "member_stop": False,
      "read": ["drama://rules/video-prompting"]},
     {"stage": "pilot", "do": "Render the climax two-hander first; cut each character's voice ref from it (a calm 6-9 s "
@@ -346,13 +364,15 @@ STAGES = [
      "screen, a real product photo on product shots, dark windows in night scenes, no take over the model's max "
      "length. Fix the WARN lines you agree with (it never blocks), then submit, poll each task; re-roll BLOCKERs "
      "inside the budget. A "
-     "[phone in-hand] beat is one Wan 3.0 take of her own hand + phone + the REAL product page rendered together "
-     "from references (720p, silent, <= 5 s, ~80 cr): make the real page PNG (phone_insert's page / a pack page), a "
-     "start-frame still of her hand holding a solid-green-screen phone in the scene's room (make_image), key the page "
-     "into it, then Wan reference-to-video with that still + the flat page, a prompt naming every UI element and "
-     "'Do not invent any other website'; i2v (the composite as first frame) if the text garbles. Local app: "
-     "build_phone_wan does all of it; local kit: `python -m drama_kit phone-wan` then render_clip with its "
-     "prompt.txt + refs. Fallback only: build_phone_hold_prompt (green-screen take) + phone_composite. A [vo NAME] "
+     "[phone in-hand] beat (or any phone screen: a post with comments popping in, a text thread) is one Wan 3.0 "
+     "reference-to-video take that renders her hand, the phone AND the screen together (720p, silent, <= 5 s, ~80 "
+     "cr): refs = a frame of the neighbouring take (scene=) + SHARP FLAT screenshots of the real screen, one per "
+     "state in order (the post, then +2 comments, then +4), a prompt naming every word on each screen and 'Do not "
+     "invent any other app'. NO green screen and no keying by default: Wan does screens and on-screen text well "
+     "from good flat screen refs (the member asked for exactly this). build_phone_wan does it: product page = "
+     "pack/brand+product; any other screen = screens=[png...] or screen_html=[...] + screen_elements per screen. "
+     "Fallback only when the text garbles twice: a green-screen still + i2v, or build_phone_hold_prompt + "
+     "phone_composite. A [vo NAME] "
      "beat is one VO take (build_vo_prompt: Wan speaks the narration from NAME's voice clip, 720p).",
      "tools": ["build_video_prompt", "build_vo_prompt", "render_clip", "preflight", "task_status", "budget", "build_phone_hold_prompt"],
      "member_stop": False},
@@ -396,7 +416,7 @@ SETUP_PACK = SETUP_PACK.replace("{PACKS}", ", ".join(packs_mod.ids()) or "none y
 for _st in STAGES:
     _st["do"] = _st["do"].replace("{STYLE}", SETUP_PACK + SETUP_STYLE)
 
-LOCAL_EDIT_TOOLS = ["words", "frames", "cut", "sync_check", "music", "sfx", "captions", "review_pack", "download",
+LOCAL_EDIT_TOOLS = ["amazon_reviews", "words", "frames", "cut", "sync_check", "music", "sfx", "captions", "review_pack", "download",
                     "phone_insert", "phone_composite", "deflash", "voice_clip", "roomtone", "final_check", "hook_check"]
 
 
@@ -912,14 +932,43 @@ async def budget(ctx: Context, action: str = "status", slug: str = "", credits: 
           "character's own place with 3-5 concrete details, and moment = what they feel and are doing right now; "
           "without a setting one is guessed from the description. Then side profile and headless outfit plate (or "
           "full body / 3-panel sheet with headless body panels), all image-to-image from the face lock of the SAME "
-          "person in the same place and light. Recommends 2K refs. Returns prompts + which image model and refs to "
-          "use. kind: face_lock | profile | outfit | all (full_body / sheet on request). Free.")
+          "person in the same place and light. STORY STATES: a take copies its face ref's expression (one sad face "
+          "lock made a happy payoff look teary), so states=['start: worn out, hurt', 'end: calm, relieved, dry eyes'] "
+          "adds one image-to-image ref per story state (save_as refs/<name>_face_<state>.png); a face lock made in a "
+          "low moment gets an 'end' state automatically. Bind each state in the beats where the character feels it "
+          "(preflight warns when a payoff beat binds a low-moment ref). Each prompt carries `make_image` args: faces "
+          "(face lock + states) go to Higgsfield Soul when the member has a Higgsfield key, bodies/outfits/sheets to "
+          "the AI app's image tool (ChatGPT). Recommends 2K refs. kind: face_lock | profile | outfit | states | all "
+          "(full_body / sheet on request). Free.")
 async def build_character_prompt(ctx: Context, name: str, description: str, wardrobe: str = "", age: str = "",
                                  kind: str = "all", extra: str = "", setting: str = "", scene: str = "",
-                                 moment: str = "") -> dict[str, Any]:
-    return await _call(ctx, "build_character_prompt",
-                       lambda m, h: builders.character_prompts(name, description, wardrobe, age, kind, extra,
-                                                               setting or scene, moment))
+                                 moment: str = "", states: list[Any] | None = None, slug: str = "",
+                                 project_dir: str = "") -> dict[str, Any]:
+    def fn(m, h):
+        r = builders.character_prompts(name, description, wardrobe, age, kind, extra, setting or scene, moment,
+                                       states)
+        soul = _has_soul(h)
+        sl = db.slugify(slug) if slug else "<slug>"
+        for k, v in r["prompts"].items():
+            items = v.items() if k == "states" else [(k, v)]
+            for sk, pv in items:
+                face = k in ("face_lock", "states")
+                prov = image_provider_for(h, kind="face_lock" if face else k)
+                ref_id = pathlib.Path(pv.get("save_as") or f"{name}_{sk}").stem if face else \
+                    f"{builders._state_slug(name)}_{sk}"
+                pv["make_image"] = {"provider": prov, "slug": sl, "ref_id": ref_id, "prompt": "<this prompt>",
+                                    "aspect_ratio": pv.get("aspect_ratio", "9:16"),
+                                    **({"image_urls": ["<face lock path>"]} if k != "face_lock" else {}),
+                                    **({"project_dir": project_dir} if project_dir else {}),
+                                    **({"member_confirmed": "<true once the member said yes>"} if prov == "higgsfield"
+                                       else {})}
+        r["image_providers"] = ({"faces": "higgsfield (Soul 2: most real faces; your key is saved)",
+                                 "bodies_outfits_sheets": "hermes (your AI app's image tool, e.g. ChatGPT)"} if soul else
+                                {"faces": "hermes" if is_local() else "kie",
+                                 "tip": "optional: a Higgsfield key (drama-studio setup) makes face locks with Soul, "
+                                        "which reads as a real person more often; bodies stay on ChatGPT"})
+        return r
+    return await _call(ctx, "build_character_prompt", fn)
 
 
 @mcp.tool(description="Build room reference prompts: one EMPTY master still (3/4 view, two walls, no sunbeams, no "
@@ -935,7 +984,9 @@ async def build_room_prompt(ctx: Context, room: str, time_of_day: str = "day", d
           "REFERENCES (every attached ref numbered @Image1/@Audio1... with exactly one job), STYLE, SCENE, SHOTS (timed "
           "shots covering the duration, last line on its own single), RULES, CONTINUITY, PACE. Defaults for pace, "
           "wardrobe, setting style and cast ages come from the member's STYLE.md when not given. characters: [{name, "
-          "look, wardrobe, position, intention, face_ref, outfit_ref, voice_ref}] where each *_ref is a URL/path or "
+          "look, wardrobe, position, intention, emotion, face_ref, outfit_ref, voice_ref}] (emotion = what they feel in "
+          "THIS beat: it goes into SCENE and the face ref is used for identity only, not its expression; bind the "
+          "story-state face ref that matches) where each *_ref is a URL/path or "
           "true (attach later). room_ref, product_refs [url or {url, job}], refs [{type: image|audio|video, job, url}]. "
           "pace: brisk | heavy | auto (heavy for [pilot]/[heavy] beats or payoff=true). pronunciation {word: "
           "respelling} (STYLE.md Pronunciation lines are used too; yours win). packaging: what the product ships in (a brand pack sets it; used when the beat mentions a pouch/box). Returns `attach` lists in the exact order render_clip needs so the @ numbers match. Free.")
@@ -1166,9 +1217,23 @@ def _settle(member, key, entry):
     return st, urls, why, e
 
 
-PROVIDERS = ("kie", "openai", "manual", "hermes")
+PROVIDERS = ("kie", "openai", "manual", "hermes", "higgsfield", "auto")
 KEY_HEADER = {"kie": "X-Kie-Key", "openai": "X-OpenAI-Key", "scrapecreators": "X-ScrapeCreators-Key",
-              "elevenlabs": "X-ElevenLabs-Key"}
+              "elevenlabs": "X-ElevenLabs-Key", "higgsfield": "X-Higgsfield-Key"}
+FACE_REF = re.compile(r"face|portrait|headshot|(?:^|[_-])(?:start|end|calm|sad|happy|state)(?:$|[_-])", re.I)
+
+
+def _has_soul(h):
+    return bool((h.get("x-higgsfield-key") or "").strip())
+
+
+def image_provider_for(h, ref_id="", kind=""):
+    """provider=auto: Higgsfield Soul for faces (face lock + story states) when the member has a key; else the AI
+    app's own image tool locally (free) / kie hosted. Bodies, outfits, sheets and rooms: hermes (ChatGPT) / kie."""
+    face = kind in ("face_lock", "states", "face") or bool(FACE_REF.search(str(ref_id or "")))
+    if face and _has_soul(h):
+        return "higgsfield"
+    return "hermes" if is_local() else "kie"
 
 
 def _manual_image(prompt, imgs, aspect_ratio):
@@ -1203,10 +1268,23 @@ def _hermes_image(prompt, imgs, aspect_ratio, slug, ref_id, project_dir=""):
 
 
 def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll,
-                credits=0, usd_per_image=0, extra_input=None, project_dir=""):
+                credits=0, usd_per_image=0, extra_input=None, project_dir="", request_id="", batch_size=1,
+                member_confirmed=False):
     prov = str(provider or "kie").strip().lower()
     if prov not in PROVIDERS:
         raise ValueError(f"unknown provider '{prov}': provider must be one of {', '.join(PROVIDERS)}")
+    chose = None
+    if prov == "auto":
+        prov = image_provider_for(h, ref_id)
+        chose = (f"auto -> {prov}: " + ("Higgsfield Soul for faces (your key is set)" if prov == "higgsfield" else
+                                         "faces use Higgsfield Soul only when its key is saved; bodies, outfits, "
+                                         "sheets and rooms use your AI app's image tool"))
+    if prov == "higgsfield":
+        out = _soul_image(member, h, slug, ref_id, prompt, image_urls, aspect_ratio, dry_run, reroll, project_dir,
+                          request_id, batch_size, member_confirmed)
+        if chose:
+            out["provider_choice"] = chose
+        return out
     if not prompt.strip():
         raise ValueError("prompt is required (build one with build_character_prompt / build_room_prompt)")
     imgs = _urls("image_urls", image_urls)
@@ -1328,8 +1406,120 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
             "budget": db.budget_status(member, slug)}
 
 
+def _soul_dest(slug, ref_id, project_dir):
+    base = pathlib.Path(project_dir).expanduser() / "ads" / db.slugify(slug or "ad") / "refs" if project_dir else \
+        db.data_dir() / "files" / db.slugify(slug or "ad")
+    return base / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', ref_id or 'face')}.png"
+
+
+def _soul_image(member, h, slug, ref_id, prompt, image_urls, aspect_ratio, dry_run, reroll, project_dir, request_id,
+                batch_size, member_confirmed):
+    """Higgsfield Soul 2 (face locks + their story states). Billed on the member's own Higgsfield account (never the
+    Kie budget): dry_run shows the request; live needs member_confirmed=true (the member said yes to Higgsfield)."""
+    from .engine import higgsfield as hf
+    key = (h.get("x-higgsfield-key") or "").strip()
+    if not slug or not ref_id:
+        raise ValueError("slug and ref_id are required (e.g. ref_id=nina_face_start, nina_face_end)")
+    if not is_local() and project_dir:
+        raise ValueError("project_dir only works locally")
+    clip = f"img:{ref_id}"
+    imgs = _urls("image_urls", image_urls)
+    if len(imgs) > 1:
+        raise ValueError("Higgsfield Soul takes ONE reference image (the face lock, for a story-state variant)")
+    dest = _soul_dest(slug, ref_id, project_dir) if is_local() else None
+
+    def fin(st):
+        if st["status"] in hf.LIVE or st["status"] is None:
+            return {"ok": True, "provider": "higgsfield", "pending": True, "request_id": rid, "status": st["status"],
+                    "_provider": "higgsfield",
+                    "next": f"make_image provider=higgsfield slug={slug} ref_id={ref_id} request_id={rid} "
+                            "(asks again, never re-sends or re-bills)"}
+        if st["status"] != "completed" or not st["images"]:
+            why = "Higgsfield's moderation stopped it" if st["status"] == "nsfw" else (st.get("error") or st["status"])
+            if eid:
+                db.update(member, eid, status="failed", credits=0, error=str(why)[:300])
+            return {"error": "higgsfield image failed (not charged)", "reason": hf.safe(why, key),
+                    "_provider": "higgsfield"}
+        if dest is not None:
+            paths = hf.save_images(st["images"], dest)
+            if eid:
+                db.update(member, eid, status="billed", result_url=paths[0])
+            return {"ok": True, "provider": "higgsfield", "path": paths[0], "paths": paths, "_provider": "higgsfield",
+                    "billing": "your Higgsfield account (not the Kie budget)",
+                    "next": "LOOK at it with the member; then pass `path` as face_ref (build_video_prompt / "
+                            "render_clip image_urls) or as image_urls for the next state / profile / outfit still"}
+        if eid:
+            db.update(member, eid, status="billed", result_url=st["images"][0])
+        return {"ok": True, "provider": "higgsfield", "urls": st["images"], "_provider": "higgsfield",
+                "expires": "Higgsfield keeps results ~7 days: download them now"}
+
+    eid = None
+    if request_id:
+        if not key:
+            return {"error": "refused", "reason": _missing("higgsfield"), "_provider": "higgsfield"}
+        e0 = db.entry_by_task(member, request_id)
+        eid = e0["id"] if e0 and e0.get("status") == "reserved" else None
+        rid = request_id
+        try:
+            return fin(hf.wait(key, rid, timeout=120))
+        except hf.SoulError as e:
+            return {"error": "higgsfield status failed", "reason": hf.safe(e, key), "_provider": "higgsfield"}
+    body = hf.request(prompt, image_url="<uploaded at the live run>" if imgs else None, aspect_ratio=aspect_ratio,
+                      batch_size=batch_size)
+    plan = {"provider": "higgsfield", "model": hf.model_for(body), "slug": db.slugify(slug), "ref_id": ref_id,
+            "request": body, "reference": imgs[0] if imgs else None, "save_to": str(dest) if dest else None,
+            "billing": "your own Higgsfield account (Higgsfield's estimate is shown at the live run; failed and "
+                       "moderated takes aren't charged); never counted in the Kie budget"}
+    if _dry(dry_run):
+        return {"dry_run": True, "plan": plan, "key_present": bool(key), "higgsfield_key_present": bool(key),
+                "_provider": "higgsfield",
+                "note": ("No network call made. Live: dry_run=false member_confirmed=true (the member agreed to make "
+                         "it on their Higgsfield account)." if key else _missing("higgsfield")
+                         + " Or use provider=hermes (free) for this still.")}
+    if not key:
+        return {"error": "refused", "reason": _missing("higgsfield") + " (or provider=hermes / manual)", "plan": plan,
+                "_provider": "higgsfield"}
+    if not member_confirmed:
+        return {"error": "refused", "reason": "Higgsfield bills the member's own account: ask them once, then pass "
+                "member_confirmed=true", "plan": plan, "_provider": "higgsfield"}
+    prior = db.find(member, slug, clip)
+    if prior and not reroll:
+        p0 = prior[-1]
+        return {"error": "refused", "reason": f"{ref_id} already has a {p0['status']} Soul image "
+                f"({p0.get('result_url') or p0.get('task_id')}). Pass reroll=true for another take.",
+                "_provider": "higgsfield"}
+    try:
+        if imgs:
+            ref = imgs[0] if re.match(r"^https?://", imgs[0]) else hf.upload(key, imgs[0])
+            body["image_url"] = ref
+        usd = hf.estimate(key, body)
+        sub = hf.submit(key, body)
+    except hf.SoulError as e:
+        return {"error": "higgsfield submit failed (not charged)", "reason": hf.safe(e, key), "plan": plan,
+                "_provider": "higgsfield"}
+    rid = sub["request_id"]
+    eid = db.reserve(member, slug, "image", 0, clip=clip, model=f"higgsfield:{plan['model']}",
+                     extra={"provider": "higgsfield", "usd_estimate": usd})
+    db.update(member, eid, task_id=rid)
+    try:
+        st = hf.wait(key, rid, sub.get("status_url"), timeout=120)
+    except hf.SoulError as e:
+        return {"ok": True, "provider": "higgsfield", "pending": True, "request_id": rid, "_provider": "higgsfield",
+                "warning": hf.safe(e, key), "next": f"make_image provider=higgsfield slug={slug} ref_id={ref_id} "
+                                                    f"request_id={rid}"}
+    out = fin(st)
+    if usd is not None and "error" not in out:
+        out["usd_estimate"] = round(usd, 3)
+    return out
+
+
 @mcp.tool(description="Make ONE reference still (face lock, full body, sheet, room) with the generator you choose. "
-          "provider: 'kie' (returns task_id, poll task_status), 'openai' (quality low|medium|high), or "
+          "provider: 'auto' (faces -> Higgsfield Soul when the member saved a Higgsfield key, else the AI app's own "
+          "image tool; bodies/outfits/sheets/rooms -> the AI app's image tool), 'higgsfield' (Soul 2, the most "
+          "real-looking faces: face locks and story-state variants from the face lock as the one image_urls ref; "
+          "billed on the member's own Higgsfield account, never the Kie budget; live needs member_confirmed=true; "
+          "waits up to ~2 min and saves to <project_dir>/ads/<slug>/refs/<ref_id>.png, else returns request_id to "
+          "ask again), 'kie' (returns task_id, poll task_status), 'openai' (quality low|medium|high), or "
           "'manual' (free, no network: returns the prompt + steps for ChatGPT, Midjourney or any image app), or "
           "'hermes' (free here: the agent makes it with its own image tool, e.g. Hermes image_generate on the "
           "member's ChatGPT subscription; returns prompt, refs to attach and where to save). "
@@ -1340,14 +1530,15 @@ def _make_image(member, h, provider, slug, ref_id, prompt, model, image_urls, as
           "Local: saved to <project_dir>/ads/<slug>/refs/ (or ~/.drama-studio/files) and also uploaded to Kie's file "
           "host when KIE_API_KEY is set. Paid providers count against the ad budget, default dry_run=true and refuse "
           "without their key, without an approved budget or over it.")
-async def make_image(ctx: Context, prompt: str, provider: str = "kie", slug: str = "", ref_id: str = "",
+async def make_image(ctx: Context, prompt: str = "", provider: str = "kie", slug: str = "", ref_id: str = "",
                      model: str = "", image_urls: list[str] | None = None, aspect_ratio: str = "9:16",
                      quality: str = "medium", dry_run: bool = True, reroll: bool = False, credits: float = 0,
                      usd_per_image: float = 0, extra_input: dict[str, Any] | None = None,
-                     project_dir: str = "") -> dict[str, Any]:
+                     project_dir: str = "", request_id: str = "", batch_size: int = 1,
+                     member_confirmed: bool = False) -> dict[str, Any]:
     return await _call(ctx, "make_image", lambda m, h: _make_image(
         m, h, provider, slug, ref_id, prompt, model, image_urls, aspect_ratio, quality, dry_run, reroll, credits,
-        usd_per_image, extra_input, project_dir))
+        usd_per_image, extra_input, project_dir, request_id, batch_size, member_confirmed))
 
 
 @mcp.tool(description="Same as make_image provider=kie (kept for older prompts): one reference still on Kie with YOUR "
@@ -1389,6 +1580,9 @@ def _render_clip(member, h, slug, clip_id, prompt="", model="seedance-2.5", dura
         raise ValueError("duration must be at least 1 s")
     api = prices.video_api_id(model)
     imgs, auds, vids = _urls("image_urls", image_urls), _urls("audio_urls", audio_urls), _urls("video_urls", video_urls)
+    from .engine import preflight as _pf
+    bad_aud = [(x, d) for x in auds for d in [_pf._audio_secs(x)] if d is not None
+               and not _pf.VOICE_MIN_S <= d <= _pf.VOICE_MAX_S]
     first = _urls("first_frame_url", [first_frame_url])[0] if first_frame_url else None
     if first and (imgs or auds or vids):
         raise ValueError("first_frame_url can't be combined with reference images/audio/video (Kie: mutually exclusive)")
@@ -1461,6 +1655,12 @@ def _render_clip(member, h, slug, clip_id, prompt="", model="seedance-2.5", dura
                 "next": "download it (task_status gives the URL), or pass reroll=true to render it again"}
     if cost is None:
         return {"error": "refused", "reason": warn, "plan": plan}
+    if bad_aud:   # Kie answers 422 "Each reference audio must be between 2 and 30 seconds": catch it before upload
+        x, d = bad_aud[0]
+        return {"error": "refused", "plan": plan,
+                "reason": (f"voice ref {pathlib.Path(x).name} is {d:.2f}s; Kie takes {_pf.VOICE_MIN_S:g}-"
+                           f"{_pf.VOICE_MAX_S:g} s per reference audio. Re-cut it: voice_clip video=<take> out={x} "
+                           "text=<the line> (it pads a short line with the take's own room tone to >= 2.2 s)")}
     if not key:
         return {"error": "refused", "reason": _missing("kie"), "plan": plan}
     if not ok:
@@ -1939,22 +2139,52 @@ async def find_stories(ctx: Context, keywords: str = "", engines: list[str] | No
           "reviews, 1-3 stars, plus the complaint inside mixed reviews), desires/outcomes, gift occasions, buying "
           "triggers (the moment or problem that made them buy: an aging dog, a breakout, a move), proof claims ONLY "
           "if present in the text, words buyers repeat, the 'secret message' signal when it is there, and story "
-          "angles mapped to engines (your STYLE.md angles first); text may also be review-app JSON (Judge.me, Loox, Okendo, Yotpo, Stamped...). The FACTS draft is "
+          "angles mapped to engines (your STYLE.md angles first); text may also be review-app JSON (Judge.me, Loox, Okendo, Yotpo, Stamped...). "
+          "reviews_path (local): a reviews file instead of pasting text (amazon_reviews' research/amazon_reviews.json, "
+          "or any text/JSON file): hundreds of reviews without filling the chat. AMAZON: full reviews need the member "
+          "signed in; without text this returns amazon_first (amazon_reviews action=signin -> action=pull -> back "
+          "here with reviews_path). The FACTS draft is "
           "prefilled from your active brand pack (brand, offer, rules); plus a FACTS.md draft (local mode with project_dir: written to "
           "<project_dir>/FACTS.md, or FACTS.draft.md when FACTS.md exists). Without text: a research plan with exact "
           "URLs (Amazon critical/recent reviews, Reddit, TikTok, YouTube) for your own browser/web tool; then call "
           "again with the text.")
 async def research_product(ctx: Context, product: str = "", url: str = "", text: str = "",
-                           project_dir: str = "") -> dict[str, Any]:
+                           project_dir: str = "", reviews_path: str = "") -> dict[str, Any]:
     def fn(member, h):
-        if not (text or "").strip():
+        from .engine import amazon as amz
+        txt, n_file = text or "", None
+        if str(reviews_path or "").strip():
+            if not is_local():
+                raise ValueError("reviews_path only works locally (stdio); hosted: pass the text")
+            ftxt, n_file = amz.load(_file(reviews_path, "reviews_path"))
+            txt = (txt + "\n\n" + ftxt).strip()
+        if not txt.strip():
             out = prod_mod.plan(product, url)
             out["next"] = ("collect the text from these urls (or the reviews app JSON: reviews_json), then "
                            "research_product again with text=...")
+            if amz.is_amazon(url):
+                out["amazon_first"] = {
+                    "why": "Amazon shows full reviews only to signed-in visitors (signed out: ~8 excerpts). Tell the "
+                           "member this BEFORE researching, not after.",
+                    "steps": ([f"amazon_reviews action=signin url={url}: opens a real VISIBLE Chrome window on this "
+                               "computer at Amazon's sign-in page (a headless browser the member can't see won't "
+                               "work). Ask the member to sign in there (password + 2FA themselves) and say done.",
+                               f"amazon_reviews action=pull url={url} project_dir=<project>: every star level, "
+                               "recent + helpful, 'Show more' pages -> research/amazon_reviews.json",
+                               "research_product product=... url=... reviews_path=<that json> project_dir=<project>"]
+                              if is_local() else
+                              ["Ask the member to sign in to Amazon in their own browser, open the review pages above "
+                               "and paste 30-100 reviews (star rating first) as text"]),
+                    "never": "don't write your own scraper or guess from the ~8 public excerpts; never type or ask "
+                             "for the member's Amazon password"}
+                out["next"] = ("amazon_first: have the member sign in (amazon_reviews action=signin), pull, then "
+                               "research_product reviews_path=...")
             return out
         st_text = _style(member, project_dir if is_local() else "")
         d_ = style_mod.defaults(st_text) if st_text else None
-        a = prod_mod.analyze(text, product, (d_ or {}).get("angles"))
+        a = prod_mod.analyze(txt, product, (d_ or {}).get("angles"))
+        if n_file:
+            a["reviews_from_file"] = n_file
         pid = packs_mod.active(st_text) if st_text else ""
         from .engine.scriptfmt import parse_facts
         md = prod_mod.facts_md(a, product, url, parse_facts(packs_mod.texts(pid)["facts"]) if pid else None, pid)
@@ -2215,13 +2445,19 @@ def _file(p, what):
     return q.resolve()
 
 
-async def cut(ctx: Context, edl_path: str, out: str = "", deflash: bool = True, roomtone: bool = True) -> dict[str, Any]:
+async def cut(ctx: Context, edl_path: str, out: str = "", deflash: bool = True, roomtone: bool = True,
+              protect_words: bool = True) -> dict[str, Any]:
     def fn(member, h):
         edl = _file(edl_path, "edl_path")
-        r = _kit()[0].cut(edl, pathlib.Path(out).expanduser() if out else edl.parent / "clean.mp4", deflash, roomtone)
+        r = _kit()[0].cut(edl, pathlib.Path(out).expanduser() if out else edl.parent / "clean.mp4", deflash, roomtone,
+                          protect_words)
         r["out"], r["log"] = str(pathlib.Path(r["out"]).resolve()), str(pathlib.Path(r["log"]).resolve())
         r["next"] = (f"sync_check video={r['out']} (every clip must read 0.00), then frames video={r['out']} "
                      "cuts=true and look at every cut")
+        if r.get("tail_short"):
+            r["next"] += ("; tail_short: those takes end on the last word. Never freeze a frame over silence to "
+                          "'finish' the line: start the next clip under the word's end or re-render with a beat after "
+                          "the line")
         return r
     return await _call(ctx, "cut", fn)
 
@@ -2510,13 +2746,48 @@ async def build_phone_wan(ctx: Context, slug: str, out_dir: str = "", project_di
                           template_path: str = "", qty: int = 1, screen: str = "", cart_screen: str = "",
                           green_still: str = "", corners: list[list[float]] | None = None, cart: bool = False,
                           secs: int = 5, mode: str = "r2v", action: str = "",
-                          screen_elements: list[str] | None = None, image_provider: str = "hermes",
-                          dry_run: bool = True, reroll: bool = False) -> dict[str, Any]:
+                          screen_elements: list[Any] | None = None, image_provider: str = "hermes",
+                          dry_run: bool = True, reroll: bool = False, scene: str = "",
+                          screens: list[str] | None = None, screen_html: list[str] | None = None,
+                          screen_names: list[str] | None = None) -> dict[str, Any]:
     def fn(member, h):
         pw, pi = _prod_mod("phone_wan"), _prod_mod("phone_insert")
         if not str(slug or "").strip():
             raise ValueError("slug is required (one budget per ad)")
         s = db.slugify(slug)
+        if screens or screen_html:   # ANY screen (a post + comments, texts, a notification): flat states in order
+            d0 = (pathlib.Path(out_dir).expanduser() if str(out_dir or "").strip() else
+                  pathlib.Path(project_dir).expanduser() / "ads" / s / "phone_wan" / db.slugify(clip_id)
+                  if str(project_dir or "").strip() else db.data_dir() / "phone_wan" / s / db.slugify(clip_id))
+            n0 = pw.check_secs(secs, prices.KIE_VIDEO[pw.MODEL]["min_s"])
+            try:
+                r = pw.screen_flow(d0, [str(_file(x, "screens")) for x in screens or []],
+                                   elements=screen_elements, names=screen_names, html=screen_html,
+                                   scene=str(_file(scene, "scene")) if scene else (str(_file(room_ref, "room_ref"))
+                                                                                    if room_ref else ""),
+                                   face_ref=str(_file(face_ref, "face_ref")) if face_ref else "", name=name,
+                                   hand=hand, wardrobe=wardrobe, room=room, secs=n0, action=action)
+            except pi.NoChrome as e:
+                return {"error": str(e), "fix": "pass screens=[flat PNGs] instead of screen_html"}
+            cost, billing = prices.clip_credits(pw.MODEL, pw.RESOLUTION, n0, pad_ref_video=False)
+            rr = _render_clip(member, h, s, clip_id, r["prompt"], pw.MODEL, n0, pw.RESOLUTION, "9:16",
+                              [x["path"] for x in r["refs"]], None, None, 0, "", False, dry_run, reroll, "", 0,
+                              {"audio": False})
+            spent = rr.pop("_spent", 0)
+            out = {**r, "model": pw.MODEL, "resolution": pw.RESOLUTION, "render": rr, "rules": PHONE_WAN_RULES,
+                   "estimate": {"credits": cost, "usd": round(cost * prices.CREDIT_USD, 2), "billing": billing},
+                   "why": "Wan renders the phone, her hand and the real screen together from flat screen references "
+                          "(no green screen, no keying): it reads real and the text stays readable",
+                   "next": ([f"LOOK at every screen PNG first (text, names, photo right?), then dry_run=false (one "
+                             f"paid {n0} s take: {cost} cr)"] if rr.get("dry_run") else
+                            [f"task_status task_id={rr.get('submitted') or rr.get('task_id')}, then frames on it and "
+                             "read the screen text frame by frame against screen_elements",
+                             "text garbled twice? fallback: phone_composite with a green-screen take"])}
+            if spent:
+                out["_spent"] = spent
+            if "error" in rr:
+                out.update(error=rr["error"], reason=rr.get("reason"))
+            return out
         md = str(mode or "r2v").strip().lower()
         if md not in pw.MODES:
             raise ValueError("mode must be r2v (two refs, the default) | i2v (the composite as first frame: the "
@@ -2547,7 +2818,8 @@ async def build_phone_wan(ctx: Context, slug: str, out_dir: str = "", project_di
                          green=str(_file(green_still, "green_still")) if green_still else None, corners=corners,
                          screen=str(_file(screen, "screen")) if screen else None,
                          cart_screen_png=str(_file(cart_screen, "cart_screen")) if cart_screen else None,
-                         cart=bool(cart), qty=qty, secs=n, mode=md, action=action, elements=screen_elements)
+                         cart=bool(cart), qty=qty, secs=n, mode=md, action=action, elements=screen_elements,
+                         scene=str(_file(scene, "scene")) if scene else "")
         except pi.NoChrome as e:
             return {"error": str(e), "fix": "pass screen=<a 390x844 screenshot of the real product page, final state> "
                     "(and cart_screen= for cart=true); never a made-up screen"}
@@ -2568,7 +2840,7 @@ async def build_phone_wan(ctx: Context, slug: str, out_dir: str = "", project_di
                                     "Wan take)"},
                "fallback": ("the old green-screen path still works if Wan fails twice: build_phone_hold_prompt -> "
                             "render_clip -> phone_composite (it reads more 2D: keep it short)")}
-        if not r["composite"]:
+        if not r.get("ready"):
             ok, reason = db.check(member, s, cost)
             out.update(ready=False, dry_run=True, budget_ok=ok, budget_reason=reason)
             nxt = [f"make the start-frame still: make_image {json.dumps({k: v for k, v in mi.items() if k != 'prompt'})} "
@@ -2592,17 +2864,72 @@ async def build_phone_wan(ctx: Context, slug: str, out_dir: str = "", project_di
             out.update(error=rr["error"], reason=rr.get("reason"))
             return out
         if rr.get("dry_run"):
-            out["next"] = [f"open {r['in_hand']} and look (her hand, screen sharp and right); then call again with "
-                           f"dry_run=false (one paid {n} s take: {cost} cr)"]
+            out["next"] = [f"open {r['in_hand'] or r['screen']} and look (screen sharp and right); then call again "
+                           f"with dry_run=false (one paid {n} s take: {cost} cr)"]
         else:
             tid = rr.get("submitted") or rr.get("task_id")
             out["next"] = [f"task_status task_id={tid}, then download it to {pathlib.Path(r['dir']) / 'phone-wan.mp4'}",
                            "frames on it and check the screen text frame by frame against screen_elements (name "
                            "spelled right, nothing invented, no price unless real)",
-                           "text garbled? build_phone_wan mode=i2v reroll=true (the composite becomes the first frame)",
+                           "text garbled twice? fallback: make the green still (still.prompt), then build_phone_wan "
+                           "mode=i2v green_still=<it> reroll=true (the composite becomes the first frame)",
                            "in the EDL: its own mute clip or a cover, <= 5 s; plain lanczos scale only, never AI-upscale"]
         return out
     return await _call(ctx, "build_phone_wan", fn)
+
+
+async def amazon_reviews(ctx: Context, url: str = "", action: str = "pull", project_dir: str = "", out: str = "",
+                         max_pages: int = 10, port: int = 9333) -> dict[str, Any]:
+    def fn(member, h):
+        from .engine import amazon as amz
+        act = (action or "pull").strip().lower()
+        dom = amz.domain(url)
+        if act == "signin":
+            r = amz.open_signin(port, dom, url=amz.signin_url(dom, url if str(url).startswith("http") else ""))
+            r["say_to_member"] = ("A Chrome window just opened on this computer at Amazon's sign-in page (it uses its "
+                                  "own profile, separate from your normal browser). Sign in there, including any 2FA "
+                                  "code, leave the window open and tell me when you're done.")
+            r["remote_note"] = ("the window is on the computer running drama-studio; if the member works remotely "
+                                "(e.g. Screen Sharing from a laptop) they see it in that remote session")
+            r["next"] = f"after they say done: amazon_reviews action=pull url={url or '<product url>'} project_dir=<project>"
+            return r
+        if act == "status":
+            dv = amz.devtools(port)
+            if not dv:
+                return {"window": False, "next": "amazon_reviews action=signin url=<product>"}
+            if not url:
+                return {"window": True, "browser": dv.get("Browser")}
+            pg = amz.connect(port)
+            try:
+                ok, d = amz.signed_in(pg, amz.asin(url), dom)
+            finally:
+                pg.close()
+            return {"window": True, "signed_in": ok, "reviews_visible": len((d or {}).get("revs") or []),
+                    "next": "amazon_reviews action=pull" if ok else "ask the member to sign in in that window"}
+        if act != "pull":
+            raise ValueError("action must be signin | pull | status")
+        a = amz.asin(url)
+        if not amz.devtools(port):
+            return {"error": "no drama-studio Chrome window open", "next": f"amazon_reviews action=signin url={url}, "
+                    "ask the member to sign in there, then pull again"}
+        if out:
+            dest = pathlib.Path(out).expanduser()
+        elif project_dir:
+            dest = pathlib.Path(project_dir).expanduser() / "research" / "amazon_reviews.json"
+        else:
+            dest = db.data_dir() / "research" / f"amazon_{a}.json"
+        try:
+            r = amz.pull(a, dest, max_pages=max(1, min(int(max_pages or 10), 40)), dom=dom, port=port)
+        except amz.AmazonError as e:
+            if "not signed in" in str(e):
+                return {"error": "not signed in", "reason": str(e), "next": f"amazon_reviews action=signin url={url}"}
+            raise
+        r["log"] = r["log"][-12:]
+        r["next"] = (f"research_product product=<name> url={url} reviews_path={r['out']}"
+                     + (f" project_dir={project_dir}" if project_dir else "")
+                     + ": it reads every review from the file (don't paste them into the chat)")
+        return r
+    return await _call(ctx, "amazon_reviews", fn)
 
 
 async def deflash(ctx: Context, video: str, out: str = "", report_only: bool = False) -> dict[str, Any]:
@@ -2695,11 +3022,37 @@ async def final_check(ctx: Context, video: str, cues_path: str = "", caption_y: 
         r["next"] = ("fix every FAIL (deflash / roomtone / re-mix loudness), look at every WARN, then the eye review "
                      "(drama://guide/review) before posting" if r["verdict"] != "PASS" else
                      "numbers are clean: do the eye review (drama://guide/review) and post")
+        r["deliver"] = _deliver(r["video"])
         return r
     return await _call(ctx, "final_check", fn)
 
 
+def _deliver(path):
+    """Where the final is and how the member gets it: the file lives on the computer running drama-studio, which is
+    not always the one they watch on (remote / Screen Sharing from a laptop)."""
+    p = str(pathlib.Path(path).resolve())
+    import sys as _sys
+    reveal = (f"open -R '{p}'" if _sys.platform == "darwin" else f"explorer /select,\"{p}\"" if _sys.platform == "win32"
+              else f"xdg-open '{pathlib.Path(p).parent}'")
+    return {"path": p, "reveal": reveal,
+            "say": ("Give the member this full path and offer to reveal it (`reveal`). The file is on THIS computer: "
+                    "if they watch on another one (working remotely, a laptop), ask once and copy it where they can "
+                    "open it: iCloud Drive (~/Library/Mobile Documents/com~apple~CloudDocs/), AirDrop, or a shared "
+                    "folder. Keep the same versioned name (final_v2.mp4) so they always know which one is newest.")}
+
+
 LOCAL_TOOLS = [
+    (amazon_reviews, "Full Amazon reviews from the member's OWN signed-in browser (free, local, no keys). Amazon "
+                     "shows full reviews only when signed in, so do this BEFORE research_product on an Amazon "
+                     "product: action=signin url=<product> opens a real VISIBLE Chrome window on this computer (its "
+                     "own profile + a local DevTools port; a headless/agent browser can't be seen, so never just "
+                     "'open a tab') at Amazon's sign-in page; the member signs in there themselves (password + 2FA: "
+                     "never type or ask for them) and says done; the profile remembers it next time. action=pull "
+                     "url=<product> project_dir=<project> reads every star level x (recent, helpful), clicking "
+                     "'Show more' up to max_pages each at a person's pace, de-duplicated, into "
+                     "<project>/research/amazon_reviews.json (written after every page); a sign-in wall stops it "
+                     "with 'not signed in'. action=status: window open / signed in. Then research_product "
+                     "reviews_path=<that file>. Never touches the cart or the account."),
     (words, "Timing of what is said in a clip or cut (local path), to decide in/out points and time captions. "
             "engine=auto uses faster-whisper word times ({w, s, e}) when it is installed, else ffmpeg silencedetect "
             "speech spans + silences. Writes <video>.words.json or <video>.speech.json and returns the path. Free."),
@@ -2713,7 +3066,11 @@ LOCAL_TOOLS = [
           "the clip's picture (a VO take's narration over other footage); top-level `vo` [{src, at, duck_db}] lays "
           "a narration track over the cut with the takes ducked under it (duck_db default -17: duck the background, "
           "never filter or denoise it). Each clip's speech is levelled toward the median clip (max +-6 dB; EDL "
-          "\"level\": false or per clip \"gain_db\" to override) so lines match. Then deflash=true replaces 1-3 frame stray flashes at cuts "
+          "\"level\": false or per clip \"gain_db\" to override) so lines match. protect_words=true (default): with each take's words.json (words tool) an in/out that lands "
+          "inside a word, or less than 0.25 s after the last word, is moved to the word's edge from the take's own "
+          "audio (never into the next word or past the take's end; per clip keep_in/keep_out locks an edge); a take "
+          "that ends ON its last word is listed in tail_short (never pad it with a frozen frame over silence). "
+          "Then deflash=true replaces 1-3 frame stray flashes at cuts "
           "and roomtone=true fills dead digital-silence gaps with the takes' own room tone (each only when found). "
           "Writes clean.mp4 (or out) + a timeline log for sync_check. Template: drama://templates/edl. Needs ffmpeg. "
           "Free."),
@@ -2763,20 +3120,21 @@ LOCAL_TOOLS = [
                    "build_phone_hold_prompt -> render_clip -> this). mode=page: the old typing-only page (screens=[PNG] "
                    "skips Chrome). pack=<id> uses a brand pack's page (list_packs). Canvas from edl_path or w/h/fps. "
                    "Never let the video model show a phone screen: cut to this when the character orders."),
-    (build_phone_wan, "THE [phone in-hand] insert (the default): the character's own hand, the phone and the REAL "
-                      "product page rendered together on Wan 3.0 from references, so the finger really taps and the "
-                      "screen sits in the room's light. Steps (all free but the render): 1) the real page as a flat "
-                      "PNG (headless Chrome; pack=<id> or brand/product/text/options..., cart=true adds the cart "
-                      "screen; or screen=<your PNG>); 2) returns still.prompt + still.make_image for a start frame of "
-                      "HER hand (hand= sleeve, nails, rings) holding a phone with a solid green screen in the scene's "
-                      "room (room_ref, face_ref): make it with make_image (provider hermes/kie/openai/manual) and save "
-                      "it to still.save_to; 3) call again: the screen is keyed into that still -> 'phone in hand "
-                      "product page'; 4) Wan 3.0 reference-to-video (refs: that still + the flat screen), a "
-                      "PHONE_SCREEN paragraph naming every UI element, 'Do not invent any other website', one tap, "
-                      "silent, 720p, <= 5 s (secs); writes prompt.txt + request.json and renders through render_clip "
-                      "(same budget + ledger: ~16 cr/s, 5 s = 80 cr, inside Stop 1). dry_run defaults to true. "
-                      "mode=i2v: the composite as the first frame (fallback when r2v garbles the screen text). Never "
-                      "AI-upscale the insert; no price unless real."),
+    (build_phone_wan, "THE phone-screen insert (the default for [phone in-hand] and ANY phone screen: a post with "
+                      "comments popping in, a text thread, a notification): Wan 3.0 reference-to-video renders her "
+                      "hand, the phone and the REAL screen together from SHARP FLAT screen references, so the text "
+                      "reads and the screen sits in the room's light. NO green screen and no keying by default. "
+                      "Product page: pack=<id> or brand/product/text/options... (headless Chrome renders the flat "
+                      "page; cart=true adds the cart screen; or screen=<your PNG>). Any other screen: screens=[flat "
+                      "PNG per state, in order] or screen_html=[html per state] (rendered 390x844 @3x), "
+                      "screen_elements=[[the words on screen 1], [screen 2]...] and screen_names. scene=<a frame of "
+                      "the neighbouring take> (or room_ref) keeps her sleeve, the room and the light; face_ref "
+                      "optional. A PHONE_SCREEN paragraph names every word, 'Do not invent any other app', silent, "
+                      "720p, <= 5 s (secs); writes prompt.txt + request.json and renders through render_clip (same "
+                      "budget + ledger: ~16 cr/s, 5 s = 80 cr). dry_run defaults to true. Fallback only when the text "
+                      "garbles twice: green_still=<a still of her hand holding a solid-green phone> (still.prompt) + "
+                      "mode=i2v (the keyed composite as first frame), or build_phone_hold_prompt + phone_composite. "
+                      "Never AI-upscale the insert; no price unless real."),
     (phone_composite, "Fallback for [phone in-hand] (build_phone_wan is the default). Lay a screen recording (phone_insert flow) into a take where the character holds a phone with "
                       "a solid green screen (build_phone_hold_prompt + render_clip): finds and tracks the screen "
                       "(or corners=[[x,y] tl, tr, br, bl]), ffmpeg chromakey limited to the screen, edge spill "
@@ -2813,10 +3171,12 @@ lines of the same speaker are joined with tiny gaps unless concat=false) for ONE
                "sampled from the takes' own quietest steady stretch (phase-randomised, so no creak or knock repeats). "
                "Video copied, same length. tone_only_secs=N writes just a room-tone wav. `cut` runs it by default."),
     (final_check, "One check before posting: size/9:16/fps, duration, loudness (-14 LUFS) + true peak, black and "
-                  "frozen frames (>= 0.8 s; FAIL with a cut log unless the clip is a planned still), flash frames left "
+                  "frozen frames (>= 0.5 s; FAIL with a cut log unless the clip is a planned still; a frozen last frame padded "
+                  "over silence to finish a line is never the fix), flash frames left "
                   "at cuts, audio dropouts, captions (cues_path: past the end; no minimum length; caption_y inside the "
                   "safe zone), sync_check summary when edit=<clean.mp4 from cut>. "
-                  "With edit= and each take's words.json (words tool), or words_path: words cut off at a clip's in/out, "
+                  "With edit= and each take's words.json (words tool), or words_path: words cut off at a clip's in/out, a line "
+                  "that ends right on the cut (sounds cut off), "
                   "dead air after a hard cut, a < 250 ms voice blip at a cut (FAIL), hiss-floor jumps between clips "
                   "(WARN), line loudness spread > 4 dB (WARN) and, with cues, caption starts vs the word onset "
                   "(FAIL > 250 ms, WARN > 120 ms). brand= (default: STYLE.md brand): the brand heard as often as the "

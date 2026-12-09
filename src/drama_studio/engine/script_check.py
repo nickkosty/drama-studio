@@ -16,6 +16,9 @@ are patterns, not laws: a hook or structure that breaks one can still win, so th
   close        last beat says the brand + the offer + where to buy (link/below/tap) (FAIL each: an ad must sell);
                no reason to buy now (WARN)
   hard words   4+ syllable words in dialogue (WARN): characters talk like the buyer, not smarter
+  unseen       a line that points at something the viewer never saw or can't picture ("nobody filmed the part where
+               I kept trying", "what you didn't see", "after everything") (WARN): a cold viewer hears it once, so
+               name the concrete thing (what she tried, what changed) or show it in an earlier beat
 Brand, product words and offer phrases come from the member's FACTS.md.
 """
 import re
@@ -31,6 +34,16 @@ GENERIC_OFFER = re.compile(r"\b(buy (?:2|two),? get (?:1|one)|b2g1|bogo|second o
                            r"\d+ ?% off|free shipping|half off)\b", re.I)
 WHERE = re.compile(r"\b(link|below|tap|bio|shop)\b", re.I)
 URGENT = re.compile(r"\b(today|tonight|before|in time|christmas|holiday|while|still|last|now|this week)\b", re.I)
+# lines that lean on an off-screen event or a vague "the part / everything" instead of a concrete thing
+UNSEEN = re.compile(
+    r"\b(?:the|that) (?:part|bit|side) (?:where|when|of)\b|"
+    r"\b(?:nobody|no one|no-one|none of you|you) (?:ever )?(?:saw|sees|see|filmed|films|recorded|posted|showed|knew|"
+    r"knows|heard)\b(?! (?:me|him|her|them|us|it|this|that|the|my|his|our)\b)|"
+    r"\bwhat (?:you|they|nobody|no one) (?:didn'?t|did not|never|don'?t|won'?t) (?:see|saw|film|know|show)\b|"
+    r"\b(?:nobody|no one) (?:filmed|recorded|posted|showed) (?:the|that|what)\b|"
+    r"\b(?:kept|keep|was|were) (?:trying|going|fighting|pushing)[.!?,]?$|"
+    r"\b(?:after|through|despite) (?:everything|all (?:of )?(?:it|that|this))\b|"
+    r"\bbehind the scenes\b|\bthe rest of the story\b", re.I)
 EASY = {"everything", "everybody", "anniversary", "actually", "especially", "usually", "beautiful", "funeral",
         "family", "every", "anybody", "anymore", "already", "probably", "really", "literally", "definitely",
         "everyone", "anyone", "everywhere", "anything"}
@@ -133,6 +146,12 @@ def check(script_text, facts_text=""):
         for w in re.findall(r"[A-Za-z']+", it["text"]):
             if w.lower() not in EASY and syllables(w) >= 4 and not (brand and w.lower() in brand.lower()):
                 warns.append(f"hard word \"{w}\": \"{it['raw']}\"")
+    for it in said + [{"text": t, "raw": t} for _, t in vo]:
+        m = UNSEEN.search(it["text"].strip())
+        if m:
+            warns.append(f"unseen / vague: \"{it['raw']}\" points at something the viewer never saw or can't "
+                         f"picture (\"{m.group(0)}\"). A cold viewer hears it once: name the concrete thing (what was "
+                         "tried, what changed, what's on screen) or show it in an earlier beat")
     vo_story = [v for v in vo if v[0] != len(beats) - 1]
     if len(vo_story) > 2:
         notes.append(f"narration: {len(vo_story)} VO lines before the close (info only: narration length showed no "

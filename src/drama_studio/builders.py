@@ -168,7 +168,47 @@ def character_scene(description, setting=""):
     return place, light, doing, True
 
 
-def character_prompts(name, description, wardrobe="", age="", kind="all", extra="", setting="", moment=""):
+LOW_MOMENT = re.compile(r"\b(sad|teary|tears|crying|cries|hurt|miserable|upset|exhausted|worn[- ]out|tired|angry|"
+                        r"scared|worried|anxious|stressed|grieving|heartbroken|ashamed|humiliated|desperate|defeated|"
+                        r"lonely|frustrated|fed up|drained|sleepless)\b", re.I)
+END_STATE = ("calm and quietly relieved, rested face, dry clear eyes (no redness, no tears), a small real closed-mouth "
+             "smile, shoulders relaxed")
+
+
+def _state_slug(s):
+    return re.sub(r"[^a-z0-9]+", "_", str(s).lower()).strip("_")[:24] or "state"
+
+
+def parse_states(states):
+    """['start: worn out, hurt', {'name': 'end', 'moment': 'calm'}] -> [(slug, moment)]."""
+    out = []
+    for st in states or []:
+        if isinstance(st, dict):
+            nm, mo = st.get("name") or st.get("state") or "", st.get("moment") or st.get("emotion") or ""
+        else:
+            nm, _, mo = str(st).partition(":")
+            if not mo:
+                nm, mo = "", nm
+        mo = _clean(mo).rstrip(".")
+        if mo:
+            out.append((_state_slug(nm or mo.split(",")[0]), mo))
+    return out
+
+
+def state_prompt(name, she, her, moment, wear="", setting=""):
+    """Image-to-image from the face lock: the SAME person, a different story state (expression, energy)."""
+    She = she.capitalize()
+    where = (f"in {setting}" if setting else "in the same place and light as the reference image")
+    return (f"The SAME person as the reference image ({name}): identical face, bone structure, skin, hair and age; "
+            f"only {her} expression and energy change. Right now: {moment}. {She} {'is' if she != 'they' else 'are'} "
+            f"{where}, candid vertical 9:16 iPhone photo at eye level, head and shoulders, face sharp and turned mostly "
+            f"toward the camera. {wear}The expression is the point of this image: it must read at a glance, with "
+            f"nothing left over from the reference's mood (no leftover redness, tears or strain unless written "
+            f"above). {NO_POLISH} {NEG_STILL}.")
+
+
+def character_prompts(name, description, wardrobe="", age="", kind="all", extra="", setting="", moment="",
+                      states=None):
     name, desc, ward = _clean(name), _clean(description), _clean(wardrobe)
     if not name or not desc:
         raise ValueError("name and description are required")
@@ -243,9 +283,36 @@ def character_prompts(name, description, wardrobe="", age="", kind="all", extra=
             "why": ("image-to-image from the face lock: same person, same place, same light" if kind == "full_body" else
                     "optional: one combined image when your model takes few refs; body panels stay headless so no "
                     "extra face can bleed into the video")}
+    # story-state variants: the take copies the face ref's expression, so a payoff needs its own end-state ref
+    st_list = parse_states(states)
+    low = bool(LOW_MOMENT.search(moment or ""))   # the moment the member chose for the face lock, not the looks
+    auto_end = not st_list and low and kind in ("face_lock", "all", "states")
+    if auto_end:
+        st_list = [("end", END_STATE)]
+    if st_list and kind in ("face_lock", "all", "states"):
+        slug = _state_slug(name)
+        out["states"] = {
+            sn: {"step": 2, "model": "nano-banana-edit", "aspect_ratio": "9:16", "ref_resolution": "2K",
+                 "image_urls": ["<face lock URL>"], "moment": mo,
+                 "prompt": state_prompt(name, she, her, mo, wear),
+                 "save_as": f"refs/{slug}_face_{sn}.png",
+                 "why": "image-to-image from the face lock: the same person in another story state. Bind it as the "
+                        "face ref in the beats where the character feels this (the take copies the ref's expression)"}
+            for sn, mo in st_list}
+        out["face_lock"]["save_as"] = f"refs/{slug}_face_start.png" if (low or st_list) and "face_lock" in out \
+            else f"refs/{slug}_face.png"
+    elif "face_lock" in out:
+        out["face_lock"]["save_as"] = f"refs/{_state_slug(name)}_face.png"
+    if kind == "states" and not st_list:
+        raise ValueError("kind=states needs states=['end: calm, relieved, dry eyes', ...]")
     if not out:
-        raise ValueError("kind must be face_lock | profile | outfit | full_body | sheet | all")
+        raise ValueError("kind must be face_lock | profile | outfit | full_body | sheet | states | all")
     notes = []
+    if auto_end:
+        notes.append(f"the face lock shows {name} in a low moment ({moment}): a take copies its face ref's "
+                     "expression, so the happy end would come out teary. An 'end' state ref was added (states.end): "
+                     "make it from the face lock and bind it in the payoff / happy beats. Pass states=[...] for "
+                     "others (e.g. 'angry: jaw tight, glaring')")
     if nd != desc:
         notes.append(f"role words made neutral for the image model: '{desc}' -> '{nd}'")
     if bump:
@@ -256,7 +323,15 @@ def character_prompts(name, description, wardrobe="", age="", kind="all", extra=
                      "character's own place (3-5 concrete details) for a more believable face")
     return {"character": name, "setting": place, "setting_source": "guessed from the description" if guessed else "given",
             "prompts": out, **({"notes": notes} if notes else {}),
+            "state_plan": ({"bind": {sn: f"refs/{_state_slug(name)}_face_{sn}.png" for sn, _ in st_list},
+                            "how": "start-state face lock for the conflict beats, each state ref only in the beats "
+                                   "where the character feels it (preflight warns when a payoff / happy beat binds a "
+                                   "low-moment ref); in build_video_prompt give each character emotion=<this beat's "
+                                   "feeling>"} if st_list else None),
             "rules": [CANDID,
+                      "Story states: the take copies the face ref's expression (one sad face lock made a happy payoff "
+                      "look teary). Make one ref per story state from the face lock (states=[...]) and bind the one "
+                      "that matches each beat.",
                       "Face lock first, then the profile and the headless outfit plate (or the full body), all "
                       "image-to-image from the face lock of the SAME person in the same place and light (never a "
                       "fresh text-to-image face).",
@@ -369,13 +444,23 @@ GESTURES = (("pointing", r"\bpoint"), ("counting on fingers", r"\bcount"))   # f
 MOVES = re.compile(r"\b(stands?|stood|gets? up|rises|walks?|steps?|storms?|leaves|exits?|enters?|comes? in|crosses|"
                    r"sits? down|turns? away|rushes|runs?|paces|moves?|follows?|backs? away|kneels?|lunges?)\b", re.I)
 PACKAGING = re.compile(r"\b(pouch|box|package|packaging|gift bag|envelope|wrapping)\b", re.I)
+TAIL_S = 1   # seconds held after the last spoken word (the edit needs a breath there; a line on the last frame
+#              sounds cut off and a frozen frame over silence is never the fix)
+TAIL_RULE = ("After the last line, hold the shot about one more second on the speaker or the listener's reaction "
+             "(no words) before the take ends; never end a take on a word.")
+DOOR = re.compile(r"\b(?:opens?|opening|swings?\s+open|pulls?\s+open|pushes?\s+open|closes?|closing|shuts?|slams?)\s+"
+                  r"(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:\w+\s+)?(?:door|gate)s?\b|"
+                  r"\b(?:door|gate)\s+(?:opens|swings|closes|slams)\b", re.I)
+DOOR_RULE = ("Doors and gates: start the shot with the door already open (or closed) and keep it still; if one must "
+             "move, it swings once on its hinges as one solid rigid panel, never bending, sliding or passing through "
+             "anyone.")
 PACE = {
-    "brisk": "Brisk: a real back-and-forth with no dead air; each answer comes right after the last line; the final "
-             "line ends near the end of the take.",
+    "brisk": "Brisk: a real back-and-forth with no dead air; each answer comes right after the last line; after the "
+             "final line, about one second of reaction before the take ends.",
     "heavy": "Heavy: open every shot with a silent beat on a face, about one second of silence before each line; "
              "nobody answers right away; let the reactions land.",
-    "close": "Natural talking speed, a small breath between lines, no long pauses; the last line ends near the end "
-             "of the take.",
+    "close": "Natural talking speed, a small breath between lines, no long pauses; after the last line, about one "
+             "second of a held look before the take ends.",
 }
 HEAVY_TAGS = ("pilot", "heavy", "payoff", "confession")
 GLOSSY = ("cinematic", "bokeh", "shallow depth of field", "moody grade", "flawless skin", "color grade", "film look")
@@ -416,8 +501,11 @@ def _references(chars, room_ref=None, product_refs=None, refs=None, room=""):
     for c in chars:
         n = _clean(c.get("name")).upper()
         if c.get("face_ref"):
+            emo = _clean(c.get("emotion") or c.get("state") or "")
             add("image", _ref_url(c["face_ref"], f"<{n} face ref URL>"),
-                f"Use {{ref}} only for {n}'s face and hair; ignore its background and clothes.")
+                f"Use {{ref}} only for {n}'s face and hair"
+                + (" (who they are, not their expression: the expression is in SCENE)" if emo else "")
+                + "; ignore its background and clothes.")
         if c.get("outfit_ref"):
             add("image", _ref_url(c["outfit_ref"], f"<{n} outfit plate URL>"),
                 f"Use {{ref}} only for {n}'s clothes; ignore its background.")
@@ -577,6 +665,11 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
                      "visible person their own face ref")
     if not ref_lines and not insert:
         warns.append("no refs attached: pass face_ref / voice_ref per character and room_ref so identity holds")
+    if (payoff or set(b["tags"]) & {"payoff", "happy", "end"}) and face_chars and \
+            not any(c.get("emotion") or c.get("state") for c in chars):
+        warns.append("payoff beat: give each character emotion=<what they feel now> and bind their end-state face ref "
+                     "(build_character_prompt states=[...]); a face ref made in the story's low moment makes the "
+                     "payoff look sad")
     if insert and not (product_refs or attach["image_urls"]):
         warns.append("insert without real product photos: pass product_refs (AI can't render small product text)")
 
@@ -606,6 +699,9 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
         if c.get("intention"):
             bits.append(f"wants to {_clean(c['intention'])}" if not _clean(c["intention"]).lower().startswith(("to ", "wants"))
                         else _clean(c["intention"]))
+        emo = _clean(c.get("emotion") or c.get("state") or "")
+        if emo:
+            bits.append(f"in this beat {n} feels: {emo.rstrip('.')} (it shows on the face the whole take)")
         scene.append("; ".join(bits) + ".")
     beat_txt = " ".join(it["text"] for it in items) + " " + title
     if PACKAGING.search(beat_txt):
@@ -663,6 +759,8 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
                        sum(1 for a in units[i]["acts"] if is_event(a)) for i in g) for _, g in groups]
         if tail:
             weights.append(max(1.5, 1.2 * len(tail)))
+        elif weights:
+            weights[-1] += TAIL_S   # the last line's shot keeps ~1 s after the words (TAIL_RULE)
         times = _timings(weights, dur)
         others = lambda who: [n for n in present if n != who]  # noqa: E731
         solo = len(present) <= 1
@@ -710,11 +808,21 @@ def video_prompt(beat_text, characters=None, room="", time_of_day="", is_close=F
             rules += " The speaker looks into the lens; nobody else talks."
     if pronunciation:
         rules += " Pronounce: " + "; ".join(f"'{w}' as '{r}'" for w, r in pronunciation.items()) + "."
+    if not insert:
+        rules += " " + TAIL_RULE
+        if any(c.get("emotion") or c.get("state") for c in chars):
+            rules += (" Facial expressions follow the SCENE notes for this beat, never the mood of the reference "
+                      "photos.")
     blocks.append("RULES:\n" + rules)
 
     # CONTINUITY
     cont = CONTINUITY
     act_txt = " ".join(a["text"] for a in acts)
+    if DOOR.search(act_txt + " " + title):
+        cont += " " + DOOR_RULE
+        warns.append("a door opens or closes in this beat: AI video breaks door swings (the panel bends, slides or "
+                     "opens through people). Best: start the shot with the door already open and cut on the action; "
+                     "the prompt now says so (CONTINUITY). In review, step through it frame by frame")
     banned = [g for g, rx in GESTURES if not re.search(rx, act_txt, re.I)]
     if not insert:
         cont += " Hands stay calm: one small gesture per shot" + (", no " + ", no ".join(banned) if banned else "") + "."

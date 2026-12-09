@@ -25,6 +25,14 @@ barely count) and the clip is turned up or down toward the median clip, at most 
 match (spread <= ~4 dB) instead of jumping between takes. Per clip "gain_db": <n> sets it by hand, "level": false
 leaves that clip alone. The cap keeps a whisper from being boosted into audible hiss. Never a denoise or EQ.
 
+Word edges (top level "protect_words": true, the default): with the take's word times (<take>.words.json from the
+words tool) a clip's in/out that lands inside a word, or closer than TAIL_PAD after the last word, is moved to the
+word's edge from the TAKE'S OWN audio (in -> just before the first word, out -> TAIL_PAD after the last word), never
+into the next word and never past the take's end. Per clip "keep_in"/"keep_out": true leaves an edge as written. When
+the take itself ends on the word (nothing left to extend into) the result lists it under `tail_short`: never pad it
+with a frozen frame over silence (that reads as a stall); let the next clip's picture or sound start under the word's
+end, or re-render the take with a second of reaction after the line.
+
 After the cut (both on by default, each only touches the file when it finds something):
   deflash   stray 1-3 frame flashes at cuts are replaced by the neighbour frame (same length, audio untouched)
   roomtone  digital-silence gaps (muted inserts, silent clips) get the takes' own room tone instead of dead air
@@ -36,6 +44,9 @@ LEVEL_MAX = 6.0      # dB: the most a clip is turned up/down to match the other 
 LEVEL_MIN = 1.0      # dB: smaller differences are left alone
 SKIP_BELOW = 12.0    # dB: a clip this far under the median is room tone / an insert, not a line: left alone
 VO_DUCK = -17.0      # dB: the takes' own sound under a narration track
+TAIL_PAD = 0.25      # s kept after a clip's last word (breath + decay); a line ending on the cut sounds clipped
+HEAD_PAD = 0.08      # s kept before a clip's first word
+SHORT_TAIL = 0.15    # s: less room than this after the last word at the take's end = the take ends on the word
 
 
 def _speech_lufs(src, a, b):
@@ -70,6 +81,67 @@ def level_gains(items, max_db=LEVEL_MAX, min_db=LEVEL_MIN):
     return out
 
 
+def _take_words(src):
+    """Word times of a take: <take>.words.json (the words tool) or <take>.mp4.words.json; None when there are none."""
+    src = pathlib.Path(src)
+    for p in (src.with_suffix(".words.json"), src.parent / (src.name + ".words.json")):
+        if p.is_file():
+            try:
+                d = json.loads(p.read_text())
+            except (OSError, ValueError):
+                return None
+            ws = d.get("words", []) if isinstance(d, dict) else d
+            out = []
+            for w in ws or []:
+                try:
+                    a, b = float(w.get("s", w.get("start"))), float(w.get("e", w.get("end")))
+                except (TypeError, ValueError):
+                    continue
+                if str(w.get("w", w.get("word", ""))).strip() and 0 <= b - a < 2.0:
+                    out.append({"w": str(w.get("w", w.get("word"))).strip(), "s": a, "e": b})
+            return sorted(out, key=lambda w: w["s"])
+    return None
+
+
+def edge_fix(a, b, ws, src_dur, keep_in=False, keep_out=False):
+    """(in, out, notes, tail_short) with the clip's edges moved off its words (pure). ws: the take's words."""
+    notes, short = [], None
+    if not ws:
+        return a, b, notes, short
+    inside = [w for w in ws if w["e"] > a + 0.02 and w["s"] < b - 0.02]
+    if not inside:
+        return a, b, notes, short
+    if not keep_out:
+        last = inside[-1]
+        nxt = next((w for w in ws if w["s"] >= last["e"] - 1e-6 and w is not last), None)
+        if b < last["e"] - 0.02:   # the out lands inside a word: finish the phrase (words with no pause between)
+            while nxt and nxt["s"] - last["e"] < 0.12:
+                last = nxt
+                nxt = next((w for w in ws if w["s"] >= last["e"] - 1e-6 and w is not last), None)
+        want = last["e"] + TAIL_PAD
+        cap = min(src_dur, (last["e"] + nxt["s"]) / 2 if nxt else src_dur)
+        nb = max(b, min(want, cap)) if b < want else b
+        if nb > b + 0.005:
+            notes.append(f"out {b:.2f}->{nb:.2f}s: '{last['w']}' ends at {last['e']:.2f}s in the take")
+            b = nb
+        if src_dur - last["e"] < SHORT_TAIL and b >= src_dur - 0.02:
+            short = {"word": last["w"], "word_end": round(last["e"], 3), "take_end": round(src_dur, 3),
+                     "fix": "the take ends on this word: never hold a frozen frame over silence. Let the next "
+                            "clip start under the word's end (its picture first: a cover/cutaway), or re-render "
+                            "this take with ~1 s of reaction after the line"}
+    if not keep_in:
+        first = inside[0]
+        prv = next((w for w in reversed(ws) if w["e"] <= first["s"] + 1e-6 and w is not first), None)
+        want = first["s"] - HEAD_PAD
+        floor = max(0.0, (prv["e"] + first["s"]) / 2 if prv else 0.0)
+        if first["s"] < a + 0.02:   # the in lands inside the first word (or right on its start)
+            na = max(floor, min(a, want))
+            if na < a - 0.005:
+                notes.append(f"in {a:.2f}->{na:.2f}s: '{first['w']}' starts at {first['s']:.2f}s in the take")
+                a = na
+    return a, b, notes, short
+
+
 def _snap(t, fps):
     return round(round(float(t) * fps) / fps, 4)
 
@@ -95,9 +167,11 @@ def _plan_levels(e, edl_path):
     return level_gains(items)
 
 
-def cut(edl_path, out, deflash=True, roomtone=True):
+def cut(edl_path, out, deflash=True, roomtone=True, protect_words=None):
     edl_path, out = pathlib.Path(edl_path), pathlib.Path(out)
     e = json.loads(edl_path.read_text())
+    protect = e.get("protect_words", True) if protect_words is None else bool(protect_words)
+    edge_log, tail_short = {}, {}
     c = e.get("canvas") or {}
     W, H, FPS = int(c.get("w", 480)), int(c.get("h", 854)), float(c.get("fps", 24))
     if not e.get("main"):
@@ -112,7 +186,19 @@ def cut(edl_path, out, deflash=True, roomtone=True):
         if not src.is_file():
             raise ValueError(f"clip not found: {src}")
         sfps = media.video_info(src)["fps"]
-        a, b = _snap(m["in"], sfps), _snap(m["out"], sfps)
+        a, b = float(m["in"]), float(m["out"])
+        nxt_m = e["main"][i + 1] if i + 1 < len(e["main"]) else None
+        cont = nxt_m and nxt_m.get("src") == m.get("src") and abs(float(nxt_m["in"]) - b) < 0.05
+        if protect and not m.get("mute") and not m.get("audio") and not cont:
+            ws = _take_words(src)
+            if ws:
+                a, b, en, short = edge_fix(a, b, ws, media.duration(src), bool(m.get("keep_in")),
+                                           bool(m.get("keep_out")))
+                if en:
+                    edge_log[str(m.get("id", i))] = en
+                if short:
+                    tail_short[str(m.get("id", i))] = short
+        a, b = _snap(a, sfps), _snap(b, sfps)
         if b <= a:
             raise ValueError(f"clip {m.get('id', i)}: out must be after in")
         inputs += ["-i", str(src)]
@@ -216,6 +302,11 @@ def cut(edl_path, out, deflash=True, roomtone=True):
                  *media.venc("14M"), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out))
     (out.parent / (out.name + ".log.json")).write_text(json.dumps(log, indent=1))
     res = {"out": str(out), "duration_s": round(t, 3), "clips": len(pairs), "log": str(out) + ".log.json"}
+    if edge_log:
+        res["word_edges"] = {"moved": edge_log, "note": "edges moved off words using each take's own audio (EDL "
+                             "protect_words:false, or per clip keep_in/keep_out, to turn it off)"}
+    if tail_short:
+        res["tail_short"] = tail_short
     if vlog:
         res["vo"] = vlog
     lv = {str(m.get("id", i)): gains[i] for i, m in enumerate(e["main"]) if gains.get(i)}

@@ -179,7 +179,8 @@ def test_media():
     ok(len(r.get("joined", [])) >= 2 and r["duration_s"] >= 3.0, "0.8.3 voice_concat: short lines joined to min_s",
        str(r))
     r = voice_clip.extract(tone, d / "v1.wav", words=words, min_s=1.0, max_s=1.6)
-    ok(1.0 <= r["duration_s"] <= 1.65 and "joined" not in r, "0.8.3 voice_min_1s: min_s=1.0 honored", str(r))
+    ok(1.0 <= r.get("speech_s", r["duration_s"]) <= 1.65 and "joined" not in r and r["duration_s"] >= 2.2,
+       "0.8.3 voice_min_1s: min_s=1.0 honored (0.9.5: padded with room tone to Kie's 2 s minimum)", str(r))
 
 
 def test_phone():

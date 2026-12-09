@@ -4,7 +4,8 @@
   duration   length (WARN over 3 min)
   loudness   integrated -14 LUFS (+-1 PASS, +-2 WARN, else FAIL), true peak <= -1 dBTP
   black      black frames (blackdetect)
-  frozen     truly static picture >= 0.8 s (freezedetect): FAIL with a cut log unless the clip is a planned still
+  frozen     truly static picture >= 0.5 s (freezedetect): FAIL with a cut log unless the clip is a planned still
+             (a frozen last frame padded over silence to "finish" a line is never the fix)
              (hold: true, an image clip, a card or a cover insert), WARN without a log
   flash      1-3 frame stray flashes left at cuts (deflash detector) -> FAIL, run deflash
   dropouts   digital-silence gaps in the audio -> WARN, run roomtone
@@ -155,6 +156,14 @@ def _clipped(rows, log):
         cont_prev = prv and prv["src"] == m["src"] and abs(float(prv["out"]) - a) < 0.05
         name = m.get("id") or pathlib.Path(m["src"]).name
         if not cont_next:
+            last = next((w for w in reversed(ws) if a <= (w["s"] + w["e"]) / 2 <= b), None)
+            if last and last["e"] <= b + 0.02 and b - last["e"] < 0.12:
+                _status(rows, "clipped", "WARN",
+                        f"[{name}] '{last['w']}' ends {max(0.0, b - last['e']):.2f}s before the clip's out {b:.2f}s: the "
+                        "line ends on the cut and sounds cut off. Move the out ~0.25 s later if the take has it; if the "
+                        "take ends on the word, let the next clip start under it or re-render with a beat after the "
+                        "line (never a frozen frame over silence)", float(m["end"]))
+                n += 1
             w = next((w for w in ws if w["s"] < b - 0.05 and w["e"] > b + 0.02), None)
             if w:
                 loud = _lvl(m["src"], b - 0.03, b) > LOUD_DB and _lvl(m["src"], b, b + 0.12) > LOUD_DB
@@ -348,7 +357,7 @@ CAP_WARN, CAP_FAIL = 0.12, 0.25      # |caption start - word onset| (s)
 HISS_JUMP = 10.0                     # >6 kHz floor step between adjacent dialogue clips (dB)
 HISS_FLOOR = 12.0                    # a clip's pause floor this far over the cut's median floor (dB)
 LINE_SPREAD = 4.0                    # p90-p10 of per-line loudness across the lines (dB)
-FREEZE_MIN = 0.8                     # s of truly static picture
+FREEZE_MIN = 0.5                     # s of truly static picture (a 0.7 s freeze-frame "hold" on silence slipped past 0.8)
 
 
 def _pcm_af(src, af=None, sr=16000):
@@ -646,8 +655,10 @@ def _frozen(rows, video, dur, log):
             allowed.append((a0, a0 + float(cv.get("dur", 0))))
     bad = [(a, b) for a, b in fr if (b - a) - sum(max(0.0, min(b, y) - max(a, x)) for x, y in allowed) >= FREEZE_MIN]
     if log and bad:
-        _status(rows, "frozen", "FAIL", f"frozen picture at {bad[:6]} (a stalled take or a still image): replace with "
-                "moving video, or mark the clip \"hold\": true if the still is planned", bad[0][0])
+        _status(rows, "frozen", "FAIL", f"frozen picture at {bad[:6]} (a stalled take, a still image, or a frozen "
+                "last frame padded on to finish a line): replace with moving video (never freeze a frame over silence: "
+                "let the next clip start under the word, or re-render with a beat after the line), or mark the clip "
+                "\"hold\": true if the still is planned", bad[0][0])
     else:
         _status(rows, "frozen", "WARN", f"frozen picture at {fr[:6]} (fine for a planned still; look at it)", fr[0][0])
 

@@ -160,16 +160,24 @@ HARD CUTS only between the numbered shots, each shot one steady handheld framing
 - Wides reseat people between takes. When a scene is assembled from several takes, open it on a medium and drop any
   wide whose seating contradicts the other takes.
 - Last line misattributed to the other person in frame: give it its own single (the builder does this).
-- Phones and ordering: never let the video model INVENT a phone screen (made-up screens are nonsense). In dialogue
-  takes keep the phone low or off the screen, then cut to a real screen so the viewer SEES the order: `[phone]` =
-  `phone_insert` (the whole order as a screen recording, free); `[phone in-hand]` = `build_phone_wan` (Wan renders
-  her hand + phone + the REAL page together from refs: the green-screen start frame with the page keyed in + the flat
-  page PNG; drama://guide/editing 5b).
-- Wan phone prompt: name both refs ('phone in hand product page', 'phone screen product page'), a PHONE_SCREEN
-  paragraph listing every UI element on the screen in order (brand, photo, product name, pills, the picked option,
-  the field with the typed name, the button), "No prices anywhere" (or the one real price), "Do not invent any other
-  website, app, text or layout", ONE tap (e.g. the index finger taps Add to Cart once), one continuous shot, silent,
-  720p, <= 5 s. Text garbled -> `mode=i2v` (the composite as first frame). Never AI-upscale it.
+- Phones and screens: never let the video model INVENT a screen (made-up screens are nonsense). In dialogue takes
+  keep the phone low or off the screen, then cut to a real screen: `[phone]` = `phone_insert` (the whole order as a
+  screen recording, free); `[phone in-hand]` or any phone screen (a post with comments popping in, texts) =
+  `build_phone_wan`: Wan reference-to-video renders her hand + phone + the screen together from SHARP FLAT screen
+  references (a frame of the neighbouring take as the scene ref + one flat screenshot per screen state, in order).
+  No green screen and no keying by default: Wan does screens and on-screen text well when the refs are good.
+- Wan phone prompt: name every ref, a PHONE_SCREEN paragraph listing every word on each screen in order (the post,
+  each new comment; or brand, photo, product name, the picked option, the typed name, the button), "No prices
+  anywhere" (or the one real price), "Do not invent any other website, app, text or layout", one continuous shot,
+  silent, 720p, <= 5 s. Text garbled twice -> fallback: a green-screen still + `mode=i2v`. Never AI-upscale it.
+- Doors and gates: AI video breaks door swings (the panel bends, slides or opens through people). Start the shot with
+  the door already open (or the person already in the doorway) and cut on the action; if it must move, one swing on
+  its hinges as one rigid panel. Step through every door frame by frame in review.
+- Expressions follow the face ref: a face ref made in the story's low moment makes the happy payoff look teary. Make
+  a face ref per story state (build_character_prompt states=[...]) and give each character `emotion` for the beat.
+- Never end a take on the last word: leave about a second of reaction after it, so the edit has room. A line clipped
+  at a cut is fixed by moving the out to the word's end from the take's own audio, never by a frozen frame over
+  silence.
 - No costume changes inside a take; a change of clothes means a new take with a new outfit ref.
 - Voices: the same voice ref in the same audio slot for each character in every take; cut 6-9 s of clean speech
   (no music, no overlap) for each voice sample.

@@ -7,13 +7,13 @@
 
 ## Phone order inserts
 - `[phone in-hand]` (her own hand on the phone): Wan 3.0 renders the hand, the phone and the REAL screen together
-  from references (`build_phone_wan`): a green-screen start frame of her hand in the scene's room with the real page
-  keyed in + the flat page PNG, a prompt that names every element on the screen and says "Do not invent any other
-  website", one tap, silent, 720p. A green-screen take with the page composited on as the final pixels reads fake:
-  fallback only (`[phone in-hand green]`, `build_phone_hold_prompt` + `phone_composite`).
+  from references (`build_phone_wan`): a frame of the scene + SHARP FLAT screenshots of the real screen (one per
+  state: a post, then its comments), a prompt that names every word on the screen and says "Do not invent any other
+  website", silent, 720p. No green screen by default (Wan does screen text well from good refs); a green-screen
+  composite reads fake: fallback only (`[phone in-hand green]`, `build_phone_hold_prompt` + `phone_composite`).
 - At most 5 s on screen. Never let a model invent a screen from scratch. No price unless it is real.
 - Never AI-upscale the insert; splice it with a plain lanczos scale. Check the screen text frame by frame; if Wan
-  garbles it, re-render with `mode=i2v` (the composite as the first frame).
+  garbles it twice, fall back to the green-still `mode=i2v` (the composite as the first frame).
 - `[phone]` (the whole order as a full-screen recording, `phone_insert`) is free, no AI.
 
 ## Cut
@@ -51,6 +51,11 @@
   already proved itself (a winner's new hook), only if the member asks, in the Stop 1 budget (`estimate
   upscale=true`), and check every product/screen frame after. Never AI-upscale phone/screen inserts; a chunk seam
   inside a shot jumps sharpness.
+- "Make it 1080p": the final is ALREADY 1080x1920 (captions lanczos-scale the cut); what the member sees is the
+  takes' render resolution (480p/720p). Real options, in this order: (1) keep it (fine on a phone feed); (2)
+  re-render the takes at 720p/1080p (`estimate resolution=1080p` shows the credits: a new budget at Stop 1, same
+  prompts and refs); (3) AI upscale (`estimate upscale=true`, Kie ~1.5 cr/s), only on request, never on
+  phone/screen inserts, check every face and product frame after.
 - Hardware encoder when available (VideoToolbox on macOS), libx264 otherwise. The kit picks it.
 - Every background ffmpeg needs `-nostdin` or it can stall at 0% CPU (the kit adds it).
 - Kie renders: `render_clip` submits and returns a `task_id`; poll `task_status` (never re-bills).

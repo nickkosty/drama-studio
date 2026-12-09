@@ -133,7 +133,11 @@ def test_estimate():
 
 def test_prompt():
     els = pw.screen_elements(pi.build_page(None, None, **PAGE))
-    p = pw.wan_prompt(secs=5, elements=els, hand=HAND, name="June", button="Add to Cart")
+    p = pw.wan_prompt(secs=5, elements=els, hand=HAND, name="June", button="Add to Cart",
+                      ref_names=[pw.REF_IN_HAND, pw.REF_SCREEN])   # the green-still path (0.9.5: the fallback)
+    p0 = pw.wan_prompt(secs=5, elements=els, hand=HAND, name="June")
+    ok("Image1 = the scene" in p0 and "Image2 = phone screen product page" in p0 and "phone in hand" not in p0,
+       "0.9.5 wan_prompt default: the scene ref + the flat screen (no green-screen composite)", p0[:300])
     for want in ("'Acme'", "'Name Bracelet'", "'Engraving' field reading 'Margaret'", "'BUY 2, GET 1 FREE' pill",
                  "'Color: Gold'", "'Add to Cart' button", "'Free shipping'", "iOS status bar",
                  "Do not invent any other website", "No prices anywhere", "Image1 = phone in hand product page",
@@ -204,18 +208,19 @@ async def test_tool(green, screen):
                "0.9.1 start_here render: Wan phone insert is the [phone in-hand] default")
             base = {"slug": "sam", "project_dir": str(proj), "name": "June", "hand": HAND, "room": "dark guest bedroom",
                     "screen": str(screen), **PAGE}
-            # 1. no green still yet: still prompt + steps, nothing sent
+            # 1. no green still: 0.9.5 default = r2v on the flat screen (+ scene ref), ready, nothing sent; the
+            #    green-still prompt is still offered for the fallback
             r1 = res(await call("build_phone_wan", base))
-            ok(r1["ready"] is False and "#00FF00" in r1["still"]["prompt"] and r1["still"]["make_image"]["provider"]
-               == "hermes" and r1["still"]["save_to"].endswith("hand-green.png") and not fake.posts()
-               and r1["estimate"]["credits"] == 80, "0.9.1 build_phone_wan: still prompt first, 80 cr estimate",
+            ok(r1["ready"] is True and r1["dry_run"] and "#00FF00" in r1["still"]["prompt"] and not fake.posts()
+               and [pathlib.Path(x["path"]).name for x in r1["refs"]] == ["screen-product.png"]
+               and r1["estimate"]["credits"] == 80, "0.9.5 build_phone_wan: r2v without a green still, 80 cr estimate",
                json.dumps(r1)[:400])
             ok("Do not invent any other website" in r1["prompt"] and "'Margaret'" in r1["prompt"]
                and pathlib.Path(r1["prompt_path"]).is_file() and pathlib.Path(r1["request_path"]).is_file(),
                "0.9.1 build_phone_wan: prompt.txt + request.json written")
             r1b = await call("build_phone_wan", {**base, "dry_run": False})
-            ok(r1b.is_error and "no green-screen start frame" in res(r1b)["reason"] and not fake.posts(),
-               "0.9.1 build_phone_wan: live refused without the green still")
+            ok(r1b.is_error and "no approved budget" in res(r1b)["reason"] and not fake.posts(),
+               "0.9.5 build_phone_wan: live goes to the budget check (no green still needed)", json.dumps(res(r1b))[:300])
             # 2. 5 s cap through the tool
             r6 = await call("build_phone_wan", {**base, "secs": 6})
             ok(r6.is_error and "<= 5 s" in res(r6)["error"], "0.9.1 build_phone_wan: secs=6 refused")

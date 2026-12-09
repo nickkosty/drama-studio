@@ -134,19 +134,18 @@ Kie video model id works too (`credits_per_second` for its price, `extra_input` 
 The viewer has to SEE the order, on her own phone, in her own hand. What reads real: Wan 3.0 renders the hand, the
 phone and the real screen together from references, so the finger really taps and the screen picks up the room's
 light. A green-screen take with the page keyed on top afterwards reads 2D and fake; it is only the fallback.
-1. `build_phone_wan slug=<slug> pack=<id> (or brand/product/options) text=<the name> name=<character>
-   hand="<her hands: age, sleeve cuff from the wardrobe, nails, rings>" room=<the scene's room> room_ref=<room still>
-   face_ref=<face lock>` renders the REAL product page as a flat PNG (`cart=true` adds the cart screen) and returns
-   `still.prompt`: a start frame of HER hand holding a phone with a solid green screen in that room (phone ~55-60% of
-   the frame, nothing covering the screen).
-2. Make that still with `make_image` (`still.make_image` has the arguments; provider hermes, kie, openai or manual)
-   and save it to `still.save_to`. Look at it: her sleeve and hand, the whole screen solid green.
-3. Call `build_phone_wan` again: it keys the page into the still ("phone in hand product page"), writes `prompt.txt`
-   (a PHONE_SCREEN paragraph naming every element on the screen, "Do not invent any other website", one tap,
-   silent) + `request.json`, and renders Wan 3.0 reference-to-video with two refs (that still + the flat page) at
-   720p, 5 s at most: dry run first, then `dry_run=false`. Same budget and ledger as `render_clip` (~16 credits/s,
-   5 s = 80 credits; `estimate` counts a `[phone in-hand]` beat as this take).
-4. Check the screen text frame by frame. Garbled? `mode=i2v reroll=true` (the composite becomes the first frame).
+No green screen by default: Wan does screens and on-screen text well when it gets SHARP FLAT screen references.
+1. Product page: `build_phone_wan slug=<slug> pack=<id> (or brand/product/options) text=<the name> name=<character>
+   hand="<her hands: age, sleeve cuff, nails, rings>" scene=<a frame of the neighbouring take>` renders the REAL page
+   as a flat PNG (`cart=true` adds the cart screen). Any other screen (a post with comments popping in, a text
+   thread): build the flat screens yourself as HTML/PNG, one per state in order (the post; +2 comments; +4), and pass
+   `screens=[...]` (or `screen_html=[...]`) + `screen_elements=[[words on screen 1], [screen 2], ...]`.
+2. It writes `prompt.txt` (refs named, a PHONE_SCREEN paragraph naming every word, "Do not invent any other app",
+   silent) + `request.json` and renders Wan 3.0 reference-to-video (the scene frame + the flat screens) at 720p, 5 s
+   at most: dry run first, LOOK at the screen PNGs, then `dry_run=false`. Same budget and ledger as `render_clip`
+   (~16 credits/s, 5 s = 80 credits; `estimate` counts a `[phone in-hand]` beat as this take).
+3. Check the screen text frame by frame. Garbled twice? Fallback: make the green-screen still (`still.prompt`), pass
+   `green_still=` + `mode=i2v reroll=true` (the keyed composite becomes the first frame).
 Rules: <= 5 s on screen; never AI-upscale the insert (a plain lanczos scale in the cut); never let a model invent a
 screen from scratch; no price unless it is real. `[phone]` (full-screen order recording, `phone_insert`) stays free.
 
